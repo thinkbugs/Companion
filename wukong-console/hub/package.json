@@ -1,0 +1,10 @@
+{
+  "name": "wukong-hub",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Alpha Mini data plane: SDK/shell bridge, AI turn engine, media",
+  "main": "index.js",
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

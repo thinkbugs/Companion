@@ -1,0 +1,70 @@
+<view class="page">
+  <view class="appt-hero">
+    <view class="between">
+      <view>
+        <view class="appt-eyebrow">APPOINTMENT</view>
+        <view class="appt-title">预约服务</view>
+        <view class="appt-sub">选日期与时段，到站签到后自动取号</view>
+      </view>
+      <view class="appt-hero-icon"><image class="ico-lg" src="/assets/icons/calendar-clock-white.png"></image></view>
+    </view>
+    <view class="appt-device" wx:if="{{device}}">{{device.name}} · {{device.online ? '在线' : '离线'}}</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="card mt-24"><view class="empty"><view class="empty-title">正在读取…</view></view></view>
+  <view wx:elif="{{!device}}" class="card mt-24">
+    <view class="empty"><view class="empty-mark"><image class="ico-xl" src="/assets/icons/calendar-clock-jade.png"></image></view><view class="empty-title">还没有绑定设备</view></view>
+    <button class="btn btn-primary btn-block" bindtap="goBind">去绑定</button>
+  </view>
+
+  <block wx:else>
+    <view class="section card">
+      <view class="field-label">预约日期</view>
+      <picker mode="date" value="{{date}}" start="{{minDate}}" end="{{maxDate}}" bindchange="onDate">
+        <view class="picker-field"><text>{{date}}</text><text class="chevron">›</text></view>
+      </picker>
+      <view class="field-label">业务类型</view>
+      <view class="grid-4">
+        <view wx:for="{{types}}" wx:key="key" class="appt-type {{serviceType === item.key ? 'active' : ''}}" data-key="{{item.key}}" bindtap="pickType">
+          <image class="ico-sm" src="/assets/icons/{{item.icon}}-jade.png"></image>
+          <view class="appt-type-label">{{item.label}}</view>
+        </view>
+      </view>
+      <view class="field-label">时段</view>
+      <view class="slot-grid">
+        <view wx:for="{{slots}}" wx:key="slot" class="slot {{slot === item.slot ? 'active' : ''}} {{item.available ? '' : 'full'}}" data-item="{{item}}" bindtap="pickSlot">
+          <view class="slot-time">{{item.slot}}</view>
+          <view class="slot-left">{{item.available ? '余 ' + item.available : '已满'}}</view>
+          <view wx:if="{{item.window}}" class="slot-window">{{item.window}}</view>
+        </view>
+      </view>
+      <view class="field-label">称呼</view>
+      <input class="input" value="{{name}}" maxlength="20" placeholder="怎么称呼您" bindinput="onName" />
+      <view class="field-label">手机号（可选，用于服务站联系）</view>
+      <input class="input" type="number" value="{{phone}}" maxlength="20" placeholder="选填" bindinput="onPhone" />
+      <button class="btn btn-primary btn-block mt-16" loading="{{booking}}" bindtap="book">预约 {{slot || '请选择时段'}}</button>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">我的预约</view><view class="section-more">{{mine.length}} 条</view></view>
+      <view class="card" wx:if="{{mine.length}}">
+        <view wx:for="{{mine}}" wx:key="id" class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/calendar-clock-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{item.date}} {{item.slot}} · {{item.serviceLabel}}</view>
+            <view class="list-sub">预约码 {{item.code}} · {{item.statusText}}</view>
+          </view>
+          <view class="appt-actions">
+            <view wx:if="{{item.canCheckin}}" class="tag tag-jade" data-item="{{item}}" bindtap="checkin">签到</view>
+            <view wx:if="{{item.canCancel}}" class="tag tag-danger" data-item="{{item}}" bindtap="cancel">取消</view>
+          </view>
+        </view>
+      </view>
+      <view wx:else class="card"><view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/calendar-clock-jade.png"></image></view><view class="empty-title">还没有预约</view><view class="empty-sub">提前选好时段，到站少排队</view></view></view>
+    </view>
+
+    <view class="banner mt-24">每个时段限 5 人；预约后请按时到站，在“我的预约”签到生成现场号。</view>
+  </block>
+
+  <view class="footer-note">预约数据仅用于本站排队与服务安排。</view>
+</view>

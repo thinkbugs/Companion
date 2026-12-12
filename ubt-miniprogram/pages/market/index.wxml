@@ -1,0 +1,136 @@
+<view class="page market-page">
+  <view class="market-hero">
+    <view class="market-orb market-orb-a"></view>
+    <view class="market-orb market-orb-b"></view>
+    <view class="market-top">
+      <view class="flex1">
+        <view class="market-eyebrow">CONTENT MARKET</view>
+        <view class="market-title">内容市场</view>
+        <view class="market-sub">授权节目与音频，领取后在“表演”页使用。当前为免费授权内容，支付未接入。</view>
+      </view>
+      <view class="market-hero-icon"><image class="ico-lg" src="/assets/icons/gift-white.png"></image></view>
+    </view>
+    <view wx:if="{{device}}" class="market-device">
+      <view class="dot {{device.online ? 'dot-on' : 'dot-off'}}"></view>
+      <text>{{device.name}}</text>
+      <text class="market-device-meta">{{orgLabel}} · {{relationText}}</text>
+      <text wx:if="{{devices.length > 1}}" class="market-switch" catchtap="chooseDevice">切换</text>
+    </view>
+  </view>
+
+  <view wx:if="{{loading}}" class="card mt-20"><view class="empty"><view class="empty-mark">市</view><view class="empty-title">正在读取内容市场…</view></view></view>
+
+  <view wx:elif="{{!device}}" class="card mt-20">
+    <view class="empty">
+      <view class="empty-mark"><image class="ico-lg" src="/assets/icons/gift-white.png"></image></view>
+      <view class="empty-title">还没有绑定设备</view>
+      <view class="empty-sub">绑定后即可查看本站已授权的内容包</view>
+      <button class="btn btn-primary btn-block mt-16" bindtap="goBind">去绑定</button>
+    </view>
+  </view>
+
+  <block wx:else>
+    <view class="market-summary card">
+      <view class="summary-stat"><view class="summary-value">{{allCount}}</view><view class="summary-label">内容包</view></view>
+      <view class="summary-stat"><view class="summary-value">{{unclaimedCount}}</view><view class="summary-label">可领取</view></view>
+      <view class="summary-stat"><view class="summary-value">{{claimedCount}}</view><view class="summary-label">已领取</view></view>
+      <view class="summary-refresh" bindtap="refresh"><image class="ico-sm" src="/assets/icons/refresh-cw-jade.png"></image>刷新</view>
+    </view>
+
+    <view class="scope-tabs mt-16">
+      <view id="mkt-scope-all" class="scope-tab {{scope === 'all' ? 'active' : ''}}" data-scope="all" bindtap="pickScope">全部 {{allCount}}</view>
+      <view id="mkt-scope-unclaimed" class="scope-tab {{scope === 'unclaimed' ? 'active' : ''}}" data-scope="unclaimed" bindtap="pickScope">可领取 {{unclaimedCount}}</view>
+      <view id="mkt-scope-claimed" class="scope-tab {{scope === 'claimed' ? 'active' : ''}}" data-scope="claimed" bindtap="pickScope">已领取 {{claimedCount}}</view>
+    </view>
+
+    <view class="pkg-list">
+      <view wx:for="{{visible}}" wx:key="id" id="pkg-{{item.id}}" class="pkg-card" data-item="{{item}}" bindtap="openDetail">
+        <view class="pkg-cover cover-{{item.cover}}">
+          <image class="pkg-ico" src="/assets/icons/{{item.icon}}-white.png"></image>
+          <view class="pkg-count">{{item.itemCount}} 项</view>
+        </view>
+        <view class="pkg-body">
+          <view class="pkg-head">
+            <view class="pkg-title">{{item.title}}</view>
+            <view class="tag tag-{{item.statusTone}}">{{item.statusText}}</view>
+          </view>
+          <view class="pkg-sub">{{item.subtitle || item.category}}</view>
+          <view class="pkg-meta">{{item.licenseName}}</view>
+          <view class="pkg-meta">{{item.licenseText}} · {{item.orgLabel}}</view>
+          <view class="pkg-foot">
+            <text class="pkg-free">免费</text>
+            <text class="pkg-items">{{item.itemNames}}</text>
+            <text class="pkg-open">详情 ›</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{!visible.length}}" class="card mt-16">
+      <view class="empty">
+        <view class="empty-mark"><image class="ico-lg" src="/assets/icons/drama-jade.png"></image></view>
+        <view class="empty-title">{{scope === 'claimed' ? '还没有领取内容包' : scope === 'unclaimed' ? '当前没有可领取内容包' : '内容市场暂时为空'}}</view>
+        <view class="empty-sub">{{scope === 'claimed' ? '领取后，授权节目会出现在表演页' : '内容包由服务站统一授权，上架后会显示在这里'}}</view>
+      </view>
+    </view>
+
+    <view class="market-note">内容包由服务站统一授权；当前为免费授权内容，支付未接入。内容包下架或授权到期后，节目会立即从表演页隐藏。</view>
+  </block>
+
+  <view wx:if="{{detailVisible && selected}}" class="modal-mask" bindtap="closeDetail">
+    <view class="detail-sheet" catchtap="noop">
+      <view class="detail-head">
+        <view class="detail-cover cover-{{selected.cover}}">
+          <image class="ico-md" src="/assets/icons/{{selected.icon}}-white.png"></image>
+        </view>
+        <view class="flex1">
+          <view class="detail-title">{{selected.title}}</view>
+          <view class="detail-sub">{{selected.category}} · {{selected.itemCount}} 项 · {{selected.orgLabel}}</view>
+        </view>
+        <view class="detail-close" bindtap="closeDetail">关闭</view>
+      </view>
+
+      <scroll-view scroll-y class="detail-scroll" style="height: 54vh;">
+        <view class="detail-tags">
+          <view class="tag tag-{{selected.statusTone}}">{{selected.statusText}}</view>
+          <view class="tag">{{selected.licenseName}}</view>
+          <view class="tag tag-copper">免费</view>
+        </view>
+        <view class="detail-desc">{{selected.description || selected.subtitle || '该内容包包含已授权的节目与音频。'}}</view>
+
+        <view class="detail-section-title">授权信息</view>
+        <view class="license-card">
+          <view class="license-row"><text>授权名称</text><text>{{selected.licenseName}}</text></view>
+          <view class="license-row"><text>授权到期</text><text class="{{selected.expired ? 'danger-text' : ''}}">{{selected.licenseText}}</text></view>
+          <view class="license-row"><text>适用范围</text><text>{{selected.orgLabel}}</text></view>
+          <view class="license-row"><text>费用</text><text>免费 · 支付未接入</text></view>
+        </view>
+
+        <view class="detail-section-title">内容条目</view>
+        <view class="item-list">
+          <view wx:for="{{selected.items}}" wx:key="id" class="item-row">
+            <view class="item-icon {{item.type === 'audio' ? 'copper' : ''}}"><image class="ico-sm" src="/assets/icons/{{item.icon}}"></image></view>
+            <view class="flex1">
+              <view class="item-name">{{item.name}}</view>
+              <view class="item-sub">{{item.typeLabel}}{{item.durationText ? ' · ' + item.durationText : ''}}</view>
+            </view>
+            <view class="tag tag-jade">{{item.typeLabel}}</view>
+          </view>
+        </view>
+
+        <view wx:if="{{selected.licenseNote}}" class="license-note">{{selected.licenseNote}}</view>
+        <view class="payment-note">当前内容包为免费授权内容，支付/订单功能未接入。</view>
+      </scroll-view>
+
+      <view class="detail-actions">
+        <view wx:if="{{selected.expired}}" class="detail-disabled">授权已到期，请联系服务站续期</view>
+        <view wx:elif="{{!canClaim && !selected.claimed}}" class="detail-readonly">家庭/访客只读，领取需设备主人或服务站员工</view>
+        <view wx:elif="{{selected.claimed}}" class="detail-actions-row">
+          <button class="btn btn-ghost" bindtap="closeDetail">关闭</button>
+          <button class="btn btn-primary" bindtap="goShows">去表演页使用</button>
+        </view>
+        <button wx:else class="btn btn-primary btn-block" loading="{{claiming}}" bindtap="claim">领取授权（免费）</button>
+      </view>
+    </view>
+  </view>
+</view>

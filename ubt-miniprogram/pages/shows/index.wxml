@@ -1,0 +1,138 @@
+<view class="page">
+  <view class="stage">
+    <view class="stage-top">
+      <view>
+        <view class="stage-eyebrow">YUNBANZHANG · STAGE</view>
+        <view class="stage-title">云班长舞台</view>
+        <view class="stage-sub">音乐 · 军体拳 · 问候 · 节日祝福</view>
+      </view>
+      <view class="stage-badge" wx:if="{{device}}">{{device.online ? '在线' : '离线'}}</view>
+    </view>
+    <view class="stage-meta" wx:if="{{device}}">
+      {{device.name}} · {{device.battery === null ? '电量未知' : device.battery + '%'}}{{device.charging ? ' · 充电中' : ''}}
+    </view>
+    <view class="stage-orbs"><view class="orb o1"></view><view class="orb o2"></view><view class="orb o3"></view></view>
+  </view>
+
+  <view wx:if="{{loading}}" class="card mt-24"><view class="empty"><view class="empty-mark">演</view><view class="empty-title">正在布置舞台…</view></view></view>
+
+  <block wx:elif="{{!device}}">
+    <view class="card mt-24">
+      <view class="empty"><view class="empty-mark">＋</view><view class="empty-title">还没有绑定机器人</view><view class="empty-sub">绑定后即可让云班长表演节目</view></view>
+      <button class="btn btn-primary btn-block" bindtap="goBind">去绑定</button>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view wx:if="{{run}}" class="card running-card mt-24">
+      <view class="between">
+        <view>
+          <view class="running-title">{{run.status === 'running' ? '正在演出' : run.statusText}}</view>
+          <view class="running-sub">{{run.currentLabel || '准备中'}}</view>
+        </view>
+        <view class="running-status {{run.status}}">{{run.statusText}}</view>
+      </view>
+      <view class="progress"><view class="progress-bar" style="width: {{run.progress}}%"></view></view>
+      <view class="between mt-12">
+        <view class="tiny muted">进度 {{run.progress}}% · {{run.elapsedText}}</view>
+        <button wx:if="{{run.status === 'running'}}" class="btn btn-danger btn-sm" loading="{{stopping}}" bindtap="stop">停止演出</button>
+        <button wx:else class="btn btn-ghost btn-sm" bindtap="dismissRun">收起</button>
+      </view>
+      <view wx:if="{{run.notice || run.error}}" class="banner danger mt-12">{{run.notice || run.error}}</view>
+      <view wx:if="{{run.failedSteps.length}}" class="run-issues">
+        <view class="run-issue-title">未完成环节</view>
+        <view wx:for="{{run.failedSteps}}" wx:key="key" class="run-issue-row">
+          <view class="run-issue-label">{{item.label}}</view>
+          <view class="run-issue-detail">{{item.detail}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="market-entry mt-24" bindtap="goMarket">
+      <view class="market-entry-icon"><image class="ico-md" src="/assets/icons/gift-white.png"></image></view>
+      <view class="flex1">
+        <view class="market-entry-title">内容市场</view>
+        <view class="market-entry-sub">{{marketSub}}</view>
+      </view>
+      <view class="tag {{marketUnclaimed ? 'tag-copper' : 'tag-jade'}}">{{marketUnclaimed ? '去领取' : '查看'}} ›</view>
+    </view>
+
+    <view class="scope-tabs mt-24">
+      <view id="scope-all" class="scope-tab {{scope === 'all' ? 'active' : ''}}" data-scope="all" bindtap="switchScope">节目库 {{programs.length}}</view>
+      <view id="scope-downloaded" class="scope-tab {{scope === 'downloaded' ? 'active' : ''}}" data-scope="downloaded" bindtap="switchScope">我的下载 {{downloadedCount}}</view>
+    </view>
+
+    <scroll-view scroll-x class="chip-scroll mt-16">
+      <view class="chip {{!activeCat ? 'active' : ''}}" data-cat="" bindtap="pickCat">全部</view>
+      <view wx:for="{{categories}}" wx:key="*this" class="chip {{activeCat === item ? 'active' : ''}}" data-cat="{{item}}" bindtap="pickCat">{{item}}</view>
+    </scroll-view>
+
+    <view wx:if="{{!visible.length}}" class="card mt-16">
+      <view class="empty">
+        <view class="empty-mark">下</view>
+        <view class="empty-title">{{scope === 'downloaded' ? '还没有下载节目' : '这个分类暂时没有节目'}}</view>
+        <view class="empty-sub">{{scope === 'downloaded' ? '在节目库点“下载”，喜欢的节目就会固定在这里，节目库调整也不影响。' : '换个分类看看，或回到节目库。'}}</view>
+        <button wx:if="{{scope === 'downloaded'}}" class="btn btn-ghost btn-sm mt-16" data-scope="all" bindtap="switchScope">去节目库</button>
+      </view>
+    </view>
+
+    <view class="show-list">
+      <view wx:for="{{visible}}" wx:key="id" class="show-card">
+        <view class="show-cover cover-{{item.cover}}">
+          <image class="show-ico" src="/assets/icons/{{item.icon}}-white.png"></image>
+          <view class="show-duration">{{item.durationText}}</view>
+        </view>
+        <view class="show-body">
+          <view class="between">
+            <view class="show-name">{{item.name}}</view>
+            <view class="show-right">
+              <view class="show-fav {{item.fav ? 'on' : ''}}" catchtap="toggleFavorite" data-item="{{item}}">{{item.fav ? '★' : '☆'}}</view>
+              <view id="dl-{{item.code}}" class="show-dl {{item.downloaded ? 'on' : ''}}" catchtap="toggleDownload" data-item="{{item}}">
+                <image class="dl-ico" src="/assets/icons/{{item.downloaded ? 'circle-check-jade' : 'arrow-down-ink'}}.png"></image>
+                {{item.downloaded ? '已下载' : (downloadingCode === item.code ? '处理中' : '下载')}}
+              </view>
+            </view>
+          </view>
+          <view class="show-sub">{{item.subtitle}}</view>
+          <view class="show-tags">
+            <text class="mini-tag {{item.eligible ? 'ok' : 'warn'}}">{{item.eligible ? '可开演' : '需充电'}}</text>
+            <text class="mini-tag">{{item.audienceText}}</text>
+            <text class="mini-tag">{{item.needSpace ? '需空间' : '纯语音'}}</text>
+            <text class="mini-tag">≥{{item.minBattery}}%</text>
+          </view>
+          <view wx:if="{{!item.eligible}}" class="show-reason">{{item.reason}}</view>
+          <view class="show-actions">
+            <button class="btn btn-ghost btn-sm" data-item="{{item}}" bindtap="previewProgram"><image class="btn-ico" src="/assets/icons/eye-jade.png"></image>预览</button>
+            <button class="btn btn-primary btn-sm" data-item="{{item}}" loading="{{starting}}" bindtap="startProgram"><image class="btn-ico" src="/assets/icons/play-white.png"></image>开演</button>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view class="footer-note">下载会把节目固定到“我的下载”，即使节目库调整也还能开演；演出前请确认空间与电量。</view>
+  </block>
+
+  <view wx:if="{{previewVisible}}" class="modal-mask" bindtap="closePreview">
+    <view class="preview-card" catchtap="noop">
+      <view class="preview-head">
+        <view>
+          <view class="preview-eyebrow">节目预览</view>
+          <view class="preview-title">{{preview.name}}</view>
+        </view>
+        <view class="tag" bindtap="closePreview">关闭</view>
+      </view>
+      <view class="preview-note">预览只展示节目流程，不会让机器人执行动作。</view>
+      <scroll-view scroll-y class="preview-list">
+        <view wx:for="{{preview.trace}}" wx:key="key" class="preview-item">
+          <view class="preview-at">{{item.atText}}</view>
+          <view class="preview-dot {{item.type}}"></view>
+          <view class="flex1">
+            <view class="preview-label">{{item.label}}</view>
+            <view class="preview-type">{{item.type}}</view>
+          </view>
+        </view>
+      </scroll-view>
+      <button class="btn btn-ghost btn-block mt-16" bindtap="closePreview">我知道了</button>
+    </view>
+  </view>
+</view>

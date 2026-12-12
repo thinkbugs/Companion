@@ -1,0 +1,373 @@
+<view class="page">
+  <view wx:if="{{loading}}" class="card">
+    <view class="empty"><view class="empty-mark">云</view><view class="empty-title">正在整理您的页面…</view></view>
+  </view>
+
+  <view wx:elif="{{!user}}" class="card">
+    <view class="empty"><view class="empty-mark">!</view><view class="empty-title">资料没有加载成功</view><view class="empty-sub">下拉刷新，或退出后重新登录</view></view>
+  </view>
+
+  <block wx:else>
+    <view class="mine-hero">
+      <view class="hero-orb hero-orb-a"></view>
+      <view class="hero-orb hero-orb-b"></view>
+      <view class="hero-top">
+        <view class="hero-avatar-wrap" bindtap="toggleEdit">
+          <image wx:if="{{avatar}}" class="hero-avatar-img" src="{{avatar}}" mode="aspectFill"></image>
+          <view wx:else class="hero-avatar">{{initial}}</view>
+          <view class="hero-avatar-edit">编辑</view>
+        </view>
+        <view class="flex1">
+          <view class="hero-name-row">
+            <view class="hero-name">{{user.nickname}}</view>
+            <view class="hero-role">{{identityLabel}}</view>
+          </view>
+          <view class="hero-line">{{roleSub}}</view>
+          <view class="hero-line hero-line-soft">{{phoneText}} · 加入于 {{memberSinceText}}</view>
+        </view>
+        <view class="hero-edit" bindtap="toggleEdit">{{editing ? '收起' : '编辑'}}</view>
+      </view>
+
+      <view wx:if="{{current}}" class="hero-device">
+        <view class="dot {{current.online ? 'dot-on' : 'dot-off'}}"></view>
+        <text class="hero-device-name">{{current.name}}</text>
+        <text class="hero-device-meta">{{relationText}} · {{deviceBatteryText}}</text>
+        <text wx:if="{{devices.length > 1}}" class="hero-switch" catchtap="chooseDevice">切换</text>
+      </view>
+
+      <view class="hero-stats">
+        <view wx:for="{{statsCards}}" wx:key="label" class="hero-stat">
+          <view class="hero-stat-value">{{item.value}}</view>
+          <view class="hero-stat-label">{{item.label}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{editing}}" class="card edit-card mt-20">
+      <view class="edit-head">
+        <view>
+          <view class="card-title">编辑个人资料</view>
+          <view class="card-sub">称呼会用于欢迎语、表演与家人留言</view>
+        </view>
+        <view class="tag {{consentText === '已授权' ? 'tag-jade' : 'tag-copper'}}">{{consentText}}</view>
+      </view>
+      <view class="edit-avatar-row">
+        <button class="avatar-btn" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar">
+          <image wx:if="{{avatar}}" class="avatar-preview" src="{{avatar}}" mode="aspectFill"></image>
+          <text wx:else class="muted small">选择头像</text>
+        </button>
+        <view class="tiny muted flex1">头像仅用于小程序内身份展示；不用于人脸识别。</view>
+      </view>
+      <view class="field-label">昵称 / 称呼</view>
+      <input class="input" type="nickname" value="{{nickname}}" maxlength="20" placeholder="怎么称呼您" bindinput="onNickname" />
+      <view class="field-label">手机号（预约、取号时使用）</view>
+      <input class="input" type="number" value="{{phone}}" maxlength="20" placeholder="{{phoneText === '未绑定手机号' ? '选填' : phoneText}}" bindinput="onPhone" />
+      <view class="tiny muted mt-12">留空不会覆盖已有手机号；手机号在页面中始终脱敏显示。</view>
+      <button class="btn btn-primary btn-block mt-20" bindtap="saveProfile">保存资料</button>
+    </view>
+
+    <view wx:if="{{capabilities.isStaff && staff}}" class="section">
+      <view class="section-head"><view class="section-title">服务站工作台</view><view class="section-more" bindtap="goStaff">进入工作台 ›</view></view>
+      <view class="card staff-overview">
+        <view class="between">
+          <view>
+            <view class="card-title">{{staff.orgName}}</view>
+            <view class="card-sub">员工视角 · 今日站内运营</view>
+          </view>
+          <view class="tag tag-copper">员工</view>
+        </view>
+        <view class="staff-grid">
+          <view class="staff-cell"><view class="staff-value">{{staff.onlineDevices}}/{{staff.totalDevices}}</view><view class="staff-label">在线设备</view></view>
+          <view class="staff-cell"><view class="staff-value">{{staff.waitingTickets}}</view><view class="staff-label">待服务</view></view>
+          <view class="staff-cell"><view class="staff-value">{{staff.openAlerts}}</view><view class="staff-label">待处理告警</view></view>
+          <view class="staff-cell"><view class="staff-value">{{staff.pendingHandoffs}}</view><view class="staff-label">转人工</view></view>
+        </view>
+        <button class="btn btn-primary btn-block mt-16" bindtap="goStaff">打开工作台</button>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">我的服务</view><view class="section-more" bindtap="goAppointment">全部预约 ›</view></view>
+
+      <view wx:if="{{activeTicket}}" class="card service-live" bindtap="goTicket">
+        <view class="live-top">
+          <view class="live-label">正在服务 · {{activeTicket.serviceLabel}}</view>
+          <view class="live-status {{activeTicket.status}}">{{activeTicket.statusText}}</view>
+        </view>
+        <view class="live-number">{{activeTicket.ticketNo}}</view>
+        <view class="live-meta">{{activeTicket.positionText}}<text wx:if="{{activeTicket.counter}}"> · 窗口 {{activeTicket.counter}}</text></view>
+        <view class="live-cta">查看排队与叫号 ›</view>
+      </view>
+
+      <view wx:if="{{nextAppointment}}" class="card appt-card mt-16" bindtap="goAppointment">
+        <view class="appt-date">
+          <view class="appt-month">{{nextAppointment.monthText}}</view>
+          <view class="appt-day">{{nextAppointment.dayText}}</view>
+          <view class="appt-week">{{nextAppointment.weekdayText}}</view>
+        </view>
+        <view class="flex1">
+          <view class="card-title">{{nextAppointment.serviceLabel}}</view>
+          <view class="card-sub">{{nextAppointment.slot}} · {{nextAppointment.windowText}}</view>
+          <view class="tiny muted mt-8">{{nextAppointment.statusText}} · 到站后可直接签到取号</view>
+        </view>
+        <view class="tag tag-jade">查看</view>
+      </view>
+
+      <view wx:if="{{lastService}}" class="card last-service mt-16" bindtap="goTicket">
+        <view class="list-icon"><image class="ico-sm" src="/assets/icons/heart-jade.png"></image></view>
+        <view class="flex1">
+          <view class="list-title">上次服务 · {{lastService.serviceLabel}}</view>
+          <view class="list-sub">{{lastService.ticketNo}} · {{lastService.doneText}} 办结</view>
+        </view>
+        <view wx:if="{{lastService.reviewed}}" class="last-rated">{{lastService.ratingText}}<view class="last-rated-label">已评价</view></view>
+        <view wx:else class="tag tag-copper">去评价</view>
+      </view>
+
+      <view wx:if="{{!activeTicket && !nextAppointment && !lastService}}" class="card mt-16">
+        <view class="empty service-empty">
+          <view class="empty-mark"><image class="ico-lg" src="/assets/icons/calendar-clock-jade.png"></image></view>
+          <view class="empty-title">还没有服务记录</view>
+          <view class="empty-sub">提前预约一个时段，或直接到站取号</view>
+          <view class="row gap-12 mt-16">
+            <button class="btn btn-primary btn-sm" bindtap="goAppointment">去预约</button>
+            <button class="btn btn-ghost btn-sm" bindtap="goTicket">现场取号</button>
+          </view>
+        </view>
+      </view>
+
+      <view class="grid-4 mt-16">
+        <view class="service-tile" bindtap="goAppointment">
+          <view class="service-tile-icon"><image class="ico-md" src="/assets/icons/calendar-clock-jade.png"></image></view>
+          <view class="service-tile-label">我的预约</view>
+        </view>
+        <view class="service-tile" bindtap="goTicket">
+          <view class="service-tile-icon"><image class="ico-md" src="/assets/icons/ticket-jade.png"></image></view>
+          <view class="service-tile-label">现场取号</view>
+        </view>
+        <view wx:if="{{capabilities.canFamily}}" class="service-tile" bindtap="goMessages">
+          <view class="service-tile-icon"><image class="ico-md" src="/assets/icons/message-circle-jade.png"></image></view>
+          <view class="service-tile-label">家人留言</view>
+        </view>
+        <view wx:else class="service-tile" bindtap="contactStaff">
+          <view class="service-tile-icon"><image class="ico-md" src="/assets/icons/user-round-jade.png"></image></view>
+          <view class="service-tile-label">人工服务</view>
+        </view>
+        <view wx:if="{{capabilities.canFamily}}" class="service-tile" bindtap="goRituals">
+          <view class="service-tile-icon"><image class="ico-md" src="/assets/icons/sun-jade.png"></image></view>
+          <view class="service-tile-label">每日仪式</view>
+        </view>
+        <view wx:else class="service-tile" bindtap="showGuide">
+          <view class="service-tile-icon"><image class="ico-md" src="/assets/icons/clipboard-list-jade.png"></image></view>
+          <view class="service-tile-label">使用指南</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">家庭与设备</view><view wx:if="{{capabilities.canInvite}}" class="section-more" bindtap="goMembers">管理家人 ›</view><view wx:elif="{{capabilities.canFamily}}" class="section-more" bindtap="goMessages">家人留言 ›</view></view>
+      <view class="card">
+        <view wx:if="{{current}}" class="list-item" bindtap="chooseDevice">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/{{current.online ? 'cpu' : 'wifi-off'}}-{{current.online ? 'jade' : 'muted'}}.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{current.name}}</view>
+            <view class="list-sub">{{relationText}} · {{current.online ? '在线' : '离线'}} · {{deviceBatteryText}}</view>
+          </view>
+          <view wx:if="{{devices.length > 1}}" class="tag tag-jade">切换</view>
+          <text wx:else class="chevron">›</text>
+        </view>
+        <view wx:else class="list-item" bindtap="goBind">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/plus-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">还没有绑定设备</view><view class="list-sub">输入服务站提供的 6 位绑定码</view></view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view wx:if="{{capabilities.canInvite}}" class="list-item" bindtap="goMembers">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/users-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">家人与访客</view>
+            <view class="list-sub">{{familyMemberText}}</view>
+          </view>
+          <view class="mini-count">{{stats.family || 0}}</view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view wx:if="{{capabilities.canFamily}}" class="list-item" bindtap="goMessages">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/message-circle-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">家人留言与声音</view>
+            <view class="list-sub">{{messageSub}}</view>
+          </view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view id="mine-voice" wx:if="{{capabilities.canFamily}}" class="list-item" bindtap="goVoice">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/mic-2-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">我的声音</view>
+            <view class="list-sub">{{voiceSub}}</view>
+          </view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view wx:if="{{capabilities.canFamily}}" class="list-item" bindtap="goRituals">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/sun-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">每日仪式与纪念日</view>
+            <view class="list-sub">{{nextRitualText}}<text wx:if="{{nextAnniversary}}"> · {{nextAnniversary.title}} {{nextAnniversary.daysText}}</text></view>
+          </view>
+          <view class="mini-count">{{stats.rituals || 0}}</view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view wx:if="{{capabilities.canFamily || capabilities.isStaff}}" class="list-item" bindtap="goFaces">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/scan-face-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">人脸记忆</view><view class="list-sub">录入、查看与删除家人称呼</view></view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view wx:if="{{capabilities.canFamily || capabilities.isStaff}}" class="list-item" bindtap="goReminders">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/clock-3-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">提醒事项</view><view class="list-sub">吃药、活动与家人联络</view></view>
+          <text class="chevron">›</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">我的内容</view></view>
+      <view class="card">
+        <view id="mine-downloads" class="list-item" bindtap="goDownloads">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/drama-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">我的下载</view>
+            <view class="list-sub">{{downloadNames || '喜欢的节目可以下载到我的节目单'}}</view>
+          </view>
+          <view class="mini-count">{{stats.downloads || 0}}</view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view id="mine-music" class="list-item" bindtap="goMusic">
+          <view class="list-icon music-entry-icon"><image class="ico-sm" src="/assets/icons/music-4-white.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">音乐</view>
+            <view class="list-sub">歌曲与氛围音频 · 只读试听</view>
+          </view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view id="mine-people" class="list-item" bindtap="goPeople">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/scan-face-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">人物档案</view>
+            <view class="list-sub">按人物查看、授权、编辑与导出记忆</view>
+          </view>
+          <view class="mini-count">{{stats.memories || 0}}</view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view class="list-item" bindtap="goFavorites">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/heart-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">我的收藏</view>
+            <view class="list-sub">节目、表情与动作，一处直达</view>
+          </view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view class="list-item" bindtap="goTicket">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/heart-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">服务评价</view>
+            <view class="list-sub">{{stats.reviews || 0}} 次评价 · 在办结后为服务站打分</view>
+          </view>
+          <text class="chevron">›</text>
+        </view>
+      </view>
+
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">偏好与安全</view></view>
+      <view class="card">
+        <view class="between setting-row">
+          <view>
+            <view class="list-title">机器人同步播报</view>
+            <view class="list-sub">关闭后只在手机上显示文字，机器人不出声</view>
+          </view>
+          <switch checked="{{ttsSpeak}}" color="#2f6b57" bindchange="toggleTts" />
+        </view>
+        <view class="divider"></view>
+        <view class="list-item" bindtap="goAccount">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/shield-check-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">账号与安全</view>
+            <view class="list-sub">{{user && user.loginName ? '登录账号 ' + user.loginName : '设置登录账号、密码与登录设备'}}</view>
+          </view>
+          <text class="chevron">›</text>
+        </view>
+        <view class="list-item" bindtap="showPrivacy">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/shield-check-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">隐私与授权</view>
+            <view class="list-sub">{{consentText}} · {{phoneText}} · 记忆可逐条删除</view>
+          </view>
+          <text class="chevron">›</text>
+        </view>
+        <view class="list-item" bindtap="clearChatCache">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/trash-2-ink.png"></image></view>
+          <view class="flex1"><view class="list-title">清理本机对话</view><view class="list-sub">不影响后台审计与机器人记录</view></view>
+          <text class="chevron">›</text>
+        </view>
+        <view class="list-item" bindtap="toggleAdvanced">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/settings-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">高级设置</view><view class="list-sub">服务器地址与设备解绑</view></view>
+          <text class="chevron">{{showAdvanced ? '˄' : '›'}}</text>
+        </view>
+        <view wx:if="{{showAdvanced}}" class="advanced-panel">
+          <view class="advanced-row" bindtap="toggleServer">
+            <view><view class="list-title">服务器地址</view><view class="list-sub">{{base}}</view></view>
+            <text class="chevron">{{showServer ? '˄' : '›'}}</text>
+          </view>
+          <view wx:if="{{showServer}}" class="mt-12">
+            <input class="input" value="{{base}}" bindinput="onBaseInput" placeholder="https://yunbanzhang.tingxin.love" />
+            <view class="row gap-8 mt-12">
+              <button class="btn btn-ghost btn-sm" bindtap="saveBase">保存地址</button>
+              <button class="btn btn-ghost btn-sm" bindtap="resetBase">恢复公网</button>
+            </view>
+            <view class="tiny muted mt-8">仅用于内网调试；正式环境保持公网地址。</view>
+          </view>
+          <view wx:if="{{current && relation !== 'staff'}}" class="advanced-danger" data-id="{{current.id}}" data-name="{{current.name}}" bindtap="unbind">解绑当前设备</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">帮助与关于</view></view>
+      <view class="card">
+        <view class="list-item" bindtap="showGuide">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/clipboard-list-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">使用帮助</view><view class="list-sub">快速上手、常见问题与服务入口</view></view>
+          <text class="chevron">›</text>
+        </view>
+        <view id="mine-contact" class="list-item" bindtap="contactStaff">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/user-round-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">联系服务站</view><view class="list-sub">在线转人工、预约与现场取号</view></view>
+          <text class="chevron">›</text>
+        </view>
+        <view class="list-item" bindtap="feedback">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/message-circle-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">意见反馈</view><view class="list-sub">提交后进入服务站待办</view></view>
+          <text class="chevron">›</text>
+        </view>
+        <view class="list-item" bindtap="showAbout">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/building-2-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">关于云班长</view><view class="list-sub">ubt-Companion 用户端 v{{version}}</view></view>
+          <text class="chevron">›</text>
+        </view>
+      </view>
+    </view>
+
+    <button class="btn btn-danger btn-block mt-32" bindtap="logout">退出登录</button>
+    <view class="footer-note">云班长 · ubt-Companion 用户端 v{{version}}</view>
+  </block>
+</view>

@@ -1,0 +1,303 @@
+'use strict';
+
+const config = require('./config');
+const log = require('./logger');
+
+function defs(snapshot) {
+  return Array.isArray(snapshot && snapshot.skills) ? snapshot.skills : [];
+}
+
+function byCode(snapshot, code) {
+  return defs(snapshot).find((s) => s.code === code) || null;
+}
+
+function toTools(snapshot) {
+  return defs(snapshot)
+    .filter((s) => s.expose)
+    .map((s) => ({
+      type: 'function',
+      function: {
+        name: s.code,
+        description: s.description || s.name || s.code,
+        parameters: s.inputSchema && s.inputSchema.type ? s.inputSchema : { type: 'object', properties: {} },
+      },
+    }));
+}
+
+function renderTemplate(template, ctx) {
+  return String(template || '').replace(/\{\{\s*([^}]+)\s*\}\}/g, (m, path) => {
+    const parts = String(path).trim().split('.');
+    let value = ctx;
+    for (const part of parts) {
+      if (value === null || value === undefined) return '';
+      value = value[part];
+    }
+    if (value === null || value === undefined) return '';
+    return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  });
+}
+
+function hostAllowed(urlString) {
+  let url;
+  try { url = new URL(urlString); } catch { return false; }
+  if (!['http:', 'https:'].includes(url.protocol)) return false;
+  const allow = (config.get().skills && config.get().skills.allowHosts) || [];
+  return allow.includes(url.hostname);
+}
+
+function ticket(prefix) {
+  return `${prefix}-${Date.now().toString(36).toUpperCase()}`;
+}
+
+function includesAny(text, list) {
+  const s = String(text || '').toLowerCase();
+  return (list || []).some((w) => String(w || '').toLowerCase() && s.includes(String(w).toLowerCase()));
+}
+
+function matchRoute(routes, text) {
+  for (const r of routes || []) {
+    const words = String(r.keyword || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (includesAny(text, words)) return r;
+  }
+  return null;
+}
+
+async function runBuiltin(hub, sn, def, args, ctx) {
+  const cfg = def.config || {};
+  const a = args || {};
+  const inputText = String((ctx && ctx.input) || '');
+  if (def.code === 'service_hours') {
+    return { ok: true, text: cfg.text || '服务站工作日 9:00-17:00 受理业务。', address: cfg.address || '' };
+  }
+  if (def.code === 'welcome_guide') {
+    const purpose = String(a.purpose || inputText).slice(0, 100);
+    const route = matchRoute(cfg.routes, purpose);
+    return {
+      ok: true,
+      text: route ? `好的，${purpose}请到${route.window}。` : (cfg.fallback || '我先帮您登记，再请值班同事带您过去。'),
+      window: route ? route.window : '', tip: route ? route.tip : '', purpose,
+    };
+  }
+  if (def.code === 'location_guide') {
+    const place = String(a.place || inputText).slice(0, 100);
+    const found = (cfg.places || []).find((x) => {
+      const words = String(x.name || '').split(',').map((s) => s.trim()).filter(Boolean);
+      return includesAny(place, words);
+    });
+    if (!found) return { ok: true, text: '这个位置我还没记全，我帮您叫值班同事带路。', found: false };
+    return { ok: true, text: `${found.name.split(',')[0]}在${found.location}。${found.hint || ''}`, location: found.location, hint: found.hint || '', found: true };
+  }
+  if (def.code === 'queue_ticket') {
+    const matter = String(a.matter || inputText).slice(0, 80);
+    const entry = Object.entries(cfg.windows || {}).find(([k]) => matter.includes(k));
+    const q = ticket('Q');
+    return {
+      ok: true, ticket: q, matter, window: entry ? entry[1] : '综合窗口',
+      estimateMin: Number(cfg.avgWaitMin) || 15,
+      text: `已为您取号 ${q}，请到${entry ? entry[1] : '综合窗口'}等候，预计 ${Number(cfg.avgWaitMin) || 15} 分钟。`,
+    };
+  }
+  if (def.code === 'appointment_book' || def.code === 'training_signup' || def.code === 'event_signup') {
+    const label = def.code === 'appointment_book' ? '预约' : def.code === 'training_signup' ? '培训报名' : '活动报名';
+    const topic = String(a.matter || a.course || a.event || inputText).slice(0, 200);
+    const t = ticket(def.code === 'appointment_book' ? 'A' : 'R');
+    hub.ingest({
+      leads: [{
+        deviceSn: sn, personKey: (ctx && ctx.personKey) || '', ticket: t,
+        name: String(a.name || '').slice(0, 60),
+        phone: a.consented ? String(a.phone || '').slice(0, 30) : '',
+        topic: `${label}：${topic}${a.date ? ` ${a.date}` : ''}${a.time ? ` ${a.time}` : ''}`,
+        intent: 2, consented: !!a.consented, source: 'device',
+        notes: `设备技能 ${def.code}；原始输入：${inputText.slice(0, 120)}`,
+      }],
+    });
+    return { ok: true, ticket: t, topic, message: `已登记${label}，编号 ${t}，工作人员会尽快联系您。` };
+  }
+  if (def.code === 'policy_lookup') {
+    const kb = require('./kb');
+    const query = String(a.query || inputText).slice(0, 300);
+    if (!query) return { ok: false, error: 'query 不能为空' };
+    const docs = ((hub.getSnapshot() || {}).kb || []).filter((d) => d.status === 'published' && (!d.expiresAt || d.expiresAt >= new Date().toISOString().slice(0, 10)));
+    const result = await kb.searchHybrid(docs, query, Math.max(1, Math.min(5, Number(a.topK) || Number(cfg.topK) || 3)), {});
+    const hits = (result.hits || []).map((h) => ({
+      title: h.title, source_dept: h.source_dept, publish_date: h.publish_date,
+      excerpt: String(h.excerpt || h.body || '').slice(0, 220), score: h.score,
+    }));
+    return { ok: true, text: hits.length ? `找到 ${hits.length} 条相关资料，我说要点，出处也告诉您。` : '资料库没有直接命中，我建议转工作人员确认。', hits, mode: result.mode };
+  }
+  if (def.code === 'document_checklist') {
+    const matter = String(a.matter || inputText).slice(0, 80);
+    const key = Object.keys(cfg.checklists || {}).find((k) => matter.includes(k));
+    const items = (key ? cfg.checklists[key] : cfg.fallback) || [];
+    return { ok: true, matter, items, disclaimer: cfg.disclaimer || '', text: `办理${matter}一般需要：${items.join('、')}。${cfg.disclaimer || ''}` };
+  }
+  if (def.code === 'eligibility_check') {
+    const item = String(a.item || inputText).slice(0, 100);
+    const reasons = [];
+    if (a.hukou) reasons.push(`户籍/常住情况：${a.hukou}`);
+    if (a.veteranType) reasons.push(`退役身份：${a.veteranType}`);
+    if (a.notes) reasons.push(`补充：${String(a.notes).slice(0, 120)}`);
+    return {
+      ok: true, item, verdict: 'needs_review', reasons,
+      text: `根据您说的情况，${item}需要工作人员做正式审核。我可以先帮您登记，避免白跑。`,
+      disclaimer: cfg.disclaimer || '初筛结果仅供参考，最终以退役军人事务部门审核为准。',
+    };
+  }
+  if (def.code === 'progress_query') {
+    const t = ticket('H');
+    const ref = String(a.ticket || '').slice(0, 80);
+    hub.ingest({ handoffs: [{
+      deviceSn: sn, personKey: (ctx && ctx.personKey) || '', ticket: t, reason: '办理进度查询',
+      summary: `查询编号：${ref}；事项：${String(a.matter || '').slice(0, 80)}；原始输入：${inputText.slice(0, 100)}`,
+    }] });
+    return { ok: true, ticket: t, reference: ref, text: `我帮您登记查询，工单号 ${t}。工作人员查到后会联系您。` };
+  }
+  if (def.code === 'job_match') {
+    const city = String(a.city || '').slice(0, 30);
+    const skills = String(a.skills || inputText).toLowerCase();
+    const scored = (cfg.jobs || []).map((job) => {
+      let score = 0;
+      if (!city || String(job.city || '').includes(city)) score += 2;
+      for (const w of String(job.skills || '').split(',').map((x) => x.trim()).filter(Boolean)) {
+        if (skills.includes(w.toLowerCase())) score += 2;
+      }
+      return { ...job, score };
+    }).sort((x, y) => y.score - x.score).slice(0, 3);
+    return { ok: true, jobs: scored, text: scored.length ? `我给您挑了 ${scored.length} 个较匹配的岗位：${scored.map((j) => j.title).join('、')}。` : '岗位库暂时没有合适匹配，我帮您登记求职意向。' };
+  }
+  if (def.code === 'startup_consult') {
+    return { ok: true, points: cfg.points || [], text: `创业这块可以先看 ${(cfg.points || []).length} 个方向，具体额度以当地最新政策为准。`, suggest: '需要的话我帮您预约创业导师。' };
+  }
+  if (def.code === 'medication_reminder') {
+    const time = String(a.time || '').slice(0, 10);
+    const text = String(a.text || inputText).slice(0, 80);
+    if (!time || !text) return { ok: false, error: 'time 与 text 必填' };
+    const r = await hub.command(sn, 'reminder-add', { at: time, text, repeat: String(a.repeat || 'daily') });
+    return { ok: r.ok !== false, time, text, repeat: String(a.repeat || 'daily'), result: r };
+  }
+  if (def.code === 'health_alert') {
+    const symptom = String(a.symptom || inputText).slice(0, 100);
+    const severity = ['low', 'medium', 'high'].includes(a.severity) ? a.severity : 'high';
+    hub.ingest({ alerts: [{ sn, type: 'health_alert', severity, message: `健康异常：${symptom}`, payload: { symptom, notes: String(a.notes || '').slice(0, 200) } }] });
+    return { ok: true, symptom, severity, text: '我已经把情况发给家属和服务站。如果现在头晕、胸闷或摔倒，请先坐下并拨打 120。' };
+  }
+  if (def.code === 'emergency_guide') {
+    const emergency = String(a.emergency || inputText).slice(0, 120);
+    hub.ingest({
+      alerts: [{ sn, type: 'emergency', severity: 'high', message: `紧急求助：${emergency}`, payload: { emergency, location: String(a.location || '') } }],
+      handoffs: [{ deviceSn: sn, personKey: (ctx && ctx.personKey) || '', ticket: ticket('E'), reason: '紧急求助', summary: `${emergency}；位置：${String(a.location || '未知')}` }],
+    });
+    return { ok: true, emergency, text: cfg.text || '情况紧急请立即拨打 120，并联系家属。', hotline: '120' };
+  }
+  if (def.code === 'anti_fraud_check') {
+    const text = String(a.text || inputText).slice(0, 500);
+    const hits = (cfg.highKeywords || []).filter((w) => text.includes(w));
+    const risk = hits.length >= 2 ? 'high' : hits.length ? 'medium' : 'low';
+    if (risk === 'high') hub.ingest({ alerts: [{ sn, type: 'fraud_risk', severity: 'high', message: `疑似诈骗话术：${hits.join('、')}`, payload: { text: text.slice(0, 300), hits } }] });
+    return { ok: true, risk, hits, text: risk === 'low' ? '这句话里暂时没发现典型诈骗关键词，但只要涉及转账、验证码、共享屏幕，都先停下来。' : cfg.advice || '不要转账、不要给验证码、不要共享屏幕；挂断后联系家属或拨打 96110。' };
+  }
+  if (def.code === 'event_brief') {
+    const keyword = String(a.keyword || inputText).slice(0, 60);
+    const events = (cfg.events || []).filter((e) => !keyword || `${e.name}${e.detail}`.includes(keyword));
+    const list = events.length ? events : cfg.events || [];
+    return { ok: true, events: list, text: list.length ? list.map((e) => `${e.name}：${e.time}，${e.place}`).join('；') : '近期活动我这边还没更新。' };
+  }
+  if (def.code === 'staff_notify' || def.code === 'handoff_staff') {
+    const reason = String(a.reason || (def.code === 'staff_notify' ? '现场通知' : '用户要求转人工')).slice(0, 200);
+    const urgency = ['low', 'medium', 'high'].includes(a.urgency) ? a.urgency : 'medium';
+    const t = ticket('H');
+    hub.ingest({
+      handoffs: [{
+        deviceSn: sn, personKey: (ctx && ctx.personKey) || '', reason: `${urgency === 'high' ? '【紧急】' : ''}${reason}`, ticket: t,
+        summary: `${String(a.summary || '').slice(0, 200)}；用户：${inputText.slice(0, 120)}`,
+      }],
+    });
+    return { ok: true, ticket: t, status: 'pending', reason, urgency };
+  }
+  if (def.code === 'create_lead') {
+    const t = ticket('L');
+    const consented = !!a.consented;
+    const intentText = String(a.intent || 'medium').toLowerCase();
+    const intent = intentText === 'high' ? 3 : intentText === 'low' ? 1 : 2;
+    hub.ingest({
+      leads: [{
+        deviceSn: sn, personKey: (ctx && ctx.personKey) || '', ticket: t,
+        name: String(a.name || '').slice(0, 60),
+        phone: consented ? String(a.phone || '').slice(0, 30) : '',
+        topic: String(a.topic || inputText).slice(0, 200),
+        intent, consented, source: 'device', notes: inputText || '',
+      }],
+    });
+    return { ok: true, ticket: t, consented, intent };
+  }
+  if (def.code === 'action_demo' || def.code === 'expression_demo' || def.code === 'music_demo') {
+    const type = def.code === 'action_demo' ? 'action' : def.code === 'expression_demo' ? 'expression' : 'music-play';
+    const name = String(a.action || a.expression || a.name || cfg.action || cfg.expression || '').slice(0, 80);
+    if (!name) return { ok: false, error: '缺少演示名称' };
+    const r = await hub.command(sn, type, { name });
+    return { ok: r.ok !== false, type, name, result: r };
+  }
+  if (def.code === 'mood_checkin') {
+    const mood = String(a.mood || inputText).slice(0, 40);
+    const key = Object.keys(cfg.replies || {}).find((k) => mood.includes(k));
+    const reply = (key ? cfg.replies[key] : cfg.fallback) || '我在呢，您慢慢说。';
+    if (a.risk === 'high' || /不想活|轻生|自杀/.test(inputText)) {
+      hub.ingest({ handoffs: [{ deviceSn: sn, personKey: (ctx && ctx.personKey) || '', ticket: ticket('H'), reason: '情绪高风险', summary: inputText.slice(0, 300) }] });
+      return { ok: true, mood, risk: 'high', text: '我很在意您现在的安全。先别一个人扛着，我帮您联系工作人员和家人，好吗？' };
+    }
+    return { ok: true, mood, risk: a.risk || 'low', text: reply };
+  }
+  return { ok: false, error: `未知内置技能 ${def.code}` };
+}
+
+async function runHttp(hub, sn, def, args, ctx) {
+  const cfg = def.config || {};
+  const url = String(cfg.url || '').trim();
+  if (!url) return { ok: false, error: 'HTTP 技能未配置 url' };
+  if (!hostAllowed(url)) return { ok: false, error: `目标主机不在允许列表：${url}` };
+  const method = String(cfg.method || 'POST').toUpperCase();
+  const headers = { 'Content-Type': 'application/json', ...(cfg.headers || {}) };
+  let body;
+  if (method !== 'GET' && method !== 'HEAD') {
+    if (cfg.bodyTemplate) {
+      const ctxAll = { ...ctx, input: (ctx && ctx.input) || '', args: args || {} };
+      body = renderTemplate(cfg.bodyTemplate, ctxAll);
+    } else {
+      body = JSON.stringify({ input: args || {}, deviceSn: sn, personKey: (ctx && ctx.personKey) || '' });
+    }
+  }
+  const timeout = Number(cfg.timeoutMs) || ((config.get().skills && config.get().skills.timeoutMs) || 8000);
+  const res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(timeout) });
+  const text = await res.text();
+  let data = text;
+  try { data = JSON.parse(text); } catch { /* keep text */ }
+  return { ok: res.ok, status: res.status, data };
+}
+
+async function runAction(hub, sn, def, args) {
+  const cfg = def.config || {};
+  const name = String(cfg.name || (args && args.name) || '').trim();
+  if (!name) return { ok: false, error: '动作技能未配置 name' };
+  const r = await hub.command(sn, cfg.custom ? 'custom-action' : 'action', { name });
+  return { ok: true, result: r };
+}
+
+async function run(hub, sn, code, args, ctx = {}) {
+  const started = Date.now();
+  const snapshot = hub.getSnapshot();
+  const def = byCode(snapshot, code);
+  if (!def) return { ok: false, error: `技能不存在或未启用：${code}`, latencyMs: Date.now() - started };
+  try {
+    let result;
+    if (def.type === 'builtin') result = await runBuiltin(hub, sn, def, args, ctx);
+    else if (def.type === 'http') result = await runHttp(hub, sn, def, args, ctx);
+    else if (def.type === 'action') result = await runAction(hub, sn, def, args);
+    else result = { ok: false, error: `未知技能类型 ${def.type}` };
+    return { ...result, code, latencyMs: Date.now() - started };
+  } catch (e) {
+    log.warn(`技能执行失败 ${code}: ${e.message}`);
+    return { ok: false, error: e.message, code, latencyMs: Date.now() - started };
+  }
+}
+
+module.exports = { defs, byCode, toTools, run, renderTemplate, hostAllowed };

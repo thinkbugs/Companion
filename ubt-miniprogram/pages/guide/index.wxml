@@ -1,0 +1,65 @@
+<view class="page help-page">
+  <view class="help-hero">
+    <view class="help-orbit"></view>
+    <view class="help-kicker">HELP CENTER · 云班长</view>
+    <view class="help-title">使用帮助</view>
+    <view class="help-sub">从第一次绑定到日常使用，按场景找到答案；不确定时可以直接联系服务站。</view>
+    <view class="help-meta">
+      <text>6 类场景</text><text class="help-dot">·</text><text>操作步骤</text><text class="help-dot">·</text><text>隐私说明</text>
+    </view>
+  </view>
+
+  <view class="section">
+    <view class="section-head"><view class="section-title">快速上手</view><view class="section-more">4 步开始</view></view>
+    <view class="starter-list">
+      <view wx:for="{{starters}}" wx:key="step" class="starter-row">
+        <view class="starter-no">{{item.step}}</view>
+        <view class="starter-line"></view>
+        <view class="flex1">
+          <view class="starter-title">{{item.title}}</view>
+          <view class="starter-desc">{{item.desc}}</view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view class="section">
+    <view class="section-head"><view class="section-title">常用入口</view></view>
+    <view class="quick-grid">
+      <view wx:for="{{links}}" wx:key="title" class="quick-card" data-url="{{item.url}}" bindtap="goLink">
+        <view class="quick-icon"><image class="ico-md" src="{{item.icon}}"></image></view>
+        <view class="quick-title">{{item.title}}</view>
+        <view class="quick-sub">{{item.desc}}</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="section">
+    <view class="section-head"><view class="section-title">按场景查找</view><view class="section-more">点开查看</view></view>
+    <view class="faq-list">
+      <view wx:for="{{sections}}" wx:key="title" class="faq-card {{active === index ? 'open' : ''}}">
+        <view class="faq-head" data-index="{{index}}" bindtap="toggle">
+          <view class="flex1">
+            <view class="faq-title">{{item.title}}</view>
+            <view class="faq-summary">{{item.summary}}</view>
+          </view>
+          <view class="faq-chevron">{{active === index ? '−' : '+'}}</view>
+        </view>
+        <view wx:if="{{active === index}}" class="faq-body">
+          <view wx:for="{{item.tips}}" wx:for-item="tip" wx:key="*this" class="faq-tip">
+            <view class="faq-bullet"></view>
+            <view class="faq-text">{{tip}}</view>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view class="help-contact">
+    <view class="help-contact-title">仍然找不到答案？</view>
+    <view class="help-contact-sub">在线登记后进入服务站待办，员工可按站内流程跟进。</view>
+    <button class="btn btn-primary btn-block mt-16" bindtap="goContact">联系服务站</button>
+  </view>
+
+  <view class="help-foot">不同服务站的唤醒词、角色与可用功能可能不同，以现场设置和后台配置为准。</view>
+</view>

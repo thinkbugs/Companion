@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ink">#12241F</color>
+    <color name="cream">#F4F0E6</color>
+    <color name="jade">#2F6B57</color>
+    <color name="splash_bg">#CDE6FA</color>
+    <color name="splash_bar">#9FC7F2</color>
+</resources>

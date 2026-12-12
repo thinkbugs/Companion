@@ -1,0 +1,83 @@
+{
+  "pages": [
+    "pages/home/index",
+    "pages/chat/index",
+    "pages/control/index",
+    "pages/shows/index",
+    "pages/market/index",
+    "pages/ticket/index",
+    "pages/messages/index",
+    "pages/voice/index",
+    "pages/rituals/index",
+    "pages/appointment/index",
+    "pages/mine/index",
+    "pages/account/index",
+    "pages/login/index",
+    "pages/bind/index",
+    "pages/reminders/index",
+    "pages/faces/index",
+    "pages/members/index",
+    "pages/staff/index",
+    "pages/favorites/index",
+    "pages/guide/index",
+    "pages/about/index",
+    "pages/feedback/index",
+    "pages/contact/index",
+    "pages/people/index",
+    "pages/people/detail/index",
+    "pages/music/index"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#12241f",
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "云班长",
+    "backgroundColor": "#f4f0e6",
+    "backgroundTextStyle": "dark",
+    "enablePullDownRefresh": false
+  },
+  "tabBar": {
+    "color": "#6b7a73",
+    "selectedColor": "#2f6b57",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/home/index",
+        "text": "首页",
+        "iconPath": "assets/icons/home-muted.png",
+        "selectedIconPath": "assets/icons/home-jade.png"
+      },
+      {
+        "pagePath": "pages/chat/index",
+        "text": "对话",
+        "iconPath": "assets/icons/message-circle-muted.png",
+        "selectedIconPath": "assets/icons/message-circle-jade.png"
+      },
+      {
+        "pagePath": "pages/control/index",
+        "text": "遥控",
+        "iconPath": "assets/icons/gamepad-2-muted.png",
+        "selectedIconPath": "assets/icons/gamepad-2-jade.png"
+      },
+      {
+        "pagePath": "pages/shows/index",
+        "text": "表演",
+        "iconPath": "assets/icons/drama-muted.png",
+        "selectedIconPath": "assets/icons/drama-jade.png"
+      },
+      {
+        "pagePath": "pages/mine/index",
+        "text": "我的",
+        "iconPath": "assets/icons/user-round-muted.png",
+        "selectedIconPath": "assets/icons/user-round-jade.png"
+      }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json",
+  "permission": {
+    "scope.userLocation": {
+      "desc": "用于发现同一局域网内的机器人"
+    }
+  }
+}

@@ -1,0 +1,110 @@
+<view class="page account-page">
+  <view class="account-hero">
+    <view class="account-orb"></view>
+    <view class="account-top">
+      <view class="flex1">
+        <view class="account-eyebrow">ACCOUNT & SECURITY</view>
+        <view class="account-title">账号与安全</view>
+        <view class="account-sub">管理登录账号、密码、手机号与登录设备。微信登录始终可用。</view>
+      </view>
+      <view class="account-hero-icon"><image class="ico-lg" src="/assets/icons/shield-check-white.png"></image></view>
+    </view>
+    <view class="account-status">
+      <view class="status-item"><view class="status-label">登录账号</view><view class="status-value">{{loginName || '未设置'}}</view></view>
+      <view class="status-item"><view class="status-label">密码</view><view class="status-value">{{hasPassword ? '已设置' : '未设置'}}</view></view>
+      <view class="status-item"><view class="status-label">微信</view><view class="status-value">已绑定</view></view>
+    </view>
+  </view>
+
+  <view wx:if="{{loading}}" class="card mt-20"><view class="empty"><view class="empty-mark">安</view><view class="empty-title">正在读取账号信息…</view></view></view>
+
+  <block wx:else>
+    <view wx:if="{{forceChange || mustChangePassword}}" class="account-alert">
+      <image class="ico-sm" src="/assets/icons/shield-check-jade.png"></image>
+      <view class="flex1">
+        <view class="account-alert-title">管理员已重置密码，请先设置新密码</view>
+        <view class="account-alert-sub" wx:if="{{authMethod === 'wechat'}}">当前微信身份已验证，可直接设置新登录账号和新密码。</view>
+        <view class="account-alert-sub" wx:else>请输入管理员提供的临时密码作为“当前密码”，再设置新密码。</view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">{{hasPassword ? '修改登录账号与密码' : '设置登录账号与密码'}}</view></view>
+      <view class="card">
+        <view class="field-label">登录账号</view>
+        <input class="input" value="{{loginName}}" maxlength="24" placeholder="4–24 位字母、数字、下划线或短横线" bindinput="onLoginName" />
+        <view wx:if="{{hasPassword}}" class="field-label">当前密码</view>
+        <input wx:if="{{hasPassword}}" class="input" password="{{!showPassword}}" value="{{currentPassword}}" maxlength="64" placeholder="修改前需验证当前密码" bindinput="onCurrentPassword" />
+        <view class="field-label">新密码</view>
+        <view class="password-row">
+          <input class="input flex1" password="{{!showPassword}}" value="{{newPassword}}" maxlength="64" placeholder="至少 8 位，含字母和数字" bindinput="onNewPassword" />
+          <view class="password-eye" bindtap="togglePassword">{{showPassword ? '隐藏' : '显示'}}</view>
+        </view>
+        <view class="field-label">确认新密码</view>
+        <input class="input" password="{{!showPassword}}" value="{{confirmPassword}}" maxlength="64" placeholder="再次输入新密码" bindinput="onConfirmPassword" />
+        <view class="account-note">密码仅用于“账号密码登录”；微信登录不受影响。修改密码会退出其他设备。</view>
+        <button wx:if="{{forceChange && hasPassword && authMethod === 'wechat'}}" class="btn btn-primary btn-block mt-20" loading="{{resetting}}" bindtap="resetByWechat">用微信身份设置新密码</button>
+        <button wx:else class="btn btn-primary btn-block mt-20" loading="{{saving}}" bindtap="savePassword">{{hasPassword ? '保存修改' : '设置账号密码'}}</button>
+        <view wx:if="{{hasPassword}}" class="account-reset" bindtap="resetByWechat">
+          {{authMethod === 'wechat' ? '忘记当前密码？用当前微信身份重置' : '忘记当前密码？请退出后用微信登录重置'}}
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">账号信息</view></view>
+      <view class="card">
+        <view class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/user-round-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">昵称</view><view class="list-sub">{{user.nickname || '微信用户'}}</view></view>
+        </view>
+        <view class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/clipboard-list-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">手机号</view><view class="list-sub">{{phoneText}} · 用于预约/取号联系</view></view>
+        </view>
+        <view class="list-item" bindtap="showPrivacy">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/shield-check-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">隐私与授权</view><view class="list-sub">{{consentText}} · 记忆可逐条删除</view></view>
+          <text class="chevron">›</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">登录设备</view><view class="section-more">{{sessions.length}} 个会话</view></view>
+      <view class="card">
+        <view wx:for="{{sessions}}" wx:key="id" class="session-row">
+          <view class="session-icon"><image class="ico-sm" src="/assets/icons/{{item.device === 'Android' || item.device === 'iPhone / iPad' ? 'wifi-jade' : 'server-jade'}}.png"></image></view>
+          <view class="flex1">
+            <view class="session-title">{{item.device}} <text wx:if="{{item.current}}" class="tag tag-jade">当前</text></view>
+            <view class="session-sub">{{item.authMethodLabel}}登录 · {{item.timeText}}{{item.ip ? ' · ' + item.ip : ''}}</view>
+          </view>
+          <view wx:if="{{!item.current}}" class="tag tag-danger" data-item="{{item}}" bindtap="revokeSession">{{revokingId === item.id ? '退出中' : '退出'}}</view>
+        </view>
+        <button wx:if="{{sessions.length > 1}}" class="btn btn-ghost btn-block mt-16" bindtap="logoutOthers">退出其他设备</button>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">安全与注销</view></view>
+      <view class="card">
+        <view class="list-item" bindtap="requestDeletion">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/building-2-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">账号注销</view>
+            <view class="list-sub">{{deletionRequestedAt ? '已提交申请，等待服务站处理' : '提交注销申请，由服务站核验身份后办理'}}{{deletionReason ? ' · ' + deletionReason : ''}}</view>
+          </view>
+          <view class="tag {{deletionRequestedAt ? 'tag-copper' : ''}}">{{deletionRequestedAt ? '已申请' : '申请'}}</view>
+        </view>
+        <view class="list-item" bindtap="showPrivacy">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/shield-check-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">数据使用说明</view><view class="list-sub">对话、服务记录与家人留言的用途</view></view>
+          <text class="chevron">›</text>
+        </view>
+      </view>
+    </view>
+
+    <button class="btn btn-danger btn-block mt-32" loading="{{loggingOut}}" bindtap="logout">退出登录</button>
+    <view class="footer-note">账号与服务记录由云班长统一管理</view>
+  </block>
+</view>

@@ -1,0 +1,80 @@
+<view class="page">
+  <view class="ticket-hero">
+    <view class="between">
+      <view>
+        <view class="ticket-eyebrow">SERVICE QUEUE</view>
+        <view class="ticket-title">现场取号</view>
+        <view class="ticket-sub">取号后可在手机上查看排队进度与叫号</view>
+      </view>
+      <view class="ticket-hero-icon"><image class="ico-lg" src="/assets/icons/ticket-white.png"></image></view>
+    </view>
+    <view class="ticket-device" wx:if="{{device}}">{{device.name}} · {{device.online ? '在线' : '离线'}}</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="card mt-24"><view class="empty"><view class="empty-title">正在读取…</view></view></view>
+
+  <view wx:elif="{{!device}}" class="card mt-24">
+    <view class="empty"><view class="empty-mark"><image class="ico-xl" src="/assets/icons/ticket-jade.png"></image></view><view class="empty-title">还没有绑定设备</view></view>
+    <button class="btn btn-primary btn-block" bindtap="goBind">去绑定</button>
+  </view>
+
+  <block wx:else>
+    <view wx:if="{{ticket}}" class="card mt-24 ticket-card">
+      <view class="between">
+        <view class="ticket-service">{{ticket.serviceLabel}} · {{ticket.deviceName}}</view>
+        <view class="ticket-status {{ticket.status}}">{{ticket.statusText}}</view>
+      </view>
+      <view class="ticket-number">{{ticket.ticketNo}}</view>
+      <view class="ticket-stats">
+        <view class="ticket-stat"><view class="ticket-stat-value">{{ticket.position > 0 ? ticket.position : '—'}}</view><view class="ticket-stat-label">您前面</view></view>
+        <view class="ticket-stat"><view class="ticket-stat-value">{{ticket.waiting}}</view><view class="ticket-stat-label">当前等待</view></view>
+        <view class="ticket-stat"><view class="ticket-stat-value">{{ticket.counter || '—'}}</view><view class="ticket-stat-label">窗口</view></view>
+      </view>
+      <view wx:if="{{ticket.status === 'called'}}" class="ticket-call">请到 {{ticket.counter || '服务窗口'}} 办理</view>
+      <view wx:else class="ticket-hint">页面每 5 秒自动刷新；请留意机器人叫号。</view>
+      <button wx:if="{{ticket.status === 'waiting' || ticket.status === 'called'}}" class="btn btn-ghost btn-block mt-16" bindtap="cancel">取消排队</button>
+    </view>
+
+    <view wx:if="{{lastDone && !reviewed}}" class="card mt-24">
+      <view class="between">
+        <view><view class="card-title">为本次服务打分</view><view class="card-sub">{{lastDone.serviceLabel}} · {{lastDone.ticketNo}}</view></view>
+        <view class="tag tag-jade">已完成</view>
+      </view>
+      <view class="stars">
+        <text wx:for="{{ratingValues}}" wx:key="*this" class="star {{review.rating >= item ? 'on' : ''}}" data-value="{{item}}" bindtap="setRating">★</text>
+      </view>
+      <view class="review-tags">
+        <view wx:for="{{reviewTags}}" wx:key="label" class="review-tag {{item.active ? 'on' : ''}}" data-tag="{{item.label}}" bindtap="toggleTag">{{item.label}}</view>
+      </view>
+      <textarea class="textarea mt-16" value="{{review.comment}}" maxlength="200" placeholder="还有什么想告诉我们（可选）" bindinput="onComment"></textarea>
+      <button class="btn btn-primary btn-block mt-16" bindtap="submitReview">提交评价</button>
+    </view>
+
+    <view wx:if="{{lastDone && reviewed}}" class="card mt-24">
+      <view class="empty small-empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/circle-check-jade.png"></image></view><view class="empty-title">感谢您的评价</view><view class="empty-sub">我们会把意见反馈给服务站</view></view>
+    </view>
+
+    <block wx:if="{{!ticket}}">
+      <view class="section">
+        <view class="section-head"><view class="section-title">选择业务</view></view>
+        <view class="grid-4">
+          <view wx:for="{{types}}" wx:key="key" class="type-card {{serviceType === item.key ? 'active' : ''}}" data-key="{{item.key}}" bindtap="pickType">
+            <view class="type-icon"><image class="ico-md" src="/assets/icons/{{item.icon}}-jade.png"></image></view>
+            <view class="type-label">{{item.label}}</view>
+          </view>
+        </view>
+      </view>
+
+      <view class="card mt-24">
+        <view class="field-label">称呼</view>
+        <input class="input" value="{{name}}" maxlength="20" placeholder="怎么称呼您" bindinput="onName" />
+        <view class="field-label">手机号（可选，用于服务站联系）</view>
+        <input class="input" type="number" value="{{phone}}" maxlength="20" placeholder="选填" bindinput="onPhone" />
+        <button class="btn btn-primary btn-block mt-24" loading="{{submitting}}" bindtap="take">取号</button>
+        <view class="banner mt-16">取号免费；过号后可重新取号。叫号会同步到机器人屏幕与语音。</view>
+      </view>
+    </block>
+  </block>
+
+  <view class="footer-note">取号数据仅用于本站排队与服务改进。</view>
+</view>

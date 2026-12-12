@@ -1,0 +1,18 @@
+.modal-mask {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(18, 36, 31, 0.45);
+  display: flex; align-items: center; justify-content: center;
+  padding: 48rpx;
+}
+.modal-card {
+  width: 100%; max-width: 560rpx;
+  background: #ffffff; border-radius: 28rpx; padding: 40rpx 34rpx 30rpx;
+  box-shadow: 0 30rpx 80rpx rgba(0, 0, 0, 0.24);
+}
+.modal-eyebrow { font-size: 22rpx; color: #8a5f27; letter-spacing: 4rpx; text-align: center; }
+.modal-code {
+  font-size: 72rpx; font-weight: 800; letter-spacing: 14rpx;
+  color: #24483c; text-align: center; margin: 18rpx 0 8rpx;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+}
+.modal-sub { text-align: center; color: #6b7a73; font-size: 23rpx; }

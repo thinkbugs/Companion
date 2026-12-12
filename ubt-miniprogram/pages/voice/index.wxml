@@ -1,0 +1,97 @@
+<view class="page voice-page">
+  <view class="voice-hero">
+    <view class="voice-orb voice-orb-a"></view>
+    <view class="voice-orb voice-orb-b"></view>
+    <view class="voice-eyebrow">FAMILY VOICE</view>
+    <view class="voice-title">我的声音</view>
+    <view class="voice-sub">复刻您的声音，文字留言也能用您的语气说给家人听。仅您本人可用，可随时删除。</view>
+    <view class="voice-status">
+      <view class="dot {{statusTone === 'jade' ? 'dot-on' : 'dot-off'}}"></view>
+      <text>{{statusText}}</text>
+    </view>
+  </view>
+
+  <view wx:if="{{loading}}" class="card mt-20"><view class="empty"><view class="empty-mark">云</view><view class="empty-title">正在读取…</view></view></view>
+
+  <view wx:elif="{{denied}}" class="card mt-20">
+    <view class="empty">
+      <view class="empty-mark"><image class="ico-lg" src="/assets/icons/shield-check-jade.png"></image></view>
+      <view class="empty-title">仅设备主人或家人可复刻声音</view>
+      <view class="empty-sub">访客或未绑定设备时不能上传声音样本。</view>
+      <button class="btn btn-ghost btn-sm mt-16" bindtap="goBack">返回</button>
+    </view>
+  </view>
+
+  <block wx:else>
+    <view wx:if="{{active && profile}}" class="card voice-card mt-20">
+      <view class="between">
+        <view>
+          <view class="card-title">{{profile.name || '我的声音'}}</view>
+          <view class="card-sub">已绑定到您的文字留言 · {{profileDurationText}}样本</view>
+        </view>
+        <view class="tag tag-jade">可用</view>
+      </view>
+      <view wx:if="{{voice.error}}" class="voice-recovery">
+        <image class="ico-sm" src="/assets/icons/refresh-cw-jade.png"></image>
+        <text>{{voice.error}}</text>
+      </view>
+      <view class="voice-preview">
+        <view class="field-label">试听一句话</view>
+        <input class="input" value="{{previewText}}" maxlength="60" placeholder="写一句话" bindinput="onPreviewText" />
+        <view class="voice-preview-note">最多 60 字；试听每分钟限 6 次。</view>
+        <button class="btn btn-primary btn-block mt-16" loading="{{previewing}}" bindtap="preview">用我的声音试听</button>
+      </view>
+      <view class="voice-actions">
+        <button class="btn btn-ghost btn-sm" bindtap="toggleRecord">{{recording ? '停止录音' : '重新录音'}}</button>
+        <button class="btn btn-text btn-sm danger" bindtap="remove">删除我的声音</button>
+      </view>
+    </view>
+
+    <view wx:if="{{voice && voice.status === 'enrolling'}}" class="card voice-card mt-20">
+      <view class="voice-enrolling">
+        <view class="pulse"></view>
+        <view class="flex1">
+          <view class="card-title">正在复刻您的声音</view>
+          <view class="card-sub">通常需要 20–60 秒；完成后文字留言会自动使用您的音色。</view>
+        </view>
+      </view>
+      <view class="enrolling-foot">
+        <text>复刻期间可以先去做别的，回到此页会自动刷新。</text>
+        <button class="btn btn-ghost btn-sm" bindtap="reloadVoice">刷新状态</button>
+      </view>
+    </view>
+
+    <view wx:if="{{voice && voice.status === 'failed'}}" class="card voice-card mt-20">
+      <view class="card-title">复刻未完成</view>
+      <view class="card-sub">{{voice.error || '请换一个安静环境，重新录制 20 秒。'}}</view>
+    </view>
+
+    <view wx:if="{{!active && (!voice || voice.status !== 'enrolling')}}" class="card voice-card mt-20">
+      <view class="voice-step">
+        <view class="step-no">1</view>
+        <view class="flex1">
+          <view class="list-title">授权使用声音</view>
+          <view class="list-sub">仅用于您发出的文字留言播报；不会用于人脸或身份识别。</view>
+        </view>
+        <switch checked="{{consent}}" color="#2f6b57" bindchange="toggleConsent" />
+      </view>
+      <view class="voice-step">
+        <view class="step-no">2</view>
+        <view class="flex1">
+          <view class="list-title">安静环境下朗读</view>
+          <view class="list-sub">保持自然语速，约 20 秒；请读满一整段。</view>
+        </view>
+      </view>
+      <view class="sample-box">
+        <view class="sample-label">建议朗读</view>
+        <view class="sample-text">{{sampleText}}</view>
+      </view>
+      <button class="btn btn-primary btn-block mt-16" loading="{{uploading}}" bindtap="toggleRecord">
+        {{recording ? '停止录音（' + seconds + 's）' : (uploading ? '上传中…' : '录制 20 秒')}}
+      </button>
+      <view class="voice-note">录音采用 WAV 16kHz；样本经加密上传，复刻完成后原始样本会随删除一起清理。</view>
+    </view>
+  </block>
+
+  <view class="voice-foot">文字留言优先使用您的音色；未复刻或合成失败时回退为云班长音色，并在留言状态中如实体现。</view>
+</view>

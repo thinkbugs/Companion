@@ -1,0 +1,119 @@
+<view class="page detail-page">
+  <view wx:if="{{loading}}" class="detail-loading">
+    <view class="skeleton-hero"></view>
+    <view class="skeleton-card"></view>
+    <view class="skeleton-card"></view>
+  </view>
+
+  <view wx:elif="{{error}}" class="card state-card">
+    <view class="empty-mark">!</view>
+    <view class="empty-title">人物档案暂时不可用</view>
+    <view class="empty-sub">{{error}}</view>
+    <button class="btn btn-ghost btn-sm mt-20" bindtap="retry">重新加载</button>
+  </view>
+
+  <block wx:else>
+    <view class="person-hero">
+      <view class="person-orbit"></view>
+      <view class="person-hero-top">
+        <view class="person-avatar-lg">{{person.initial}}</view>
+        <view class="flex1">
+          <view class="person-name-row">
+            <view class="person-name">{{person.name}}</view>
+            <view class="person-relation">{{person.relation}}</view>
+          </view>
+          <view class="person-line">首次对话 {{person.firstTalkText}}</view>
+          <view class="person-line soft">{{person.memoryCount}} 条记忆 · {{person.memoryEnabled ? '记忆已授权' : '记忆已关闭'}}</view>
+        </view>
+        <view class="hero-switch" catchtap="noop">
+          <switch wx:if="{{canToggle}}" checked="{{person.memoryEnabled}}" color="#d9b071" disabled="{{toggling}}" bindchange="toggleMemoryEnabled" />
+          <view wx:else class="locked-switch">默认开启</view>
+        </view>
+      </view>
+      <view class="person-hero-actions">
+        <button class="hero-action" loading="{{exporting}}" bindtap="exportJson">
+          <image class="hero-action-icon" src="/assets/icons/notebook-pen-jade.png"></image>
+          导出 JSON
+        </button>
+      </view>
+    </view>
+
+    <view wx:if="{{demo}}" class="demo-banner">
+      <view class="demo-tag">演示数据</view>
+      <view class="flex1">后台人物接口尚未就绪；编辑、删除和开关仅在本机演示中生效。</view>
+    </view>
+
+    <view wx:if="{{!canToggle}}" class="toggle-note">
+      当前版本记忆默认开启；人物记忆授权开关将在后续版本开放。
+    </view>
+
+    <view wx:if="{{!person.memoryEnabled}}" class="disabled-banner">
+      <view class="disabled-title">记忆授权已关闭</view>
+      <view class="disabled-sub">机器人不会为 {{person.name}} 写入新记忆，也不会在对话中注入已有记忆。历史记忆仍可查看和删除。</view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">记忆列表</view><view class="section-more">{{counts.all}} 条</view></view>
+      <view class="filter-row">
+        <view class="filter-chip {{filter === 'all' ? 'active' : ''}}" data-type="all" bindtap="pickFilter">全部 {{counts.all}}</view>
+        <view class="filter-chip {{filter === 'fact' ? 'active' : ''}}" data-type="fact" bindtap="pickFilter">事实 {{counts.fact}}</view>
+        <view class="filter-chip {{filter === 'pref' ? 'active' : ''}}" data-type="pref" bindtap="pickFilter">偏好 {{counts.pref}}</view>
+        <view class="filter-chip {{filter === 'event' ? 'active' : ''}}" data-type="event" bindtap="pickFilter">事件 {{counts.event}}</view>
+      </view>
+
+      <view wx:if="{{visible.length}}" class="memory-list">
+        <view wx:for="{{visible}}" wx:key="id" class="memory-card">
+          <view class="memory-top">
+            <view class="type-tag {{item.typeClass}}">{{item.typeLabel}}</view>
+            <view class="memory-time">{{item.sourceAtText}}</view>
+          </view>
+          <view class="memory-content">{{item.content}}</view>
+          <view class="memory-actions">
+            <view class="memory-action" data-id="{{item.id}}" bindtap="openEdit">编辑</view>
+            <view class="memory-action danger" data-id="{{item.id}}" bindtap="deleteMemory">删除</view>
+          </view>
+        </view>
+      </view>
+
+      <view wx:elif="{{counts.all}}" class="card state-card small">
+        <view class="empty-title">这个类型下还没有记忆</view>
+        <view class="empty-sub">切换上方分类查看其他记忆。</view>
+      </view>
+
+      <view wx:else class="card state-card small">
+        <view class="empty-mark"><image class="ico-lg" src="/assets/icons/history-jade.png"></image></view>
+        <view class="empty-title">还没有保存记忆</view>
+        <view class="empty-sub">云班长只在明确说“记住我……”并获授权后保存。</view>
+      </view>
+    </view>
+
+    <view class="stranger-note">
+      <view class="stranger-icon"><image class="ico-sm" src="/assets/icons/shield-check-jade.png"></image></view>
+      <view class="flex1">
+        <view class="stranger-title">未登记人脸不会读取记忆</view>
+        <view class="stranger-sub">陌生人只能普通对话，不关联人物档案；关闭开关后，该人物的记忆也不会被写入或注入。</view>
+      </view>
+    </view>
+
+    <view class="detail-foot">删除为软删除并写入审计；导出包含人物信息与全部记忆。</view>
+  </block>
+
+  <view wx:if="{{editing}}" class="sheet-mask" catchtap="closeEdit">
+    <view class="edit-sheet" catchtap="noop">
+      <view class="sheet-handle"></view>
+      <view class="sheet-head">
+        <view>
+          <view class="sheet-title">编辑记忆</view>
+          <view class="sheet-sub">修改后会同步到机器人可使用的记忆。</view>
+        </view>
+        <view class="sheet-close" bindtap="closeEdit">×</view>
+      </view>
+      <textarea class="textarea edit-textarea" value="{{editText}}" maxlength="300" placeholder="请输入记忆内容" bindinput="onEditText" />
+      <view class="sheet-counter">{{editText.length}} / 300</view>
+      <view class="sheet-actions">
+        <button class="btn btn-ghost flex1" bindtap="closeEdit">取消</button>
+        <button class="btn btn-primary flex1" bindtap="saveEdit">保存</button>
+      </view>
+    </view>
+  </view>
+</view>

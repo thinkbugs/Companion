@@ -1,0 +1,9 @@
+.fav-head { display: flex; align-items: flex-end; justify-content: space-between; padding: 8rpx 4rpx 20rpx; }
+.fav-title-main { font-size: 40rpx; font-weight: 700; color: #213a30; letter-spacing: 1rpx; }
+.fav-sub-main { margin-top: 8rpx; font-size: 24rpx; color: #7b8a82; }
+.fav-link { font-size: 24rpx; color: #2f6b57; }
+.fav-row { display: flex; align-items: center; padding: 22rpx 4rpx; border-bottom: 1rpx solid #eee7d8; }
+.fav-row:last-child { border-bottom: none; }
+.fav-main { flex: 1; min-width: 0; margin-right: 16rpx; }
+.fav-title { font-size: 28rpx; color: #2b3f36; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fav-sub { margin-top: 6rpx; font-size: 22rpx; color: #8b9891; }

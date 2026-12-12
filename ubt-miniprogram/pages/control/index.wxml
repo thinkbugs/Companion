@@ -1,0 +1,84 @@
+<view class="page">
+  <view wx:if="{{!device}}" class="card">
+    <view class="empty"><view class="empty-mark">＋</view><view class="empty-title">未绑定设备</view><view class="empty-sub">绑定后可查看画面、调节音量与字幕</view></view>
+  </view>
+
+  <block wx:else>
+    <view class="card">
+      <view class="between">
+        <view>
+          <view class="card-title">{{device.name}}</view>
+          <view class="card-sub">{{device.online ? '在线' : '离线'}} · {{device.battery === null ? '电量未知' : device.battery + '%'}}{{device.charging ? ' · 充电中' : ''}}</view>
+        </view>
+        <view class="tag {{device.online ? 'tag-jade' : 'tag-danger'}}">{{device.online ? '在线' : '离线'}}</view>
+      </view>
+    </view>
+
+    <view class="section card">
+      <view class="between">
+        <view class="card-title row gap-8"><image class="title-ico" src="/assets/icons/scan-face-jade.png"></image>设备画面</view>
+        <view class="tag {{frameError ? 'tag-copper' : 'tag-jade'}}">{{frameError ? '重连中' : '画面'}}</view>
+      </view>
+      <view class="video-stage">
+        <image wx:if="{{framePath}}" class="video-frame" src="{{framePath}}" mode="aspectFit" binderror="noop"></image>
+        <view wx:else class="video-empty">
+          <image class="video-empty-icon" src="/assets/icons/camera-white.png"></image>
+          <view class="video-empty-title">{{frameError || '正在连接机器人画面…'}}</view>
+          <view class="video-empty-sub">画面由服务站机器人实时提供，不会下发机器人令牌</view>
+        </view>
+      </view>
+      <view class="video-foot">
+        <text class="tiny muted">{{frameError || (frameUpdatedText ? '最近更新：' + frameUpdatedText : '等待画面')}}</text>
+        <text class="video-refresh" bindtap="refreshFrame">刷新画面</text>
+      </view>
+    </view>
+
+    <view class="section card">
+      <view class="between">
+        <view class="card-title">移动与转向</view>
+        <view class="tag tag-jade">可用</view>
+      </view>
+      <view class="row gap-8 mt-12">
+        <text class="tiny muted">步数</text>
+        <view wx:for="{{steps}}" wx:key="*this" class="step-chip {{step === item ? 'active' : ''}}" data-step="{{item}}" bindtap="pickStep">{{item}} 步</view>
+      </view>
+      <view class="dpad">
+        <view class="pad-btn up" data-dir="forward" bindtap="move"><image class="pad-ico" src="/assets/icons/arrow-up-ink.png"></image><text class="pad-label">前进</text></view>
+        <view class="pad-btn left" data-dir="left" bindtap="turn"><image class="pad-ico" src="/assets/icons/arrow-left-ink.png"></image><text class="pad-label">左转</text></view>
+        <view class="pad-btn center" bindtap="stop"><image class="pad-ico" src="/assets/icons/square-white.png"></image></view>
+        <view class="pad-btn right" data-dir="right" bindtap="turn"><image class="pad-ico" src="/assets/icons/arrow-right-ink.png"></image><text class="pad-label">右转</text></view>
+        <view class="pad-btn down" data-dir="backward" bindtap="move"><image class="pad-ico" src="/assets/icons/arrow-down-ink.png"></image><text class="pad-label">后退</text></view>
+      </view>
+      <view class="turn-bar">
+        <view class="row gap-8"><image class="title-ico" src="/assets/icons/refresh-cw-jade.png"></image><text class="turn-title">原地转向</text></view>
+        <view class="row gap-8">
+          <view wx:for="{{turnSteps}}" wx:key="step" class="step-chip {{turnStep === item.step ? 'active' : ''}}" data-step="{{item.step}}" bindtap="pickTurnStep">{{item.label}}</view>
+        </view>
+      </view>
+      <view class="tiny muted mt-12">每次按所选步数执行一次；随时可点中间停止。移动与转向走 Companion 本地通道。</view>
+    </view>
+
+    <view class="section card">
+      <view class="between"><view class="card-title row gap-8"><image class="title-ico" src="/assets/icons/volume-2-ink.png"></image>语音与音量</view><view class="tag tag-copper">{{volume}}%</view></view>
+      <slider class="mt-16" min="0" max="100" step="5" value="{{volume}}" activeColor="#2f6b57" backgroundColor="#e3e8e2" block-size="22" bindchanging="onVolume" bindchange="commitVolume" />
+      <view class="divider"></view>
+      <view class="card-title row gap-8"><image class="title-ico" src="/assets/icons/mic-2-jade.png"></image>语音播报</view>
+      <view class="row gap-12 mt-12">
+        <input class="input flex1" value="{{voiceText}}" maxlength="120" placeholder="输入让云班长说的话" bindinput="onVoiceText" />
+        <button class="btn btn-ghost btn-field" bindtap="sendSay">播报</button>
+      </view>
+      <view class="divider"></view>
+      <view class="card-title row gap-8"><image class="title-ico" src="/assets/icons/monitor-ink.png"></image>屏幕字幕</view>
+      <view class="row gap-12 mt-12">
+        <input class="input flex1" value="{{screenText}}" maxlength="40" placeholder="屏幕字幕（最多40字）" bindinput="onScreen" />
+        <button class="btn btn-ghost btn-field" bindtap="sendScreen">显示</button>
+      </view>
+      <button class="btn btn-ghost btn-block mt-16" bindtap="stop">停止当前语音 / 动作</button>
+      <view class="tiny muted mt-8">语音、播报、字幕与停止均由 Companion 本地通道执行。</view>
+    </view>
+
+    <view class="footer-note">动作、表情、人脸与移动均由 Companion 本地通道执行；画面失败时如实提示，不伪造。</view>
+  </block>
+
+  <view wx:if="{{busy}}" class="loading-mask"><view class="loading-card">{{busy}}…</view></view>
+</view>

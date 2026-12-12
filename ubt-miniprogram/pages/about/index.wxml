@@ -1,0 +1,58 @@
+<view class="page about-page">
+  <view class="about-hero">
+    <view class="about-orbit orbit-a"></view>
+    <view class="about-orbit orbit-b"></view>
+    <view class="about-brand">
+      <view class="about-mark">云</view>
+      <view class="flex1">
+        <view class="about-kicker">UBT COMPANION · SERVICE STATION</view>
+        <view class="about-title">云班长</view>
+      </view>
+    </view>
+    <view class="about-lede">面向退役军人服务站的数字员工，把政策咨询、办事引导、陪伴互动和站内协同放在一个入口里。</view>
+    <view class="about-tags">
+      <view class="about-tag">服务站数字员工</view>
+      <view class="about-tag">事实可追溯</view>
+      <view class="about-tag">v{{version}}</view>
+    </view>
+  </view>
+
+  <view class="section">
+    <view class="section-head"><view class="section-title">云班长能做什么</view></view>
+    <view class="capability-grid">
+      <view wx:for="{{capabilities}}" wx:key="title" class="capability-card">
+        <view class="capability-icon"><image class="ico-md" src="{{item.icon}}"></image></view>
+        <view class="capability-title">{{item.title}}</view>
+        <view class="capability-desc">{{item.desc}}</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="section">
+    <view class="section-head"><view class="section-title">我们坚持的边界</view><view class="section-more">诚实、可用、可撤回</view></view>
+    <view class="card principle-card">
+      <view wx:for="{{principles}}" wx:key="*this" class="principle-row">
+        <view class="principle-index">{{index + 1}}</view>
+        <view class="principle-text">{{item}}</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="section">
+    <view class="section-head"><view class="section-title">当前连接</view></view>
+    <view class="card info-card">
+      <view class="info-row"><text class="info-label">当前服务站</text><text class="info-value">{{stationName}}</text></view>
+      <view class="info-row"><text class="info-label">绑定设备</text><text class="info-value">{{deviceText}}</text></view>
+      <view class="info-row"><text class="info-label">客户端</text><text class="info-value">云班长 · ubt-Companion 用户端</text></view>
+      <view class="info-row"><text class="info-label">版本</text><text class="info-value">v{{version}}</text></view>
+      <view class="info-row"><text class="info-label">数据说明</text><text class="info-value">账号、服务与审计由服务站统一管理</text></view>
+    </view>
+  </view>
+
+  <view class="about-actions">
+    <button class="btn btn-primary flex1" bindtap="goHelp">使用帮助</button>
+    <button class="btn btn-ghost flex1" bindtap="goContact">联系服务站</button>
+  </view>
+
+  <view class="about-foot">云班长不会替代工作人员作出最终办理决定；具体政策与材料以服务站现场和正式文件为准。</view>
+</view>

@@ -1,0 +1,24 @@
+{
+  "name": "xiaozhi-local-server",
+  "version": "1.0.0",
+  "description": "Local xiaozhi (AIControl) backend: OTA + WebSocket + MQTT/UDP + Qwen ASR/TTS + LLM + MCP",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/unit.test.mjs test/integration.test.mjs",
+    "sim:ws": "node tools/sim-ws-device.js",
+    "sim:mqtt": "node tools/sim-mqtt-device.js",
+    "sim:greet": "node tools/sim-greet-device.js",
+    "sim:continuous": "node tools/sim-continuous-device.js",
+    "probe:realtime": "node tools/qwen-realtime-probe.js",
+    "probe:ota": "node tools/ota-probe.js"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "opusscript": "^0.1.1",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "mqtt": "^5.10.1"
+  }
+}

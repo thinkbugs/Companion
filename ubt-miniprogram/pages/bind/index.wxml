@@ -1,0 +1,32 @@
+<view class="page">
+  <view class="hero">
+    <view class="hero-title">绑定云班长</view>
+    <view class="hero-sub">向服务站索取 6 位绑定码</view>
+    <view class="hero-meta mt-8">绑定码一次性有效，默认 10 分钟内使用</view>
+  </view>
+
+  <view class="card mt-24">
+    <view class="card-title">输入绑定码</view>
+    <view class="card-sub">绑定后可对话、遥控、设置提醒并授权家人</view>
+    <input class="code-input" type="number" maxlength="6" value="{{code}}" placeholder="000000" bindinput="onInput" />
+    <button class="btn btn-primary btn-block" loading="{{loading}}" bindtap="submit">确认绑定</button>
+  </view>
+
+  <view class="card mt-24">
+    <view class="card-title">从哪里获取？</view>
+    <view class="list-item">
+      <view class="list-icon"><image class="ico-sm" src="/assets/icons/building-2-jade.png"></image></view>
+      <view class="flex1"><view class="list-title">服务站员工</view><view class="list-sub">员工在小程序“服务站工作台”生成绑定码</view></view>
+    </view>
+    <view class="list-item">
+      <view class="list-icon"><image class="ico-sm" src="/assets/icons/user-round-jade.png"></image></view>
+      <view class="flex1"><view class="list-title">设备主人</view><view class="list-sub">主人在“家人与访客”中生成邀请码</view></view>
+    </view>
+    <view class="list-item">
+      <view class="list-icon"><image class="ico-sm" src="/assets/icons/settings-jade.png"></image></view>
+      <view class="flex1"><view class="list-title">管理后台</view><view class="list-sub">管理员在设备页生成绑定码后转告您</view></view>
+    </view>
+  </view>
+
+  <view class="footer-note">绑定码错误次数过多会被临时限制</view>
+</view>

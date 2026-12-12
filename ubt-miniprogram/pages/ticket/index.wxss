@@ -1,0 +1,44 @@
+.ticket-hero {
+  border-radius: 28rpx; padding: 32rpx;
+  color: #f4f0e6;
+  background: linear-gradient(155deg, #12241f 0%, #1c3a2f 60%, #24503f 100%);
+  box-shadow: 0 18rpx 44rpx rgba(18, 36, 31, 0.22);
+}
+.ticket-eyebrow { font-size: 19rpx; letter-spacing: 4rpx; color: #b9a37d; }
+.ticket-title { font-size: 44rpx; font-weight: 700; margin-top: 8rpx; }
+.ticket-sub { font-size: 22rpx; color: #a9bdb3; margin-top: 6rpx; }
+.ticket-hero-icon {
+  width: 88rpx; height: 88rpx; border-radius: 24rpx; background: rgba(255,255,255,.12);
+  display: flex; align-items: center; justify-content: center;
+}
+.ticket-device { margin-top: 22rpx; padding-top: 16rpx; border-top: 1rpx solid rgba(255,255,255,.1); font-size: 21rpx; color: #b7c9c0; }
+
+.ticket-card { border-color: rgba(47,107,87,.24); }
+.ticket-service { font-size: 23rpx; color: #6b7a73; }
+.ticket-status { height: 46rpx; padding: 0 16rpx; border-radius: 23rpx; background: #e3efe9; color: #2f6b57; font-size: 21rpx; display: flex; align-items: center; }
+.ticket-status.called { background: #f5ead8; color: #8a5f27; }
+.ticket-status.done { background: #e3efe9; color: #2f6b57; }
+.ticket-status.missed, .ticket-status.cancelled { background: #f8e7e4; color: #a8423a; }
+.ticket-number {
+  font-size: 96rpx; font-weight: 800; letter-spacing: 8rpx; color: #24483c;
+  text-align: center; margin: 18rpx 0 8rpx; font-family: "SF Mono", Menlo, monospace;
+}
+.ticket-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10rpx; margin-top: 12rpx; padding-top: 16rpx; border-top: 1rpx solid #edf0ea; }
+.ticket-stat { text-align: center; }
+.ticket-stat-value { font-size: 34rpx; font-weight: 700; color: #24483c; }
+.ticket-stat-label { font-size: 20rpx; color: #8fa096; }
+.ticket-call { margin-top: 16rpx; padding: 14rpx; border-radius: 14rpx; background: #f5ead8; color: #8a5f27; text-align: center; font-size: 24rpx; font-weight: 600; }
+.ticket-hint { margin-top: 14rpx; text-align: center; font-size: 21rpx; color: #98a39d; }
+
+.type-card { background: #ffffff; border-radius: 18rpx; padding: 16rpx 8rpx; text-align: center; border: 1rpx solid rgba(18,36,31,.06); }
+.type-card.active { border-color: #2f6b57; background: #eef6f1; }
+.type-icon { width: 56rpx; height: 56rpx; border-radius: 16rpx; margin: 0 auto 8rpx; background: #e3efe9; display: flex; align-items: center; justify-content: center; }
+.type-label { font-size: 21rpx; color: #33463d; }
+
+.stars { text-align: center; margin: 22rpx 0 8rpx; }
+.star { font-size: 56rpx; color: #d9d9d9; margin: 0 8rpx; }
+.star.on { color: #d9a441; }
+.review-tags { display: flex; flex-wrap: wrap; gap: 10rpx; justify-content: center; }
+.review-tag { padding: 8rpx 18rpx; border-radius: 24rpx; background: #f2f3ef; color: #5d6b64; font-size: 22rpx; }
+.review-tag.on { background: #e3efe9; color: #2f6b57; }
+.small-empty { padding: 36rpx 20rpx; }

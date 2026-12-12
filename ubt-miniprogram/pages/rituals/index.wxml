@@ -1,0 +1,96 @@
+<view class="page">
+  <view class="ritual-hero">
+    <view class="between">
+      <view>
+        <view class="ritual-eyebrow">DAILY RITUAL</view>
+        <view class="ritual-title">每日仪式</view>
+        <view class="ritual-sub">到点由云班长主动陪伴，不需要您开口</view>
+      </view>
+      <view class="ritual-hero-icon"><image class="ico-lg" src="/assets/icons/sun-white.png"></image></view>
+    </view>
+    <view class="ritual-device" wx:if="{{device}}">{{device.name}} · {{device.online ? '在线' : '离线，仪式会记录未开演'}}</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="card mt-24"><view class="empty"><view class="empty-title">正在读取…</view></view></view>
+
+  <view wx:elif="{{!device}}" class="card mt-24">
+    <view class="empty"><view class="empty-mark"><image class="ico-xl" src="/assets/icons/sun-jade.png"></image></view><view class="empty-title">还没有绑定设备</view></view>
+    <button class="btn btn-primary btn-block" bindtap="goBind">去绑定</button>
+  </view>
+
+  <block wx:else>
+    <view class="section">
+      <view class="section-head"><view class="section-title">新建仪式</view></view>
+      <view class="grid-2">
+        <view wx:for="{{presets}}" wx:key="code" class="preset {{programCode === item.code ? 'active' : ''}}" data-item="{{item}}" bindtap="pickPreset">
+          <view class="preset-icon"><image class="ico-md" src="/assets/icons/{{item.icon}}-jade.png"></image></view>
+          <view class="preset-name">{{item.name}}</view>
+          <view class="preset-desc">{{item.desc}}</view>
+          <view class="preset-time">{{item.time}}</view>
+        </view>
+      </view>
+      <view class="card mt-16">
+        <view class="field-label">时间</view>
+        <picker mode="time" value="{{timeOfDay}}" bindchange="onTime">
+          <view class="picker-field"><text>{{timeOfDay}}</text><text class="chevron">›</text></view>
+        </picker>
+        <view class="field-label">重复</view>
+        <view class="week-row">
+          <view wx:for="{{weekOptions}}" wx:key="value" class="week-chip {{item.active ? 'active' : ''}}" data-day="{{item.value}}" bindtap="toggleWeek">周{{item.label}}</view>
+        </view>
+        <button class="btn btn-primary btn-block mt-20" loading="{{creating}}" bindtap="create">保存仪式</button>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">已设置</view><view class="section-more">{{rituals.length}} 个</view></view>
+      <view class="card" wx:if="{{rituals.length}}">
+        <view wx:for="{{rituals}}" wx:key="id" class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/calendar-clock-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{item.timeOfDay}} · {{item.programName}}</view>
+            <view class="list-sub">{{item.weekdayText}} · {{item.statusText}}</view>
+          </view>
+          <view class="tag {{item.enabled ? 'tag-jade' : 'tag-muted-light'}}" data-item="{{item}}" bindtap="toggle">{{item.enabled ? '启用' : '停用'}}</view>
+          <view class="tag tag-danger" data-item="{{item}}" bindtap="remove">删除</view>
+        </view>
+      </view>
+      <view wx:else class="card"><view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/sun-jade.png"></image></view><view class="empty-title">还没有每日仪式</view><view class="empty-sub">早上问好、晚上放松、按时吃药</view></view></view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">纪念日</view><view class="section-more">{{anniversaries.length}} 个</view></view>
+      <view class="card" wx:if="{{anniversaries.length}}">
+        <view wx:for="{{anniversaries}}" wx:key="id" class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/cake-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{item.title}}</view>
+            <view class="list-sub">{{item.dateText}} · {{item.kindLabel}}{{item.personName ? ' · ' + item.personName : ''}}</view>
+          </view>
+          <view class="tag tag-danger" data-item="{{item}}" bindtap="deleteAnniversary">删除</view>
+        </view>
+      </view>
+      <view wx:else class="card"><view class="empty small-empty"><view class="empty-title">还没有纪念日</view><view class="empty-sub">生日、入伍、结婚纪念，到点主动陪伴</view></view></view>
+      <view class="card mt-16">
+        <view class="card-title">添加纪念日</view>
+        <view class="field-label">名称</view>
+        <input class="input" value="{{annivTitle}}" maxlength="40" placeholder="例如：老班长生日" bindinput="onAnnivTitle" />
+        <view class="field-label">家人称呼</view>
+        <input class="input" value="{{annivPerson}}" maxlength="20" placeholder="例如：爸爸" bindinput="onAnnivPerson" />
+        <view class="row gap-12 mt-12">
+          <picker class="flex1" mode="date" value="{{annivDate}}" bindchange="onAnnivDate">
+            <view class="picker-field"><text>{{annivDate}}</text><text class="chevron">›</text></view>
+          </picker>
+          <picker class="flex1" mode="selector" range="{{annivKinds}}" range-key="label" bindchange="pickAnnivKind">
+            <view class="picker-field"><text>{{annivKindLabel}}</text><text class="chevron">›</text></view>
+          </picker>
+        </view>
+        <button class="btn btn-copper btn-block mt-16" bindtap="addAnniversary">添加纪念日</button>
+      </view>
+    </view>
+
+    <view class="banner mt-24">仪式到点自动开演；电量不足或离线时会在后台记录“未开演”，不会伪造成功。</view>
+  </block>
+
+  <view class="footer-note">每日仪式保存在设备排期，可在后台查看执行记录。</view>
+</view>

@@ -1,0 +1,73 @@
+<view class="page">
+  <view class="msg-hero">
+    <view class="between">
+      <view>
+        <view class="msg-eyebrow">FAMILY VOICE</view>
+        <view class="msg-title">家人留言</view>
+        <view class="msg-sub">说一句话或录一段声音，让云班长转达给家人</view>
+      </view>
+      <view class="msg-hero-icon"><image class="ico-lg" src="/assets/icons/mic-2-white.png"></image></view>
+    </view>
+    <view class="msg-device" wx:if="{{device}}">{{device.name}} · {{device.online ? '在线' : '离线，留言会先保存'}}</view>
+  </view>
+
+  <view id="msg-voice" wx:if="{{device && (device.relation === 'owner' || device.relation === 'family')}}" class="voice-entry" bindtap="goVoice">
+    <view class="voice-entry-main">
+      <view class="voice-entry-title">我的声音</view>
+      <view class="voice-entry-sub">{{voiceSub}}</view>
+    </view>
+    <view class="tag tag-{{voiceTone}}">{{voiceTag}}</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="card mt-24"><view class="empty"><view class="empty-title">正在读取…</view></view></view>
+
+  <view wx:elif="{{!device}}" class="card mt-24">
+    <view class="empty"><view class="empty-mark"><image class="ico-xl" src="/assets/icons/mic-2-jade.png"></image></view><view class="empty-title">还没有绑定设备</view></view>
+    <button class="btn btn-primary btn-block" bindtap="goBind">去绑定</button>
+  </view>
+
+  <block wx:else>
+    <view class="section">
+      <view class="section-head"><view class="section-title">最近留言</view><view class="section-more">{{messages.length}} 条</view></view>
+      <view class="card" wx:if="{{messages.length}}">
+        <view wx:for="{{messages}}" wx:key="id" class="message-item">
+          <view class="message-avatar">{{item.initial}}</view>
+          <view class="flex1">
+            <view class="between">
+              <view class="message-from">{{item.fromName}}</view>
+              <view class="message-time">{{item.timeText}}</view>
+            </view>
+            <view wx:if="{{item.parentName}}" class="reply-ref">回复 {{item.parentName}}</view>
+            <view wx:if="{{item.text}}" class="message-text">{{item.text}}</view>
+            <view class="message-foot">
+              <view class="tag {{item.status === 'played' ? 'tag-jade' : 'tag-copper'}}">{{item.statusText}}</view>
+              <view wx:if="{{item.hasAudio}}" class="tag tag-muted-light">语音</view>
+              <view class="message-reply" data-item="{{item}}" bindtap="replyTo">回复</view>
+              <view class="message-play" data-item="{{item}}" bindtap="play">
+                <image class="ico-sm" src="/assets/icons/play-jade.png"></image>
+                {{item.hasAudio ? '重播声音' : '再播一次'}}
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+      <view wx:else class="card"><view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/mic-2-jade.png"></image></view><view class="empty-title">还没有留言</view><view class="empty-sub">录一段声音，让云班长替您说出来</view></view></view>
+    </view>
+
+    <view class="card msg-composer">
+      <view wx:if="{{replyTo}}" class="reply-bar">回复 {{replyTo.name}} <text class="reply-cancel" bindtap="cancelReply">取消</text></view>
+      <view class="field-label">写一句想说的话</view>
+      <textarea class="textarea" value="{{text}}" maxlength="200" placeholder="例如：爸，今天降温，记得多穿点。" bindinput="onText"></textarea>
+      <view class="composer-actions">
+        <view class="record-btn {{recording ? 'on' : ''}}" bindtap="toggleRecord">
+          <image class="ico-sm" src="/assets/icons/mic-2-white.png"></image>
+          {{recording ? '停止录音 ' + recordSeconds + 's' : '录一段声音'}}
+        </view>
+        <button class="btn btn-primary btn-sm" loading="{{sending}}" bindtap="sendText">发送</button>
+      </view>
+      <view class="tiny muted mt-12">文字会由云班长播报；录音会保存并由机器人播放给家人听。机器人离线时留言先保存，上线后可重播。</view>
+    </view>
+  </block>
+
+  <view class="footer-note">家人留言仅绑定设备的家人可见。</view>
+</view>

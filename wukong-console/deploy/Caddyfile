@@ -1,0 +1,14 @@
+# HTTPS reverse proxy for wukong-console.
+# 1) Point the admin domain's DNS at this host; open 80/443.
+# 2) caddy run --config deploy/Caddyfile
+# 3) Login over https://<domain>; server adds Secure to the session cookie via X-Forwarded-Proto.
+# 4) The robot LAN API can stay on http://<lan-ip>:8801 unless the Companion app trusts the TLS cert.
+
+admin.example.com {
+    encode gzip
+    reverse_proxy 127.0.0.1:8801 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {host}
+        header_up X-Forwarded-For {remote_host}
+    }
+}

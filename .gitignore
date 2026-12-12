@@ -1,0 +1,41 @@
+# Local runtime config and secrets
+/config.json
+/wukong-console/console.config.json
+/wukong-console/data/
+/wukong-console/actions.tmp.json
+/xiaozhi-server/data/
+/ubt-miniprogram/project.private.config.json
+
+# Signing material and build artifacts
+/ubt-app/android/keystore/
+/ubt-app/android/local.properties
+/ubt-app/android/dist/
+/ubt-app/android/app/src/main/assets/www/
+/ubt-app/android/**/build/
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# QA screenshots and temporary captures
+/ubt-app/screens/
+/ubt-miniprogram/screenshots/
+/xiaozhi-server/test/tmp/
+
+# Dependencies and generated output
+**/node_modules/
+**/__pycache__/
+**/.gradle/
+**/dist/
+**/build/
+**/.idea/
+**/coverage/
+**/.pytest_cache/
+**/miniprogram_npm/
+
+# Logs and OS files
+*.log
+*.pid
+*.wav
+.DS_Store
+Thumbs.db

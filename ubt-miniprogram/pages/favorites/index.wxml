@@ -1,0 +1,33 @@
+<view class="page">
+  <view class="fav-head">
+    <view>
+      <view class="fav-title-main">我的收藏</view>
+      <view class="fav-sub-main">节目、表情与动作，一处直达</view>
+    </view>
+    <view class="fav-link" bindtap="goShows">去节目库 ›</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="card">
+    <view class="empty"><view class="empty-title">正在整理收藏…</view></view>
+  </view>
+
+  <view wx:elif="{{!favorites.length}}" class="card">
+    <view class="empty">
+      <view class="empty-mark">藏</view>
+      <view class="empty-title">还没有收藏</view>
+      <view class="empty-sub">在节目库点亮星标，或从控制台收藏常用表情与动作</view>
+      <button class="btn btn-primary btn-sm" style="margin-top: 24rpx" bindtap="goShows">去节目库</button>
+    </view>
+  </view>
+
+  <view wx:else class="card">
+    <view wx:for="{{favorites}}" wx:key="id" class="fav-row">
+      <view class="fav-main">
+        <view class="fav-title">{{item.title}}</view>
+        <view class="fav-sub">{{item.kindLabel}} · {{item.refId}}</view>
+      </view>
+      <view class="tag tag-jade" data-id="{{item.id}}" bindtap="use">{{busy === item.title ? '执行中' : '使用'}}</view>
+      <view class="tag tag-danger" data-id="{{item.id}}" bindtap="remove">删除</view>
+    </view>
+  </view>
+</view>

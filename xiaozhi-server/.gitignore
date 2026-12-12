@@ -1,0 +1,11 @@
+node_modules/
+data/config.json
+data/devices.json
+data/history.jsonl
+data/memory.json
+data/knowledge.json
+data/conversations/
+data/firmware/
+*.wav
+*.log
+test/tmp/

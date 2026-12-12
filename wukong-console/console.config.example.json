@@ -1,0 +1,37 @@
+{
+  "host": "0.0.0.0",
+  "port": 8801,
+  "hubUrl": "http://127.0.0.1:8802",
+  "hubToken": "",
+  "aicontrolUrl": "http://127.0.0.1:8801",
+  "aicontrolToken": "",
+  "controlMode": "aicontrol",
+  "companionPort": 8081,
+  "companionToken": "",
+  "sessionTtlHours": 12,
+  "admin": {
+    "username": "admin",
+    "password": "change-me-before-first-run"
+  },
+  "org": {
+    "name": "示例服务站"
+  },
+  "mediaBase": "",
+  "robots": [
+    {
+      "sn": "EAA000UBT00000000",
+      "name": "示例机器人",
+      "ip": "192.168.1.100",
+      "sdkPort": 8800
+    }
+  ],
+  "mediaSync": {
+    "enabled": false,
+    "mode": "adb",
+    "adbPath": "",
+    "package": "com.ubt.companion.app",
+    "publicBase": "",
+    "url": "",
+    "token": ""
+  }
+}

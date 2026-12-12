@@ -1,0 +1,73 @@
+<view class="page feedback-page">
+  <view wx:if="{{!submitted}}" class="feedback-hero">
+    <view class="feedback-kicker">FEEDBACK · SERVICE DESK</view>
+    <view class="feedback-title">意见反馈</view>
+    <view class="feedback-sub">不是聊天占位。提交后会生成服务站待办，员工可按类型跟进。</view>
+    <view class="feedback-steps">
+      <view class="feedback-step"><text class="step-no">1</text><text>选择类型</text></view>
+      <view class="step-line"></view>
+      <view class="feedback-step"><text class="step-no">2</text><text>描述问题</text></view>
+      <view class="step-line"></view>
+      <view class="feedback-step"><text class="step-no">3</text><text>服务站处理</text></view>
+    </view>
+  </view>
+
+  <view wx:if="{{submitted}}" class="success-card">
+    <view class="success-mark">✓</view>
+    <view class="success-title">反馈已提交</view>
+    <view class="success-sub">已进入服务站待办，员工会按站内流程处理。</view>
+    <view wx:if="{{handoffId}}" class="success-ref">反馈编号 #{{handoffId}}</view>
+    <view class="success-meta">类型：{{categoryLabel}} · 设备：{{deviceText}}</view>
+    <view class="success-actions">
+      <button class="btn btn-primary flex1" bindtap="goMine">返回我的</button>
+      <button class="btn btn-ghost flex1" bindtap="resetForm">再提一条</button>
+    </view>
+  </view>
+
+  <block wx:elif="{{!current}}">
+    <view class="card empty-card">
+      <view class="empty-mark"><image class="ico-lg" src="/assets/icons/building-2-jade.png"></image></view>
+      <view class="empty-title">还没有绑定设备</view>
+      <view class="empty-sub">反馈会关联当前服务站与设备，绑定后再提交。</view>
+      <button class="btn btn-primary mt-20" bindtap="goBind">去绑定</button>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view class="section">
+      <view class="section-head"><view class="section-title">反馈类型</view><view class="section-more">必选</view></view>
+      <view class="category-grid">
+        <view wx:for="{{categories}}" wx:key="key" class="category-card {{activeCategory === item.key ? 'active' : ''}}" data-key="{{item.key}}" bindtap="pickCategory">
+          <view class="category-radio"><view wx:if="{{activeCategory === item.key}}" class="category-dot"></view></view>
+          <view class="flex1">
+            <view class="category-label">{{item.label}}</view>
+            <view class="category-desc">{{item.desc}}</view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">具体描述</view><view class="counter {{text.length > 280 ? 'warn' : ''}}">{{text.length}} / 300</view></view>
+      <view class="card form-card">
+        <textarea class="textarea feedback-textarea" value="{{text}}" maxlength="300" placeholder="请描述发生了什么、在哪个页面、你期望怎样改进。信息越具体，服务站越容易处理。" bindinput="onText" />
+        <view class="tiny muted mt-12">请勿填写身份证号、银行卡号等敏感信息。</view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">回访方式</view><view class="section-more">选填</view></view>
+      <view class="card form-card">
+        <input class="input" type="number" maxlength="20" value="{{contact}}" placeholder="{{user && user.phone ? '留空则按 ' + user.phone + ' 回访' : '填写手机号便于回访'}}" bindinput="onContact" />
+        <view class="contact-hint">{{phoneHint}} · 仅用于本次反馈回访</view>
+      </view>
+    </view>
+
+    <view class="card submit-card">
+      <view class="submit-line"><text>反馈对象</text><text class="submit-value">{{deviceText}}</text></view>
+      <view class="submit-line"><text>处理方式</text><text class="submit-value">进入服务站待办</text></view>
+      <button class="btn btn-primary btn-block mt-20" loading="{{submitting}}" bindtap="submit">提交反馈</button>
+      <view class="tiny muted mt-12">提交后不跳聊天；如需即时人工协助，请到“联系服务站”。</view>
+    </view>
+  </block>
+</view>

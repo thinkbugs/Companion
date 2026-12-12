@@ -1,0 +1,105 @@
+<view class="page contact-page">
+  <view class="contact-hero">
+    <view class="contact-orbit"></view>
+    <view class="contact-kicker">CONTACT · STATION DESK</view>
+    <view class="contact-title">{{stationName}}</view>
+    <view class="contact-sub">需要人工协助时，在线登记会进入服务站待办；到站办理可直接预约或取号。</view>
+    <view class="contact-status">
+      <view class="dot {{current && current.online ? 'dot-on' : 'dot-off'}}"></view>
+      <text>{{onlineText}}</text>
+      <block wx:if="{{deviceName}}">
+        <text class="contact-divider">·</text>
+        <text>{{deviceName}}</text>
+      </block>
+    </view>
+  </view>
+
+  <view wx:if="{{!submitted}}" class="quick-grid">
+    <view class="quick-card" bindtap="goAppointment">
+      <view class="quick-icon"><image class="ico-md" src="/assets/icons/calendar-clock-jade.png"></image></view>
+      <view class="quick-title">预约到站</view>
+      <view class="quick-sub">选择日期与时段</view>
+    </view>
+    <view class="quick-card" bindtap="goTicket">
+      <view class="quick-icon"><image class="ico-md" src="/assets/icons/clipboard-list-jade.png"></image></view>
+      <view class="quick-title">现场取号</view>
+      <view class="quick-sub">到站后排队叫号</view>
+    </view>
+  </view>
+
+  <view wx:if="{{submitted}}" class="success-card">
+    <view class="success-mark">✓</view>
+    <view class="success-title">已登记人工协助</view>
+    <view class="success-sub">事项已进入服务站待办，员工会按站内流程处理。</view>
+    <view wx:if="{{handoffId}}" class="success-ref">登记编号 #{{handoffId}}</view>
+    <view class="success-meta">{{reasonLabel}} · {{deviceText}}</view>
+    <view class="success-actions">
+      <button class="btn btn-primary flex1" bindtap="goMine">返回我的</button>
+      <button class="btn btn-ghost flex1" bindtap="resetForm">再提一条</button>
+    </view>
+  </view>
+
+  <block wx:elif="{{!current}}">
+    <view class="card empty-card">
+      <view class="empty-mark"><image class="ico-lg" src="/assets/icons/building-2-jade.png"></image></view>
+      <view class="empty-title">还没有绑定设备</view>
+      <view class="empty-sub">绑定后可登记人工协助，也可以到站现场办理。</view>
+      <button class="btn btn-primary mt-20" bindtap="goBind">去绑定</button>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view class="section">
+      <view class="section-head"><view class="section-title">需要什么协助</view><view class="section-more">必选</view></view>
+      <view class="reason-list">
+        <view wx:for="{{reasons}}" wx:key="key" class="reason-row {{activeReason === item.key ? 'active' : ''}}" data-key="{{item.key}}" bindtap="pickReason">
+          <view class="reason-radio"><view wx:if="{{activeReason === item.key}}" class="reason-dot"></view></view>
+          <view class="flex1">
+            <view class="reason-label">{{item.label}}</view>
+            <view class="reason-desc">{{item.desc}}</view>
+          </view>
+          <text class="chevron">›</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">事项说明</view><view class="counter">{{message.length}} / 300</view></view>
+      <view class="card form-card">
+        <textarea class="textarea contact-textarea" value="{{message}}" maxlength="300" placeholder="例如：想咨询优待证补办需要哪些材料，希望工作人员回电。" bindinput="onMessage" />
+        <view class="tiny muted mt-12">请勿填写身份证号、银行卡号等敏感信息。</view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">回访号码</view><view class="section-more">选填</view></view>
+      <view class="card form-card">
+        <input class="input" type="number" maxlength="20" value="{{contact}}" placeholder="{{user && user.phone ? '留空则按 ' + user.phone + ' 回访' : '填写手机号便于回访'}}" bindinput="onContact" />
+        <view class="contact-hint">{{phoneHint}} · 仅用于本次协助回访</view>
+      </view>
+    </view>
+
+    <view class="card submit-card">
+      <view class="submit-line"><text>登记去向</text><text class="submit-value">服务站待办</text></view>
+      <view class="submit-line"><text>服务时间</text><text class="submit-value">以服务站现场公示为准</text></view>
+      <button class="btn btn-primary btn-block mt-20" loading="{{submitting}}" bindtap="submit">登记人工协助</button>
+      <view class="tiny muted mt-12">紧急事项请直接到站或联系现场工作人员；在线登记按站内流程排队处理。</view>
+    </view>
+  </block>
+
+  <view class="section">
+    <view class="section-head"><view class="section-title">其他入口</view></view>
+    <view class="card link-card">
+      <view class="link-row" bindtap="goHelp">
+        <view class="link-icon"><image class="ico-sm" src="/assets/icons/clipboard-list-jade.png"></image></view>
+        <view class="flex1"><view class="link-title">使用帮助</view><view class="link-sub">先看看常见问题与操作步骤</view></view>
+        <text class="chevron">›</text>
+      </view>
+      <view class="link-row" bindtap="goAppointment">
+        <view class="link-icon"><image class="ico-sm" src="/assets/icons/clock-3-jade.png"></image></view>
+        <view class="flex1"><view class="link-title">预约到站</view><view class="link-sub">减少现场等待时间</view></view>
+        <text class="chevron">›</text>
+      </view>
+    </view>
+  </view>
+</view>

@@ -1,0 +1,129 @@
+<view class="page music-page">
+  <view class="music-hero">
+    <view class="music-orbit"></view>
+    <view class="music-kicker">MUSIC · 云班长曲库</view>
+    <view class="music-title">音乐</view>
+    <view class="music-sub">歌曲与氛围音频，只读浏览；已同步曲目可直接让机器人播放。</view>
+    <view class="music-stats">
+      <view class="m-stat"><view class="m-value">{{stats.songs}}</view><view class="m-label">歌曲</view></view>
+      <view class="m-stat"><view class="m-value">{{stats.audio}}</view><view class="m-label">音频</view></view>
+      <view class="m-stat"><view class="m-value">{{stats.syncedText}}</view><view class="m-label">机器人可播</view></view>
+    </view>
+  </view>
+
+  <view wx:if="{{playbackLoading}}" class="playback-card muted-card">
+    <view class="playback-loading">正在读取机器人播放状态…</view>
+  </view>
+  <view wx:elif="{{playback}}" class="playback-card">
+    <view class="playback-head">
+      <view class="playback-label">机器人正在播放</view>
+      <view class="playback-tags">
+        <view wx:if="{{playback.ducked}}" class="duck-pill">已降低音量</view>
+      </view>
+    </view>
+    <view class="playback-title">{{playback.title}}</view>
+    <view class="robot-progress"><view class="robot-bar" style="width: {{playback.percent}}%"></view></view>
+    <view class="playback-foot">
+      <view class="playback-time">{{playback.positionText}} / {{playback.durationText}}</view>
+      <button class="stop-music-btn" loading="{{stopping}}" bindtap="confirmStopPlayback">停止</button>
+    </view>
+    <view wx:if="{{stopError}}" class="playback-error">{{stopError}}</view>
+  </view>
+  <view wx:elif="{{playbackError}}" class="playback-card error-card">
+    <view class="playback-error">{{playbackError}}</view>
+    <button class="btn btn-ghost btn-sm mt-12" bindtap="retryPlayback">重试</button>
+  </view>
+  <view wx:else class="playback-card empty-playback">
+    <view class="empty-playback-mark">♪</view>
+    <view class="flex1">
+      <view class="empty-playback-title">当前未播放音乐</view>
+      <view class="empty-playback-sub">在机器人旁点歌或让云班长播放</view>
+    </view>
+  </view>
+  <view wx:if="{{playback && playbackError}}" class="playback-card error-card">
+    <view class="playback-error">{{playbackError}}</view>
+    <button class="btn btn-ghost btn-sm mt-12" bindtap="retryPlayback">重试</button>
+  </view>
+  <view wx:if="{{robotPlayingTitle && !playback}}" class="playback-card robot-sent-card">
+    <view class="playback-head">
+      <view class="playback-label">已发送到机器人播放</view>
+      <view class="duck-pill">本地状态</view>
+    </view>
+    <view class="playback-title">{{robotPlayingTitle}}</view>
+    <view class="robot-sent-hint">实时进度以后台音乐状态接口开放为准</view>
+    <view class="playback-foot">
+      <view class="playback-time">机器人音乐</view>
+      <button class="stop-music-btn" loading="{{robotStopLoading}}" bindtap="stopRobotPlayback">停止</button>
+    </view>
+  </view>
+
+  <view class="music-search">
+    <view class="search-mark">⌕</view>
+    <input class="search-input" value="{{q}}" placeholder="搜索歌名、歌手或音频名称" bindinput="onSearch" />
+  </view>
+
+  <view class="music-tabs">
+    <view class="music-tab {{tab === 'music' ? 'active' : ''}}" data-tab="music" bindtap="switchTab">
+      <text>歌曲</text><text class="tab-count">{{stats.songs}}</text>
+    </view>
+    <view class="music-tab {{tab === 'audio' ? 'active' : ''}}" data-tab="audio" bindtap="switchTab">
+      <text>音频</text><text class="tab-count">{{stats.audio}}</text>
+    </view>
+  </view>
+
+  <view wx:if="{{loading}}" class="music-loading">
+    <view wx:for="{{[1,2,3]}}" wx:key="*this" class="skeleton-row">
+      <view class="skeleton-cover"></view>
+      <view class="flex1"><view class="skeleton-line w60"></view><view class="skeleton-line w40"></view></view>
+    </view>
+  </view>
+
+  <view wx:elif="{{error}}" class="card state-card">
+    <view class="empty-mark">!</view>
+    <view class="empty-title">音乐库暂时不可用</view>
+    <view class="empty-sub">{{error}}</view>
+    <button class="btn btn-ghost btn-sm mt-20" bindtap="retry">重新加载</button>
+  </view>
+
+  <block wx:else>
+    <view wx:if="{{syncNote}}" class="sync-note">{{syncNote}}</view>
+    <scroll-view wx:if="{{categories.length}}" scroll-x class="chip-scroll">
+      <view class="chip {{activeCategory === '' ? 'active' : ''}}" data-category="" bindtap="pickCategory">全部</view>
+      <view wx:for="{{categories}}" wx:key="*this" class="chip {{activeCategory === item ? 'active' : ''}}" data-category="{{item}}" bindtap="pickCategory">{{item}}</view>
+    </scroll-view>
+
+    <view wx:if="{{visible.length}}" class="music-list">
+      <view wx:for="{{visible}}" wx:key="id" class="track-card {{robotPlayingFile === item.robotName ? 'playing' : ''}}">
+        <view class="track-main">
+          <view class="cover tone-{{item.tone}}">
+            <image class="cover-icon" src="/assets/icons/music-4-white.png"></image>
+          </view>
+          <view class="flex1">
+            <view class="track-title">{{item.title}}</view>
+            <view class="track-artist">{{item.artist}}{{item.album ? ' · ' + item.album : ''}}</view>
+            <view class="track-tags">
+              <text class="track-tag">{{item.category}}</text>
+              <text wx:if="{{item.language}}" class="track-tag soft">{{item.language}}</text>
+              <text wx:if="{{item.bpm}}" class="track-tag soft">{{item.bpm}} BPM</text>
+              <text wx:if="{{item.duration}}" class="track-tag soft">{{item.duration}}</text>
+              <text wx:if="{{syncKnown}}" class="track-tag {{item.synced ? 'sync-ok' : 'sync-off'}}">{{item.synced ? '机器人可播' : '未同步'}}</text>
+            </view>
+          </view>
+          <button class="play-btn {{robotPlayingFile === item.robotName ? 'stop' : ''}}" data-item="{{item}}" disabled="{{!item.synced}}" loading="{{robotPlayLoading === item.id}}" bindtap="playOnRobot">
+            <text wx:if="{{!item.synced}}">未同步</text>
+            <text wx:elif="{{robotPlayingFile === item.robotName}}">停止</text>
+            <text wx:else>机器人播放</text>
+          </button>
+        </view>
+      </view>
+    </view>
+
+    <view wx:else class="card state-card small">
+      <view class="empty-mark">♪</view>
+      <view class="empty-title">{{q || activeCategory ? '没有匹配的音乐' : '暂无音乐'}}</view>
+      <view class="empty-sub">{{q || activeCategory ? '换个关键词或分类试试。' : '后台发布歌曲或音频后会显示在这里。'}}</view>
+    </view>
+  </block>
+
+  <view class="music-foot">只读曲库：不提供上传、编辑或删除；“机器人可播”按 Companion 音乐目录实时比对。手机试听需后台开放 App 音频流，当前请直接让机器人播放。</view>
+</view>

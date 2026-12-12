@@ -1,0 +1,82 @@
+<view class="page people-page">
+  <view class="people-hero">
+    <view class="people-orbit"></view>
+    <view class="people-kicker">PEOPLE · MEMORY ARCHIVE</view>
+    <view class="people-title">人物档案</view>
+    <view class="people-sub">云班长只在识别到已登记人物时，按授权读取和使用记忆。</view>
+    <view class="people-hero-stats">
+      <view class="hero-stat"><view class="hero-value">{{stats.people}}</view><view class="hero-label">人物</view></view>
+      <view class="hero-stat"><view class="hero-value">{{stats.memories}}</view><view class="hero-label">条记忆</view></view>
+      <view class="hero-stat"><view class="hero-value">{{stats.enabled}}</view><view class="hero-label">已授权</view></view>
+    </view>
+  </view>
+
+  <view wx:if="{{demo}}" class="demo-banner">
+    <view class="demo-tag">演示数据</view>
+    <view class="flex1">后台人物接口尚未就绪，当前仅用于界面验收，不代表真实用户数据。</view>
+  </view>
+
+  <view wx:if="{{!canToggle && !loading && !error}}" class="toggle-note">
+    当前版本记忆默认开启；人物记忆授权开关将在后续版本开放。
+  </view>
+
+  <view wx:if="{{loading}}" class="people-loading">
+    <view wx:for="{{[1,2,3]}}" wx:key="*this" class="skeleton-card">
+      <view class="skeleton-avatar"></view>
+      <view class="flex1">
+        <view class="skeleton-line w60"></view>
+        <view class="skeleton-line w40"></view>
+      </view>
+    </view>
+  </view>
+
+  <view wx:elif="{{error}}" class="card state-card">
+    <view class="empty-mark">!</view>
+    <view class="empty-title">人物档案暂时不可用</view>
+    <view class="empty-sub">{{error}}</view>
+    <button class="btn btn-ghost btn-sm mt-20" bindtap="retry">重新加载</button>
+  </view>
+
+  <view wx:elif="{{!people.length}}" class="card state-card">
+    <view class="empty-mark"><image class="ico-lg" src="/assets/icons/scan-face-jade.png"></image></view>
+    <view class="empty-title">还没有人物档案</view>
+    <view class="empty-sub">先在机器人旁录入人脸与称呼，云班长认识家人后才能建立记忆。</view>
+    <button class="btn btn-primary mt-20" bindtap="goFaces">去录入人脸</button>
+  </view>
+
+  <block wx:else>
+    <view class="section">
+      <view class="section-head"><view class="section-title">已登记人物</view><view class="section-more">记忆总量 {{stats.memories}}</view></view>
+      <view class="people-list">
+        <view wx:for="{{people}}" wx:key="id" class="person-card" data-id="{{item.id}}" bindtap="goDetail">
+          <view class="person-avatar">{{item.initial}}</view>
+          <view class="flex1">
+            <view class="person-name-row">
+              <view class="person-name">{{item.name}}</view>
+              <view class="person-relation">{{item.relation}}</view>
+            </view>
+            <view class="person-meta">首次对话 {{item.firstTalkText}} · {{item.memoryCount}} 条记忆</view>
+            <view class="person-state {{item.memoryEnabled ? 'on' : 'off'}}">{{item.memoryEnabled ? '记忆已授权' : '记忆已关闭'}}</view>
+          </view>
+          <view class="person-side" catchtap="noop">
+            <switch wx:if="{{canToggle}}" checked="{{item.memoryEnabled}}" color="#2f6b57" data-id="{{item.id}}" bindchange="togglePerson" />
+            <view wx:else class="locked-tag">默认开启</view>
+            <text class="chevron">›</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view class="stranger-note">
+      <view class="stranger-icon"><image class="ico-sm" src="/assets/icons/shield-check-jade.png"></image></view>
+      <view class="flex1">
+        <view class="stranger-title">陌生人不会读取任何记忆</view>
+        <view class="stranger-sub">未登记人脸只能进行普通对话，不关联人物档案，也不会注入已有记忆。</view>
+      </view>
+    </view>
+
+    <view class="people-foot">
+      <text bindtap="goHelp">了解记忆与隐私规则</text>
+    </view>
+  </block>
+</view>

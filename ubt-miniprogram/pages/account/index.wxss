@@ -1,0 +1,54 @@
+.account-page { padding-bottom: 40rpx; }
+.account-hero {
+  position: relative; overflow: hidden; border-radius: 32rpx;
+  padding: 34rpx 32rpx 30rpx; color: #f4f0e6;
+  background:
+    radial-gradient(420rpx 240rpx at 92% -10%, rgba(217, 176, 113, 0.26), rgba(217, 176, 113, 0) 62%),
+    linear-gradient(155deg, #10211b 0%, #1c3a2f 56%, #285541 100%);
+  box-shadow: 0 20rpx 50rpx rgba(18, 36, 31, 0.24);
+}
+.account-orb { position: absolute; right: -80rpx; bottom: -100rpx; width: 220rpx; height: 220rpx; border-radius: 50%; border: 1rpx solid rgba(217, 176, 113, 0.22); }
+.account-top { position: relative; z-index: 2; display: flex; align-items: flex-start; gap: 20rpx; }
+.account-eyebrow { font-size: 19rpx; letter-spacing: 4rpx; color: #c69350; font-weight: 700; }
+.account-title { font-size: 44rpx; font-weight: 800; letter-spacing: 2rpx; margin-top: 10rpx; }
+.account-sub { font-size: 22rpx; line-height: 1.65; color: #b7c9c0; margin-top: 10rpx; }
+.account-hero-icon {
+  width: 88rpx; height: 88rpx; border-radius: 24rpx; flex: 0 0 88rpx;
+  background: rgba(255, 255, 255, 0.12); display: flex; align-items: center; justify-content: center;
+}
+.account-status {
+  position: relative; z-index: 2; display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 10rpx; margin-top: 24rpx; padding-top: 18rpx; border-top: 1rpx solid rgba(255, 255, 255, 0.1);
+}
+.status-item { text-align: center; }
+.status-label { font-size: 19rpx; color: #9fb3a8; }
+.status-value { font-size: 24rpx; color: #f0d9b5; font-weight: 600; margin-top: 4rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.password-row { display: flex; align-items: center; gap: 10rpx; }
+.password-eye {
+  flex: 0 0 auto; height: 92rpx; padding: 0 16rpx;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 23rpx; color: #2f6b57;
+}
+.account-note {
+  margin-top: 16rpx; padding: 16rpx 18rpx; border-radius: 14rpx;
+  background: #f7f5ee; color: #6b7a73; font-size: 21rpx; line-height: 1.65;
+}
+.account-reset { margin-top: 18rpx; text-align: center; font-size: 22rpx; color: #8a5f27; }
+
+.session-row { display: flex; align-items: center; gap: 14rpx; padding: 18rpx 0; border-bottom: 1rpx solid #edf0ea; }
+.session-row:last-of-type { border-bottom: none; }
+.session-icon {
+  width: 56rpx; height: 56rpx; border-radius: 16rpx; background: #e3efe9;
+  display: flex; align-items: center; justify-content: center; flex: 0 0 56rpx;
+}
+.session-title { font-size: 24rpx; font-weight: 600; color: #24483c; }
+.session-sub { font-size: 20rpx; color: #8a958f; margin-top: 3rpx; }
+
+.account-alert {
+  display: flex; align-items: flex-start; gap: 12rpx;
+  margin-top: 20rpx; padding: 18rpx 20rpx; border-radius: 16rpx;
+  background: #f5ead8; color: #7a5322; border: 1rpx solid #ecd9ba;
+}
+.account-alert-title { font-size: 24rpx; font-weight: 650; }
+.account-alert-sub { font-size: 21rpx; line-height: 1.6; margin-top: 4rpx; }

@@ -1,0 +1,73 @@
+<view class="page">
+  <view wx:if="{{!device}}" class="card"><view class="empty"><view class="empty-mark">＋</view><view class="empty-title">未绑定设备</view><view class="empty-sub">绑定后可授权家人与访客</view></view></view>
+
+  <block wx:else>
+    <view wx:if="{{denied}}" class="card">
+      <view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/shield-check-jade.png"></image></view><view class="empty-title">仅主人或服务站员工可管理成员</view><view class="empty-sub">如需授权，请联系设备主人或服务站</view></view>
+    </view>
+
+    <block wx:else>
+      <view class="card">
+        <view class="card-title">生成邀请码</view>
+        <view class="card-sub">家人长期有效；访客到期自动失效，只能播报与字幕</view>
+        <view class="field-label">关系</view>
+        <picker mode="selector" range="{{relations}}" range-key="label" bindchange="pickRelation">
+          <view class="picker-field">
+            <text>{{relationLabel}}</text>
+            <text class="chevron">›</text>
+          </view>
+        </picker>
+        <block wx:if="{{relation === 'visitor'}}">
+          <view class="field-label">有效期</view>
+          <picker mode="selector" range="{{ttls}}" range-key="label" bindchange="pickTtl">
+            <view class="picker-field">
+              <text>{{ttlLabel}}</text>
+              <text class="chevron">›</text>
+            </view>
+          </picker>
+        </block>
+        <view class="field-label">备注（可选）</view>
+        <input class="input" value="{{note}}" maxlength="40" placeholder="例如：李师傅来访" bindinput="onNote" />
+        <button class="btn btn-primary btn-block mt-24" loading="{{creating}}" bindtap="create">生成邀请码</button>
+      </view>
+
+      <view class="section">
+        <view class="section-head"><view class="section-title">当前成员</view><view class="section-more">{{members.length}} 人</view></view>
+        <view class="card" wx:if="{{members.length}}">
+          <view wx:for="{{members}}" wx:key="userId" class="list-item">
+            <view class="list-icon"><image class="ico-sm" src="/assets/icons/users-jade.png"></image></view>
+            <view class="flex1">
+              <view class="list-title">{{item.nickname || '微信用户'}} <text class="tag tag-jade">{{item.relationLabel}}</text></view>
+              <view class="list-sub">{{item.expiryText}}</view>
+            </view>
+            <view wx:if="{{!item.isSelf}}" class="tag tag-danger" data-id="{{item.userId}}" data-name="{{item.nickname}}" bindtap="remove">移除</view>
+          </view>
+        </view>
+        <view wx:else class="card"><view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/users-jade.png"></image></view><view class="empty-title">只有您一位成员</view><view class="empty-sub">生成邀请码邀请家人一起照护</view></view></view>
+      </view>
+
+      <view class="section" wx:if="{{codes.length}}">
+        <view class="section-head"><view class="section-title">未使用邀请码</view><view class="section-more">{{codes.length}} 个</view></view>
+        <view class="card">
+          <view wx:for="{{codes}}" wx:key="id" class="list-item">
+            <view class="list-icon"><image class="ico-sm" src="/assets/icons/ticket-jade.png"></image></view>
+            <view class="flex1">
+              <view class="list-title mono">{{item.code}}</view>
+              <view class="list-sub">{{item.relationLabel}} · {{item.expiryText}} 前有效</view>
+            </view>
+          </view>
+        </view>
+      </view>
+    </block>
+  </block>
+
+  <view wx:if="{{modal}}" class="modal-mask" bindtap="closeModal">
+    <view class="modal-card" catchtap="noop">
+      <view class="modal-eyebrow">邀请码</view>
+      <view class="modal-code">{{modal.code}}</view>
+      <view class="modal-sub">{{modal.relationLabel}} · {{modal.expiryText}} 前有效</view>
+      <button class="btn btn-primary btn-block mt-24" bindtap="copyCode">复制邀请码</button>
+      <button class="btn btn-ghost btn-block mt-12" bindtap="closeModal">关闭</button>
+    </view>
+  </view>
+</view>

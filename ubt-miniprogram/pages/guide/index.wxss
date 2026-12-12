@@ -1,0 +1,87 @@
+.help-page { padding-bottom: 68rpx; }
+
+.help-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 34rpx 30rpx 28rpx;
+  border-radius: 30rpx;
+  color: #f5f1e7;
+  background:
+    radial-gradient(380rpx 240rpx at 94% -10%, rgba(217, 176, 113, 0.28), rgba(217, 176, 113, 0) 68%),
+    linear-gradient(150deg, #11251e 0%, #1d3b30 60%, #2d5845 100%);
+  box-shadow: 0 18rpx 44rpx rgba(18, 36, 31, 0.22);
+}
+.help-orbit {
+  position: absolute; width: 240rpx; height: 240rpx; right: -90rpx; bottom: -120rpx;
+  border-radius: 50%; border: 1rpx solid rgba(217, 176, 113, 0.22);
+}
+.help-kicker { position: relative; z-index: 2; font-size: 17rpx; letter-spacing: 2rpx; color: #a9bfb4; }
+.help-title { position: relative; z-index: 2; margin-top: 8rpx; font-size: 44rpx; font-weight: 750; letter-spacing: 2rpx; }
+.help-sub { position: relative; z-index: 2; margin-top: 12rpx; font-size: 24rpx; line-height: 1.65; color: #c7d8ce; }
+.help-meta { position: relative; z-index: 2; display: flex; align-items: center; gap: 10rpx; margin-top: 22rpx; font-size: 20rpx; color: #d8c6a4; }
+.help-dot { color: #7b9487; }
+
+.section { margin-top: 28rpx; }
+.starter-list {
+  padding: 4rpx 22rpx; border-radius: 22rpx; background: #ffffff;
+  border: 1rpx solid rgba(18, 36, 31, 0.07);
+  box-shadow: 0 8rpx 22rpx rgba(18, 36, 31, 0.04);
+}
+.starter-row { display: flex; align-items: flex-start; gap: 14rpx; padding: 20rpx 0; position: relative; }
+.starter-no {
+  flex: 0 0 52rpx; height: 44rpx; border-radius: 14rpx;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 21rpx; font-weight: 700; color: #a8732f; background: #f6eddd;
+  font-family: "SF Mono", Menlo, monospace;
+}
+.starter-line { position: absolute; left: 47rpx; top: 64rpx; bottom: -6rpx; width: 1rpx; background: #ede4d3; }
+.starter-row:last-child .starter-line { display: none; }
+.starter-title { font-size: 26rpx; font-weight: 650; color: #243d32; }
+.starter-desc { margin-top: 3rpx; font-size: 22rpx; line-height: 1.55; color: #74827a; }
+
+.quick-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14rpx; }
+.quick-card {
+  padding: 22rpx 20rpx; border-radius: 22rpx; background: #ffffff;
+  border: 1rpx solid rgba(18, 36, 31, 0.06);
+  box-shadow: 0 8rpx 22rpx rgba(18, 36, 31, 0.04);
+}
+.quick-icon {
+  width: 56rpx; height: 56rpx; border-radius: 17rpx; margin-bottom: 12rpx;
+  display: flex; align-items: center; justify-content: center; background: #e9f1ec;
+}
+.quick-title { font-size: 26rpx; font-weight: 650; color: #1d362c; }
+.quick-sub { margin-top: 3rpx; font-size: 21rpx; line-height: 1.45; color: #7c8981; }
+
+.faq-list { display: flex; flex-direction: column; gap: 12rpx; }
+.faq-card {
+  border-radius: 22rpx; background: #ffffff; overflow: hidden;
+  border: 1rpx solid rgba(18, 36, 31, 0.07);
+  box-shadow: 0 6rpx 18rpx rgba(18, 36, 31, 0.04);
+}
+.faq-card.open { border-color: rgba(47, 107, 87, 0.22); box-shadow: 0 12rpx 28rpx rgba(47, 107, 87, 0.08); }
+.faq-head { display: flex; align-items: center; gap: 16rpx; padding: 22rpx 22rpx; }
+.faq-title { font-size: 27rpx; font-weight: 650; color: #243d32; }
+.faq-summary { margin-top: 3rpx; font-size: 21rpx; color: #7d8a82; }
+.faq-chevron {
+  flex: 0 0 44rpx; height: 44rpx; border-radius: 14rpx;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 26rpx; color: #2f6b57; background: #eef4f0;
+}
+.faq-body { padding: 0 22rpx 18rpx; border-top: 1rpx solid #eef1ec; }
+.faq-tip { display: flex; align-items: flex-start; gap: 12rpx; padding-top: 16rpx; }
+.faq-bullet { width: 10rpx; height: 10rpx; margin-top: 14rpx; border-radius: 50%; background: #c9a45c; flex: none; }
+.faq-text { flex: 1; font-size: 23rpx; line-height: 1.7; color: #40554a; }
+
+.help-contact {
+  margin-top: 30rpx; padding: 28rpx; border-radius: 24rpx;
+  background: linear-gradient(150deg, #2b2117, #4a331c 68%, #63421f);
+  color: #f8f2e6;
+  box-shadow: 0 16rpx 36rpx rgba(74, 51, 28, 0.22);
+}
+.help-contact-title { font-size: 30rpx; font-weight: 700; }
+.help-contact-sub { margin-top: 6rpx; font-size: 23rpx; line-height: 1.6; color: #dfcbb0; }
+.help-contact .btn-primary {
+  background: #f0d9b5; color: #3a2a15;
+  box-shadow: 0 10rpx 22rpx rgba(20, 12, 4, 0.18);
+}
+.help-foot { margin-top: 24rpx; padding: 0 8rpx; font-size: 21rpx; line-height: 1.65; color: #95a19a; }

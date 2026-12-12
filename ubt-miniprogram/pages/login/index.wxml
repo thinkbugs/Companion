@@ -1,0 +1,77 @@
+<view class="login-page">
+  <view class="brand-block">
+    <view class="brand-mark">云</view>
+    <view class="brand-title">云班长</view>
+    <view class="brand-sub">云班长 · 服务站智能助手</view>
+    <view class="brand-line"></view>
+    <view class="brand-note">政策咨询 · 接待引导 · 陪伴提醒 · 远程照护</view>
+  </view>
+
+  <view class="card login-card" wx:if="{{!checking}}">
+    <view class="login-tabs">
+      <view id="login-mode-wechat" class="login-tab {{mode === 'wechat' ? 'active' : ''}}" data-mode="wechat" bindtap="switchMode">微信登录</view>
+      <view id="login-mode-password" class="login-tab {{mode === 'password' ? 'active' : ''}}" data-mode="password" bindtap="switchMode">账号密码</view>
+    </view>
+
+    <block wx:if="{{mode === 'wechat'}}">
+      <view class="card-title">登录用户端</view>
+      <view class="card-sub">绑定机器人后，可对话、遥控、设置提醒与家人授权</view>
+
+      <view class="profile-row">
+        <button class="avatar-btn" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar">
+          <image wx:if="{{avatar}}" class="avatar-img" src="{{avatar}}" mode="aspectFill"></image>
+          <text wx:else class="avatar-holder">头像</text>
+        </button>
+        <view class="flex1">
+          <view class="field-label">昵称（可选）</view>
+          <input class="input" type="nickname" placeholder="怎么称呼您" value="{{nickname}}" bindinput="onNickname" />
+        </view>
+      </view>
+
+      <view class="consent-row" bindtap="toggleConsent">
+        <view class="checkbox {{consent ? 'checked' : ''}}">{{consent ? '✓' : ''}}</view>
+        <view class="consent-text">
+          同意按《隐私说明》使用昵称、设备与对话数据；记忆仅在本人授权后注入。
+        </view>
+      </view>
+
+      <button class="btn btn-primary btn-block" loading="{{loading}}" bindtap="doWechatLogin">
+        {{devMode ? '开发模式登录' : '微信一键登录'}}
+      </button>
+
+      <view class="dev-hint" wx:if="{{devMode}}">
+        当前服务端未配置微信 AppID，使用本机设备身份登录。正式上线后自动切换为微信登录。
+      </view>
+    </block>
+
+    <block wx:else>
+      <view class="card-title">账号密码登录</view>
+      <view class="card-sub">已设置登录账号的用户可直接登录；账号由本人在“账号与安全”中设置。</view>
+      <view class="field-label">登录账号</view>
+      <input id="login-name" class="input" value="{{loginName}}" maxlength="24" placeholder="4–24 位字母、数字、下划线" bindinput="onLoginName" />
+      <view class="field-label">登录密码</view>
+      <view class="password-row">
+        <input id="login-password" class="input flex1" password="{{!showPassword}}" value="{{password}}" maxlength="64" placeholder="请输入密码" bindinput="onPassword" />
+        <view class="password-eye" bindtap="togglePassword">{{showPassword ? '隐藏' : '显示'}}</view>
+      </view>
+      <button class="btn btn-primary btn-block mt-20" loading="{{passwordLoading}}" bindtap="doPasswordLogin">账号密码登录</button>
+      <view class="login-help">
+        忘记密码？请先用微信登录，在“账号与安全”中重置；也可以联系服务站协助。
+      </view>
+    </block>
+
+    <view class="server-toggle" bindtap="toggleServer">
+      服务器地址 · {{base}} <text class="chevron">{{showServer ? '收起' : '修改'}}</text>
+    </view>
+    <view wx:if="{{showServer}}" class="server-box">
+      <input class="input" value="{{base}}" bindinput="onBaseInput" placeholder="https://yunbanzhang.tingxin.love" />
+      <view class="row gap-8 mt-12">
+        <button class="btn btn-ghost btn-sm" bindtap="saveBase">保存并测试</button>
+        <button class="btn btn-ghost btn-sm" bindtap="resetBase">恢复公网</button>
+      </view>
+      <view class="tiny muted mt-8">开发调试可填本机地址；正式使用请保持公网地址。</view>
+    </view>
+  </view>
+
+  <view class="footer-note">云班长 · 示例服务站</view>
+</view>

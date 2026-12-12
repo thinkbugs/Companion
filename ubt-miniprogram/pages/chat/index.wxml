@@ -1,0 +1,87 @@
+<view class="wx-chat">
+  <view class="wx-head">
+    <view class="flex1">
+      <view class="wx-title">{{deviceName || '云班长'}}</view>
+      <view class="wx-sub">{{device ? (device.online ? '在线 · ' + (device.persona ? device.persona.name : '云班长') : '离线，回复可能失败') : '未绑定设备'}}</view>
+    </view>
+    <view class="wx-speak {{speak ? 'on' : ''}}" bindtap="toggleSpeak">
+      <image class="ico-sm" src="/assets/icons/volume-2-{{speak ? 'jade' : 'ink'}}.png"></image>
+      {{speak ? '播报' : '静音'}}
+    </view>
+    <view class="wx-clear" bindtap="clearHistory">清空</view>
+  </view>
+
+  <scroll-view class="wx-scroll" scroll-y scroll-into-view="{{scrollTo}}" scroll-with-animation>
+    <view wx:if="{{!device && !loading}}" class="wx-empty">
+      <view class="wx-empty-mark"><image class="ico-xl" src="/assets/icons/drama-jade.png"></image></view>
+      <view class="wx-empty-title">还没有可用设备</view>
+      <view class="wx-empty-sub">先绑定机器人再开始对话</view>
+      <button class="wx-empty-btn" bindtap="goBind">去绑定</button>
+    </view>
+
+    <block wx:for="{{messages}}" wx:key="id">
+      <view wx:if="{{item.showTime}}" class="wx-time">{{item.timeText}}</view>
+      <view class="wx-row {{item.role === 'user' ? 'me' : ''}}">
+        <view class="wx-avatar-wrap">
+          <image wx:if="{{item.role === 'user' && userAvatar}}" class="wx-avatar" src="{{userAvatar}}" mode="aspectFill"></image>
+          <view wx:else class="wx-avatar {{item.role}}">{{item.role === 'user' ? userInitial : (item.role === 'error' ? '!' : '云')}}</view>
+        </view>
+        <view class="wx-bubble-wrap">
+          <view class="wx-bubble {{item.role}}">{{item.text}}</view>
+          <view wx:if="{{item.sources && item.sources.length}}" class="wx-sources">
+            <text wx:for="{{item.sources}}" wx:for-item="src" wx:key="title" class="wx-source">{{src.title}}</text>
+          </view>
+          <view wx:if="{{item.spoken}}" class="wx-note">机器人已同步播报</view>
+        </view>
+      </view>
+    </block>
+
+    <view wx:if="{{sending}}" class="wx-row">
+      <view class="wx-avatar-wrap"><view class="wx-avatar assistant">云</view></view>
+      <view class="wx-bubble assistant wx-typing"><view class="wx-dot"></view><view class="wx-dot"></view><view class="wx-dot"></view></view>
+    </view>
+    <view id="bottom-anchor" style="height: 16rpx;"></view>
+  </scroll-view>
+
+  <scroll-view wx:if="{{device && !plusPanel}}" scroll-x class="wx-quick">
+    <view wx:for="{{quick}}" wx:key="*this" class="wx-quick-chip" data-text="{{item}}" bindtap="useQuick">{{item}}</view>
+  </scroll-view>
+
+  <view wx:if="{{plusPanel}}" class="wx-plus">
+    <view class="wx-plus-item" bindtap="goShows">
+      <view class="wx-plus-icon"><image class="ico-md" src="/assets/icons/drama-jade.png"></image></view>
+      <view class="wx-plus-label">节目</view>
+    </view>
+    <view class="wx-plus-item" bindtap="goReminders">
+      <view class="wx-plus-icon"><image class="ico-md" src="/assets/icons/clock-3-jade.png"></image></view>
+      <view class="wx-plus-label">提醒</view>
+    </view>
+    <view class="wx-plus-item" bindtap="goMembers">
+      <view class="wx-plus-icon"><image class="ico-md" src="/assets/icons/users-jade.png"></image></view>
+      <view class="wx-plus-label">家人</view>
+    </view>
+    <view class="wx-plus-item" bindtap="goMessages">
+      <view class="wx-plus-icon"><image class="ico-md" src="/assets/icons/mic-2-jade.png"></image></view>
+      <view class="wx-plus-label">留言</view>
+    </view>
+    <view class="wx-plus-item" bindtap="micHint">
+      <view class="wx-plus-icon"><image class="ico-md" src="/assets/icons/mic-2-ink.png"></image></view>
+      <view class="wx-plus-label">语音</view>
+    </view>
+  </view>
+
+  <view class="wx-composer">
+    <view class="wx-tool {{plusPanel ? 'on' : ''}}" bindtap="togglePlus"><image class="ico-md" src="/assets/icons/plus-ink.png"></image></view>
+    <input
+      class="wx-input"
+      value="{{input}}"
+      placeholder="{{device ? '输入问题' : '请先绑定设备'}}"
+      confirm-type="send"
+      cursor-spacing="20"
+      bindinput="onInput"
+      bindconfirm="send"
+      disabled="{{!device || sending}}"
+    />
+    <view class="wx-send {{input && !sending ? 'ready' : ''}}" bindtap="send">发送</view>
+  </view>
+</view>

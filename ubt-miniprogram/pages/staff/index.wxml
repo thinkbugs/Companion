@@ -1,0 +1,188 @@
+<view class="page">
+  <view wx:if="{{loading}}" class="card"><view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/building-2-jade.png"></image></view><view class="empty-title">正在读取本站数据…</view></view></view>
+
+  <view wx:elif="{{denied}}" class="card">
+    <view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/shield-check-jade.png"></image></view><view class="empty-title">仅服务站员工可访问</view><view class="empty-sub">请联系管理员将账号设为员工并关联机构</view></view>
+  </view>
+
+  <block wx:else>
+    <view class="hero">
+      <view class="hero-title">{{overview.org ? overview.org.name : '服务站工作台'}}</view>
+      <view class="hero-sub">{{overview.devices.length}} 台设备 · {{overview.stats.online}} 台在线</view>
+      <view class="hero-meta mt-8">今日对话 {{overview.stats.todayTurns}} · 待转人工 {{overview.stats.pendingHandoffs}}</view>
+    </view>
+
+    <view class="grid-4 mt-24">
+      <view class="stat"><view class="stat-value">{{overview.stats.online}}</view><view class="stat-label">在线</view></view>
+      <view class="stat"><view class="stat-value">{{overview.stats.openAlerts}}</view><view class="stat-label">待处理告警</view></view>
+      <view class="stat"><view class="stat-value">{{overview.stats.pendingHandoffs}}</view><view class="stat-label">转人工</view></view>
+      <view class="stat"><view class="stat-value">{{overview.stats.activeCodes}}</view><view class="stat-label">有效邀请码</view></view>
+    </view>
+
+    <view class="section" wx:if="{{journey}}">
+      <view class="section-head"><view class="section-title">近 7 天服务旅程</view><view class="section-more">访客 {{journey.funnel.visitors}} 人</view></view>
+      <view class="card">
+        <view class="grid-4">
+          <view class="stat"><view class="stat-value">{{journey.funnel.tickets}}</view><view class="stat-label">取号</view></view>
+          <view class="stat"><view class="stat-value">{{journey.funnel.completed}}</view><view class="stat-label">办结</view></view>
+          <view class="stat"><view class="stat-value">{{journey.funnel.reviewed}}</view><view class="stat-label">评价</view></view>
+          <view class="stat"><view class="stat-value">{{journey.reviews.avg}}</view><view class="stat-label">平均分</view></view>
+        </view>
+        <view class="tiny muted mt-12">取号→叫号 {{journey.conversion.ticketToCall}}% · 叫号→办结 {{journey.conversion.callToDone}}% · 办结→评价 {{journey.conversion.doneToReview}}%</view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">今日预约</view><view class="section-more">{{appointments.length}} 人</view></view>
+      <view class="card" wx:if="{{appointments.length}}">
+        <view wx:for="{{appointments}}" wx:key="id" class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/calendar-clock-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{item.slot}} · {{item.name || '未留姓名'}} · {{item.serviceLabel}}</view>
+            <view class="list-sub">预约码 {{item.code}} · {{item.statusText}}</view>
+          </view>
+          <view class="ticket-actions">
+            <view wx:if="{{item.status === 'booked'}}" class="tag tag-jade" data-item="{{item}}" data-action="confirm" bindtap="appointmentAction">确认</view>
+            <view wx:if="{{item.status === 'booked' || item.status === 'confirmed'}}" class="tag tag-copper" data-item="{{item}}" data-action="checkin" bindtap="appointmentAction">签到</view>
+            <view wx:if="{{item.status === 'checked_in'}}" class="tag tag-jade" data-item="{{item}}" data-action="done" bindtap="appointmentAction">完成</view>
+            <view wx:if="{{item.status === 'booked' || item.status === 'confirmed'}}" class="tag tag-danger" data-item="{{item}}" data-action="cancel" bindtap="appointmentAction">取消</view>
+          </view>
+        </view>
+      </view>
+      <view wx:else class="card"><view class="empty small-empty"><view class="empty-title">今天还没有预约</view><view class="empty-sub">用户可在小程序“预约服务”提前选时段</view></view></view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">排队叫号</view><view class="section-more">{{tickets.length}} 人进行中</view></view>
+      <view class="card" wx:if="{{tickets.length}}">
+        <view wx:for="{{tickets}}" wx:key="id" class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/ticket-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{item.ticketNo}} · {{item.serviceLabel}}</view>
+            <view class="list-sub">{{item.personName || '未留姓名'}} · {{item.statusText}} · 前面 {{item.position}} 位</view>
+          </view>
+          <view class="ticket-actions">
+            <view wx:if="{{item.status === 'waiting'}}" class="tag tag-jade" data-item="{{item}}" bindtap="callTicket">叫号</view>
+            <view wx:if="{{item.status === 'called' || item.status === 'serving'}}" class="tag tag-jade" data-item="{{item}}" data-action="done" bindtap="ticketAction">完成</view>
+            <view class="tag tag-danger" data-item="{{item}}" data-action="miss" bindtap="ticketAction">过号</view>
+          </view>
+        </view>
+      </view>
+      <view wx:else class="card"><view class="empty small-empty"><view class="empty-title">当前无人排队</view><view class="empty-sub">用户可在小程序“现场取号”</view></view></view>
+    </view>
+
+    <view class="section" wx:if="{{journey && journey.reviews.count}}">
+      <view class="section-head"><view class="section-title">最近评价</view><view class="section-more">{{journey.reviews.count}} 条 · {{journey.reviews.avg}} 分</view></view>
+      <view class="card">
+        <view wx:for="{{recentReviews}}" wx:key="id" class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/heart-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{item.stars}}</view>
+            <view class="list-sub">{{item.comment || '未填写文字评价'}}</view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view class="section" wx:if="{{overview.schedules.length}}">
+      <view class="section-head"><view class="section-title">今日节目单</view><view class="section-more">{{overview.schedules.length}} 场</view></view>
+      <view class="card">
+        <view wx:for="{{overview.schedules}}" wx:key="id" class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/calendar-clock-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{item.timeOfDay}} · {{item.programName}}</view>
+            <view class="list-sub">{{item.deviceName}} · {{item.statusText}}{{item.lastRunDate ? ' · 今日已触发' : ''}}</view>
+          </view>
+          <button class="btn btn-primary btn-sm" data-item="{{item}}" loading="{{runningSchedule === item.id}}" bindtap="runSchedule">开演</button>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">本站设备</view><view class="section-more" bindtap="goBind">绑定新设备</view></view>
+      <view class="card" wx:if="{{overview.devices.length}}">
+        <view wx:for="{{overview.devices}}" wx:key="id" class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/{{item.online ? 'cpu' : 'wifi-off'}}-{{item.online ? 'jade' : 'muted'}}.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{item.name}}</view>
+            <view class="list-sub">{{item.stateText}} · {{item.persona ? item.persona.name : '未配置角色'}}</view>
+          </view>
+          <view class="tag tag-jade" data-id="{{item.id}}" bindtap="controlDevice">控制</view>
+        </view>
+      </view>
+      <view wx:else class="card"><view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/plus-jade.png"></image></view><view class="empty-title">本站还没有设备</view><view class="empty-sub">请管理员在后台登记并关联机构</view></view></view>
+    </view>
+
+    <view class="section card">
+      <view class="card-title">发放绑定码</view>
+      <view class="card-sub">主人长期有效；访客到期自动失效</view>
+      <view class="field-label">设备</view>
+      <picker mode="selector" range="{{overview.devices}}" range-key="name" bindchange="pickDevice">
+        <view class="picker-field">
+          <text>{{selectedDeviceName || '请选择设备'}}</text>
+          <text class="chevron">›</text>
+        </view>
+      </picker>
+      <view class="field-label">关系</view>
+      <picker mode="selector" range="{{relations}}" range-key="label" bindchange="pickRelation">
+        <view class="picker-field">
+          <text>{{relationLabel}}</text>
+          <text class="chevron">›</text>
+        </view>
+      </picker>
+      <block wx:if="{{relation === 'visitor'}}">
+        <view class="field-label">有效期</view>
+        <picker mode="selector" range="{{ttls}}" range-key="label" bindchange="pickTtl">
+          <view class="picker-field">
+            <text>{{ttlLabel}}</text>
+            <text class="chevron">›</text>
+          </view>
+        </picker>
+      </block>
+      <view class="field-label">备注（可选）</view>
+      <input class="input" value="{{note}}" maxlength="40" placeholder="例如：新到访老兵" bindinput="onNote" />
+      <button class="btn btn-primary btn-block mt-24" loading="{{issuing}}" bindtap="issue">生成绑定码</button>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">待处理告警</view><view class="section-more">{{overview.alerts.length}}</view></view>
+      <view class="card" wx:if="{{overview.alerts.length}}">
+        <view wx:for="{{overview.alerts}}" wx:key="id" class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/alert-triangle-copper.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{item.message}}</view>
+            <view class="list-sub">{{item.deviceName}} · {{item.timeText}}</view>
+          </view>
+          <view class="tag tag-danger">{{item.severityLabel}}</view>
+          <view class="tag tag-jade" data-id="{{item.id}}" bindtap="resolveAlert">处理</view>
+        </view>
+      </view>
+      <view wx:else class="card"><view class="empty"><view class="empty-mark">安</view><view class="empty-title">暂无待处理告警</view></view></view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">转人工工单</view><view class="section-more">{{overview.handoffs.length}}</view></view>
+      <view class="card" wx:if="{{overview.handoffs.length}}">
+        <view wx:for="{{overview.handoffs}}" wx:key="id" class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/clipboard-list-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{item.reason || '需要人工协助'}}</view>
+            <view class="list-sub">{{item.deviceName}} · {{item.timeText}}{{item.ticket ? ' · ' + item.ticket : ''}}</view>
+          </view>
+          <view class="tag tag-jade" data-id="{{item.id}}" bindtap="resolveHandoff">处理</view>
+        </view>
+      </view>
+      <view wx:else class="card"><view class="empty"><view class="empty-mark">单</view><view class="empty-title">暂无待处理工单</view></view></view>
+    </view>
+  </block>
+
+  <view wx:if="{{modal}}" class="modal-mask" bindtap="closeModal">
+    <view class="modal-card" catchtap="noop">
+      <view class="modal-eyebrow">邀请码 · {{modal.deviceName}}</view>
+      <view class="modal-code">{{modal.code}}</view>
+      <view class="modal-sub">{{modal.relationLabel}} · {{modal.expiryText}} 前有效</view>
+      <button class="btn btn-primary btn-block mt-24" bindtap="copyCode">复制邀请码</button>
+      <button class="btn btn-ghost btn-block mt-12" bindtap="closeModal">关闭</button>
+    </view>
+  </view>
+</view>
