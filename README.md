@@ -1,6 +1,6 @@
 # 云班长 Companion
 
-桌面机器人「云班长」的全栈项目单仓：Android 控制端、微信小程序用户端、管理中心后台、机器人 CLI，以及旧版本地实时语音服务的参考实现。
+桌面机器人「云班长」的全栈项目单仓：Android 控制端、微信小程序用户端、管理中心后台、机器人 CLI。
 
 - 设备：优必选 Alpha Mini（Shell / SDK / Companion 三条设备通道）
 - 账号、设备、内容、会话与审计：同一套后端
@@ -16,7 +16,6 @@
 | `ubt-miniprogram/` | 微信小程序用户端 | 原生 WXML / WXSS / JS | [小程序说明](ubt-miniprogram/README.md) |
 | `wukong-console/` | 后台控制面 + Hub 数据面 | Node 24 / 内置 SQLite / Vue3 + Vite | [后台说明](wukong-console/README.md) |
 | `ubt/` | Alpha Mini 开发 CLI | Python / websockets | [CLI 说明](ubt/README.md) |
-| `xiaozhi-server/` | 旧版本地实时语音服务（legacy） | Node / WebSocket / MQTT / Qwen | [legacy 说明](xiaozhi-server/README.md) |
 
 ### 架构
 
@@ -32,8 +31,6 @@ Android App（WebView） ─┐
                 Shell 8801 / SDK 8800 / Companion 8081
 ubt CLI ──────────────────────────┘
 ```
-
-`xiaozhi-server` 是早期独立运行的 AIControl 本地服务（OTA / WS / MQTT / 实时语音），现已并入 `wukong-console`。保留它用于协议与历史行为参考，新部署不需要启动。
 
 ## 快速开始
 
@@ -106,7 +103,6 @@ CLI 需要 `websockets`，并依赖优必选 Alpha Mini 的厂商 Python SDK（`
 - 后台能力、接口与已知边界：`wukong-console/README.md`
 - 小程序页面与角色约定：`ubt-miniprogram/README.md`
 - Android 构建与真机矩阵：`ubt-app/docs/ANDROID_SHELL_TEST.md`
-- 旧版实时语音：`xiaozhi-server/README.md` 与 `TEST_REPORT.md`
 - 后台测试脚本：`wukong-console/tools/`（需先启动控制面与数据面，并设置 `WC_ADMIN_PASSWORD`）
 
 ## 当前版本

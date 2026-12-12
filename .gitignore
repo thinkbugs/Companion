@@ -3,7 +3,6 @@
 /wukong-console/console.config.json
 /wukong-console/data/
 /wukong-console/actions.tmp.json
-/xiaozhi-server/data/
 /ubt-miniprogram/project.private.config.json
 
 # Signing material and build artifacts
@@ -20,7 +19,6 @@
 # QA screenshots and temporary captures
 /ubt-app/screens/
 /ubt-miniprogram/screenshots/
-/xiaozhi-server/test/tmp/
 
 # Dependencies and generated output
 **/node_modules/
