@@ -1,0 +1,116 @@
+[
+  {
+    "name": "jq_start",
+    "title": "军体拳第一套起势",
+    "frames": 3,
+    "ms": 6500
+  },
+  {
+    "name": "jq_01",
+    "title": "弓步冲拳",
+    "frames": 6,
+    "ms": 9700
+  },
+  {
+    "name": "jq_02",
+    "title": "穿喉弹踢",
+    "frames": 6,
+    "ms": 8900
+  },
+  {
+    "name": "jq_03",
+    "title": "马步横打",
+    "frames": 5,
+    "ms": 9200
+  },
+  {
+    "name": "jq_04",
+    "title": "内拨下勾",
+    "frames": 5,
+    "ms": 8600
+  },
+  {
+    "name": "jq_05",
+    "title": "交错侧踹",
+    "frames": 6,
+    "ms": 9800
+  },
+  {
+    "name": "jq_06",
+    "title": "外格横勾",
+    "frames": 5,
+    "ms": 8300
+  },
+  {
+    "name": "jq_07",
+    "title": "反击勾踢",
+    "frames": 4,
+    "ms": 7100
+  },
+  {
+    "name": "jq_08",
+    "title": "转身别臂",
+    "frames": 5,
+    "ms": 8500
+  },
+  {
+    "name": "jq_09",
+    "title": "虚步砍肋",
+    "frames": 6,
+    "ms": 9200
+  },
+  {
+    "name": "jq_10",
+    "title": "弹裆顶肘",
+    "frames": 5,
+    "ms": 7700
+  },
+  {
+    "name": "jq_11",
+    "title": "反弹侧击",
+    "frames": 5,
+    "ms": 8600
+  },
+  {
+    "name": "jq_12",
+    "title": "弓步靠掌",
+    "frames": 6,
+    "ms": 9100
+  },
+  {
+    "name": "jq_13",
+    "title": "上步砸肘",
+    "frames": 5,
+    "ms": 7400
+  },
+  {
+    "name": "jq_14",
+    "title": "仆步撩裆",
+    "frames": 5,
+    "ms": 9200
+  },
+  {
+    "name": "jq_15",
+    "title": "挡击绊腿",
+    "frames": 5,
+    "ms": 8600
+  },
+  {
+    "name": "jq_16",
+    "title": "击腰锁喉",
+    "frames": 6,
+    "ms": 9200
+  },
+  {
+    "name": "jq_end",
+    "title": "收势",
+    "frames": 3,
+    "ms": 5900
+  },
+  {
+    "name": "juntaiquan_1",
+    "title": "军体拳第一套（完整合并版）",
+    "frames": 91,
+    "ms": 183900
+  }
+]

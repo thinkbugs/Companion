@@ -1,0 +1,7 @@
+{
+  "port": 9100,
+  "tunnel_key": "change-me",
+  "client_token": "change-me",
+  "max_body": 5242880,
+  "request_timeout": 30
+}

@@ -1,0 +1,7 @@
+{
+  "relay_url": "http://127.0.0.1:9100/tunnel",
+  "tunnel_key": "change-me",
+  "hub_url": "http://127.0.0.1:9000",
+  "hub_token": "change-me",
+  "workers": 4
+}

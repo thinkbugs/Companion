@@ -37,3 +37,18 @@
 *.wav
 .DS_Store
 Thumbs.db
+
+# Robot-side Companion app
+/ubt-companion/local.properties
+/ubt-companion/build/
+/ubt-companion/.gradle/
+/ubt-companion/app/build/
+/ubt-companion/plugindemo/build/
+/ubt-companion/captures/
+/ubt-companion/agent-hub/artifacts/
+/ubt-companion/agent-hub/hub.json
+/ubt-companion/agent-hub/relay.json
+/ubt-companion/agent-hub/relay_client.json
+/ubt-companion/ubx/cloud_agent.json
+/ubt-companion/ubx/CLOUD_M0_TEST.md
+/ubt-companion/ubx/*.log

@@ -1,0 +1,44 @@
+[
+  {
+    "name": "cer_salute",
+    "title": "军礼",
+    "frames": 3,
+    "ms": 7100
+  },
+  {
+    "name": "cer_fist_palm",
+    "title": "抱拳",
+    "frames": 3,
+    "ms": 6900
+  },
+  {
+    "name": "cer_handshake",
+    "title": "握手示意",
+    "frames": 3,
+    "ms": 6400
+  },
+  {
+    "name": "cer_welcome",
+    "title": "迎宾",
+    "frames": 3,
+    "ms": 6600
+  },
+  {
+    "name": "cer_wave",
+    "title": "挥手",
+    "frames": 8,
+    "ms": 11400
+  },
+  {
+    "name": "cer_clap",
+    "title": "鼓掌",
+    "frames": 8,
+    "ms": 9300
+  },
+  {
+    "name": "cer_bow",
+    "title": "鞠躬",
+    "frames": 3,
+    "ms": 7400
+  }
+]

@@ -1,0 +1,23 @@
+{
+  "port": 9000,
+  "token": "change-me",
+  "agents": [
+    {
+      "id": "mock",
+      "type": "mock",
+      "name": "Mock 智能体",
+      "description": "模拟任务，用于机器人联调",
+      "delay": 1
+    },
+    {
+      "id": "openai",
+      "type": "openai",
+      "name": "通用 OpenAI 兼容",
+      "description": "任意 OpenAI 兼容聊天接口",
+      "base_url": "http://127.0.0.1:9001/v1",
+      "model": "your-model",
+      "api_key": "",
+      "timeout": 90
+    }
+  ]
+}

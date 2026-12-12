@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">UBT Companion</string>
+    <string name="notif_title">接待服务运行中</string>
+    <string name="accessibility_desc">仅用于确认云班长自身的系统安装对话框（自动点击“安装”），不读取其他应用内容。</string>
+</resources>

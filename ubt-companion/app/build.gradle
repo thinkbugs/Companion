@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.ubt.companion'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.ubt.companion"
+        minSdk 21
+        targetSdk 24
+        versionCode 108
+        versionName "0.9.102"
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    androidResources {
+        noCompress 'onnx', 'txt'
+    }
+}
+
+dependencies {
+    implementation files('libs/sherpa-onnx.jar')
+    implementation files('libs/webrtc-classes.jar')
+}

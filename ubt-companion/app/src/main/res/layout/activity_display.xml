@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:orientation="vertical">
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <com.ubt.companion.FaceView
+            android:id="@+id/face"
+            android:layout_width="300dp"
+            android:layout_height="300dp"
+            android:layout_gravity="center" />
+
+        <TextView
+            android:id="@+id/gear"
+            android:layout_width="96dp"
+            android:layout_height="52dp"
+            android:layout_gravity="top|right"
+            android:layout_marginTop="18dp"
+            android:layout_marginRight="22dp"
+            android:background="#1AFFFFFF"
+            android:gravity="center"
+            android:text="设置"
+            android:textColor="#CCFFFFFF"
+            android:textSize="18sp" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/caption"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:maxLines="2"
+        android:paddingLeft="48dp"
+        android:paddingTop="6dp"
+        android:paddingRight="48dp"
+        android:paddingBottom="6dp"
+        android:text=""
+        android:textColor="#FFFFFFFF"
+        android:textSize="26sp" />
+
+    <TextView
+        android:id="@+id/status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingBottom="16dp"
+        android:text=""
+        android:textColor="#88FFFFFF"
+        android:textSize="14sp" />
+</LinearLayout>
