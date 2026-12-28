@@ -49,7 +49,9 @@ function request(path, options) {
       success(res) {
         const data = res.data || {};
         if (res.statusCode === 401) {
-          if (!opts.noAuthRedirect) {
+          const sessionInvalid = data.code === 'app_session_invalid'
+            || (!data.code && /登录已过期|未登录/.test(String(data.error || '')));
+          if (!opts.noAuthRedirect && sessionInvalid) {
             clearSession();
             const pages = getCurrentPages();
             const route = pages.length ? pages[pages.length - 1].route : '';
@@ -71,7 +73,14 @@ function request(path, options) {
           resolve(data);
           return;
         }
-        reject({ status: res.statusCode, message: data.detail || data.error || ('请求失败 HTTP ' + res.statusCode), data });
+        reject({
+          status: res.statusCode,
+          code: data.code || '',
+          message: data.detail || data.error || data.message || data.hint || ('请求失败 HTTP ' + res.statusCode),
+          hint: data.hint || '',
+          retryable: !!data.retryable,
+          data,
+        });
       },
       fail(err) {
         reject({ status: 0, message: (err && err.errMsg) || '网络不可达', error: err });
@@ -130,7 +139,14 @@ function logout() {
 }
 
 function me() { return request('/api/app/v1/me'); }
-function overview(deviceId) { return request('/api/app/v1/me/overview' + (deviceId ? '?deviceId=' + deviceId : '')); }
+function overview(deviceId) {
+  const qs = [];
+  if (deviceId) qs.push('deviceId=' + deviceId);
+  qs.push('_t=' + Date.now());
+  return request('/api/app/v1/me/overview?' + qs.join('&'), {
+    header: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+  });
+}
 function updateMe(data) { return request('/api/app/v1/me', { method: 'PATCH', data }); }
 function devices() { return request('/api/app/v1/devices'); }
 function device(id) { return request('/api/app/v1/devices/' + id); }
@@ -170,6 +186,17 @@ function forgetFace(id, faceId) { return request('/api/app/v1/devices/' + id + '
 
 function sensor(id) { return request('/api/app/v1/devices/' + id + '/sensor'); }
 
+function arrayBufferText(buf) {
+  try {
+    const bytes = new Uint8Array(buf);
+    let str = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      str += '%' + ('00' + bytes[i].toString(16)).slice(-2);
+    }
+    return decodeURIComponent(str);
+  } catch (e) { return ''; }
+}
+
 function visionSnapshot(id, timeout) {
   return new Promise((resolve, reject) => {
     const token = getToken();
@@ -181,7 +208,17 @@ function visionSnapshot(id, timeout) {
       header: token ? { Authorization: 'Bearer ' + token } : {},
       success(res) {
         if (res.statusCode === 200 && res.data && res.data.byteLength) { resolve(res.data); return; }
-        reject({ status: res.statusCode, message: res.statusCode === 429 ? '画面刷新太频繁' : '读取设备画面失败' });
+        let detail = '';
+        if (res.data && res.data.byteLength) {
+          try {
+            const body = JSON.parse(arrayBufferText(res.data) || '{}');
+            detail = body.error || body.message || '';
+          } catch (e) { detail = ''; }
+        }
+        reject({
+          status: res.statusCode,
+          message: res.statusCode === 429 ? '画面刷新太频繁' : (detail || ('读取设备画面失败（HTTP ' + res.statusCode + '）')),
+        });
       },
       fail(err) { reject({ status: 0, message: (err && err.errMsg) || '画面不可达' }); },
     });
@@ -196,6 +233,7 @@ function unbindMe(id) { return request('/api/app/v1/devices/' + id + '/members/m
 function alerts() { return request('/api/app/v1/alerts'); }
 function handoffs() { return request('/api/app/v1/handoffs'); }
 function staffOverview() { return request('/api/app/v1/staff/overview'); }
+function staffHome() { return request('/api/app/v1/staff/home', { timeout: 15000 }); }
 function runStaffSchedule(id) { return request('/api/app/v1/staff/schedules/' + id + '/run', { method: 'POST', timeout: 20000 }); }
 function resolveStaffHandoff(id) { return request('/api/app/v1/staff/handoffs/' + id + '/resolve', { method: 'POST' }); }
 function resolveStaffAlert(id) { return request('/api/app/v1/staff/alerts/' + id + '/resolve', { method: 'POST' }); }
@@ -203,9 +241,16 @@ function memories() { return request('/api/app/v1/memories'); }
 function deleteMemory(id) { return request('/api/app/v1/memories/' + id, { method: 'DELETE' }); }
 function people() { return request('/openapi/v1/people', { noAuthRedirect: true, appTokenHeader: true }); }
 function personMemory(id) { return request('/openapi/v1/people/' + encodeURIComponent(id) + '/memory', { noAuthRedirect: true, appTokenHeader: true }); }
-function updatePersonMemory(personId, memoryId, content) {
+function addPersonMemory(id, content, type) {
+  return request('/openapi/v1/people/' + encodeURIComponent(id) + '/memory', {
+    method: 'POST', data: { content, type: type || 'fact' }, noAuthRedirect: true, appTokenHeader: true,
+  });
+}
+function updatePersonMemory(personId, memoryId, content, type) {
+  const data = { content };
+  if (type) data.type = type;
   return request('/openapi/v1/people/' + encodeURIComponent(personId) + '/memory/' + encodeURIComponent(memoryId), {
-    method: 'PATCH', data: { content }, noAuthRedirect: true, appTokenHeader: true,
+    method: 'PATCH', data, noAuthRedirect: true, appTokenHeader: true,
   });
 }
 function deletePersonMemory(personId, memoryId) {
@@ -229,6 +274,17 @@ function stopDeviceMusic(id) {
     method: 'POST', noAuthRedirect: true, appTokenHeader: true,
   });
 }
+function openDevices() {
+  return request('/openapi/v1/devices', { noAuthRedirect: true, appTokenHeader: true });
+}
+function openDeviceStatus(id) {
+  return request('/openapi/v1/devices/' + encodeURIComponent(id) + '/status', { noAuthRedirect: true, appTokenHeader: true, timeout: 12000 });
+}
+function openDeviceCommand(id, body, timeout) {
+  return request('/openapi/v1/devices/' + encodeURIComponent(id) + '/command', {
+    method: 'POST', data: body, noAuthRedirect: true, appTokenHeader: true, timeout: timeout || 20000,
+  });
+}
 function media() { return request('/api/app/v1/media'); }
 function favorites(kind) { return request('/api/app/v1/favorites' + (kind ? '?kind=' + encodeURIComponent(kind) : '')); }
 function addFavorite(kind, refId, label) { return request('/api/app/v1/favorites', { method: 'POST', data: { kind, refId, label } }); }
@@ -237,6 +293,27 @@ function removeFavorite(id) { return request('/api/app/v1/favorites/' + id, { me
 function remoteMove(deviceId, dir, step) { return request('/api/app/v1/devices/' + deviceId + '/remote/move', { method: 'POST', data: { dir, step }, timeout: 12000 }); }
 function remoteStop(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/remote/stop', { method: 'POST', timeout: 12000 }); }
 function remoteStatus(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/remote/status', { timeout: 8000 }); }
+function wifiStatus(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/wifi/status', { timeout: 12000 }); }
+function wifiScan(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/wifi/scan', { method: 'POST', timeout: 20000 }); }
+function wifiConnect(deviceId, data) {
+  return request('/api/app/v1/devices/' + deviceId + '/wifi/connect', {
+    method: 'POST', data: data || {}, timeout: 30000,
+  });
+}
+function wifiForget(deviceId, data) {
+  return request('/api/app/v1/devices/' + deviceId + '/wifi/forget', {
+    method: 'POST', data: data || {}, timeout: 15000,
+  });
+}
+function deviceVoice(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/voice', { timeout: 8000 }); }
+function deviceVoiceSilence(deviceId, on) {
+  return request('/api/app/v1/devices/' + deviceId + '/voice/silence', {
+    method: 'POST', data: { on: !!on }, timeout: 15000,
+  });
+}
+function devicePrivacyEvents(deviceId, limit) {
+  return request('/api/app/v1/devices/' + deviceId + '/privacy/events?limit=' + encodeURIComponent(limit || 50), { timeout: 10000 });
+}
 
 function performances(deviceId) { return request('/api/app/v1/performances?deviceId=' + deviceId); }
 function previewPerformance(deviceId, code) { return request('/api/app/v1/devices/' + deviceId + '/performances/' + code + '/preview', { method: 'POST', timeout: 20000 }); }
@@ -262,6 +339,17 @@ function staffJourney(days) { return request('/api/app/v1/staff/journey?days=' +
 
 
 function familyMessages(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/messages'); }
+function notifications(limit, unread) {
+  const qs = ['limit=' + encodeURIComponent(limit || 50)];
+  if (unread) qs.push('unread=1');
+  return request('/api/app/v1/notifications?' + qs.join('&'), { timeout: 12000 });
+}
+function readNotification(id) {
+  return request('/api/app/v1/notifications/' + encodeURIComponent(id) + '/read', { method: 'POST', timeout: 12000 });
+}
+function readAllNotifications() {
+  return request('/api/app/v1/notifications/read-all', { method: 'POST', timeout: 12000 });
+}
 function sendFamilyMessage(deviceId, data) { return request('/api/app/v1/devices/' + deviceId + '/messages', { method: 'POST', data, timeout: 90000 }); }
 function playFamilyMessage(deviceId, messageId) { return request('/api/app/v1/devices/' + deviceId + '/messages/' + messageId + '/play', { method: 'POST', timeout: 90000 }); }
 function rituals(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/rituals'); }
@@ -290,6 +378,86 @@ function marketPackage(id, deviceId) { return request('/api/app/v1/market/packag
 function claimMarketPackage(id, deviceId) { return request('/api/app/v1/market/packages/' + id + '/claim', { method: 'POST', data: { deviceId }, timeout: 20000 }); }
 function marketClaimed(deviceId) { return request('/api/app/v1/market/claimed?deviceId=' + (deviceId || 0)); }
 
+function isDevelopEnv() {
+  try {
+    const info = wx.getAccountInfoSync();
+    return info && info.miniProgram && info.miniProgram.envVersion === 'develop';
+  } catch (e) {
+    return false;
+  }
+}
+function jobs() {
+  if (isDevelopEnv()) {
+    return request('/api/app/v1/jobs?develop=1', { header: { 'x-job-develop': '1' } });
+  }
+  return request('/api/app/v1/jobs');
+}
+function startJob(code, deviceId, params) {
+  return request('/api/app/v1/jobs/' + encodeURIComponent(code) + '/start', {
+    method: 'POST', data: { deviceId, params: params || {} }, timeout: 30000,
+  });
+}
+function jobSessions(query) {
+  const q = [];
+  const p = query || {};
+  if (p.deviceId) q.push('deviceId=' + p.deviceId);
+  if (p.status) q.push('status=' + encodeURIComponent(p.status));
+  if (p.limit) q.push('limit=' + p.limit);
+  return request('/api/app/v1/job-sessions' + (q.length ? '?' + q.join('&') : ''));
+}
+function jobSession(id) { return request('/api/app/v1/job-sessions/' + encodeURIComponent(id)); }
+function jobSessionAction(id, action) {
+  return request('/api/app/v1/job-sessions/' + encodeURIComponent(id) + '/' + action, { method: 'POST', timeout: 15000 });
+}
+function jobEvents(id, since) {
+  return request('/api/app/v1/job-sessions/' + encodeURIComponent(id) + '/events?since=' + (since || 0), { timeout: 12000 });
+}
+function jobArtifacts(id) { return request('/api/app/v1/job-sessions/' + encodeURIComponent(id) + '/artifacts'); }
+function downloadJobArtifact(id, timeout) {
+  return new Promise((resolve, reject) => {
+    const token = getToken();
+    wx.downloadFile({
+      url: getBase() + '/api/app/v1/job-artifacts/' + encodeURIComponent(id) + '/raw',
+      timeout: timeout || 15000,
+      header: token ? { Authorization: 'Bearer ' + token, 'x-app-token': token } : {},
+      success(res) {
+        if (res.statusCode === 200 && res.tempFilePath) { resolve(res.tempFilePath); return; }
+        reject({
+          status: res.statusCode,
+          message: res.statusCode === 404 ? '证据文件不存在或已清理' : ('证据下载失败（HTTP ' + res.statusCode + '）'),
+        });
+      },
+      fail(err) { reject({ status: 0, message: (err && err.errMsg) || '证据下载失败' }); },
+    });
+  });
+}
+function jobApprovals(status) {
+  return request('/api/app/v1/job-approvals?status=' + encodeURIComponent(status || 'pending'));
+}
+function decideApproval(id, decision, note) {
+  return request('/api/app/v1/job-approvals/' + encodeURIComponent(id) + '/decide', {
+    method: 'POST', data: { decision, note: note || '' }, timeout: 15000,
+  });
+}
+function jobShifts() { return request('/api/app/v1/job-shifts'); }
+function createJobShift(data) { return request('/api/app/v1/job-shifts', { method: 'POST', data }); }
+function updateJobShift(id, data) {
+  return request('/api/app/v1/job-shifts/' + encodeURIComponent(id), { method: 'PATCH', data });
+}
+
+function skillMarketCatalog(deviceId) {
+  return request('/api/app/v1/skill-market/catalog?deviceId=' + encodeURIComponent(deviceId), { timeout: 15000 });
+}
+function skillMarketAction(deviceId, skillKey, action) {
+  return request('/api/app/v1/skill-market/devices/' + encodeURIComponent(deviceId) + '/skills/' + encodeURIComponent(skillKey) + '/' + encodeURIComponent(action), { method: 'POST', timeout: 20000 });
+}
+function rateSkill(deviceId, skillKey, rating, comment) {
+  return request('/api/app/v1/skill-market/devices/' + encodeURIComponent(deviceId) + '/skills/' + encodeURIComponent(skillKey) + '/rating', { method: 'POST', data: { rating, comment: comment || '' }, timeout: 15000 });
+}
+function skillMarketVersions(deviceId, skillKey) {
+  return request('/api/app/v1/skill-market/catalog/' + encodeURIComponent(skillKey) + '/versions?deviceId=' + encodeURIComponent(deviceId), { timeout: 15000 });
+}
+
 function familyVoice() { return request('/api/app/v1/family-voice'); }
 function enrollFamilyVoice(data) { return request('/api/app/v1/family-voice', { method: 'POST', data, timeout: 60000 }); }
 function previewFamilyVoice(text) { return request('/api/app/v1/family-voice/preview', { method: 'POST', data: { text }, timeout: 120000 }); }
@@ -303,8 +471,10 @@ module.exports = {
   actions, expressions, reminders, addReminder, deleteReminder,
   faces, registerFace, forgetFace, sensor, visionSnapshot,
   members, createMemberCode, removeMember, unbindMe,
-  alerts, handoffs, staffOverview, runStaffSchedule, resolveStaffHandoff, resolveStaffAlert, memories, deleteMemory,
-  people, personMemory, updatePersonMemory, deletePersonMemory, exportPersonMemory, togglePersonMemory,
-  media, deviceMusic, stopDeviceMusic, favorites, addFavorite, removeFavorite, remoteMove, remoteStop, remoteStatus,
-  performances, previewPerformance, startPerformance, performanceRun, activePerformance, stopPerformance, downloadPerformance, removePerformanceDownload, marketPackages, marketPackage, claimMarketPackage, marketClaimed, requestHandoff, appointmentSlots, createAppointment, myAppointments, cancelAppointment, checkinAppointment, staffAppointments, staffAppointmentAction, staffWindows, anniversaries, createAnniversary, deleteAnniversary, toggleAnniversary, familyMessages, sendFamilyMessage, playFamilyMessage, rituals, createRitual, deleteRitual, toggleRitual, takeTicket, currentTicket, cancelTicket, submitReview, myReview, staffTickets, callTicket, ticketAction, staffReviews, staffJourney, familyVoice, enrollFamilyVoice, previewFamilyVoice, deleteFamilyVoice,
+  alerts, handoffs, staffOverview, staffHome, runStaffSchedule, resolveStaffHandoff, resolveStaffAlert, memories, deleteMemory,
+  people, personMemory, addPersonMemory, updatePersonMemory, deletePersonMemory, exportPersonMemory, togglePersonMemory,
+  media, deviceMusic, stopDeviceMusic, openDevices, openDeviceStatus, openDeviceCommand,
+  favorites, addFavorite, removeFavorite, remoteMove, remoteStop, remoteStatus, wifiStatus, wifiScan, wifiConnect, wifiForget, deviceVoice, deviceVoiceSilence, devicePrivacyEvents,
+  performances, previewPerformance, startPerformance, performanceRun, activePerformance, stopPerformance, downloadPerformance, removePerformanceDownload, marketPackages, marketPackage, claimMarketPackage, marketClaimed, requestHandoff, appointmentSlots, createAppointment, myAppointments, cancelAppointment, checkinAppointment, staffAppointments, staffAppointmentAction, staffWindows, anniversaries, createAnniversary, deleteAnniversary, toggleAnniversary, familyMessages, sendFamilyMessage, playFamilyMessage, notifications, readNotification, readAllNotifications, rituals, createRitual, deleteRitual, toggleRitual, takeTicket, currentTicket, cancelTicket, submitReview, myReview, staffTickets, callTicket, ticketAction, staffReviews, staffJourney, familyVoice, enrollFamilyVoice, previewFamilyVoice, deleteFamilyVoice, skillMarketCatalog, skillMarketAction, rateSkill, skillMarketVersions,
+  jobs, startJob, jobSessions, jobSession, jobSessionAction, jobEvents, jobArtifacts, downloadJobArtifact, jobApprovals, decideApproval, jobShifts, createJobShift, updateJobShift,
 };

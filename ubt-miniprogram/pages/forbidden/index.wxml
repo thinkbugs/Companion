@@ -1,0 +1,9 @@
+<view class="page forbidden-page">
+  <view class="card forbidden-card">
+    <view class="forbidden-mark">!</view>
+    <view class="forbidden-title">仅服务站顾问可用</view>
+    <view class="forbidden-sub">当前账号无权访问此页面</view>
+    <view class="forbidden-note">您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。</view>
+    <button class="btn btn-primary btn-block mt-24" bindtap="goHome">返回首页</button>
+  </view>
+</view>

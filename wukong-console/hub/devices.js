@@ -185,6 +185,11 @@ class Hub {
         else if (t === 'behavior') r = await c.behavior(payload.name);
         else if (t === 'expression') r = await c.expression(payload.name);
         else if (t === 'stop') r = await c.stop();
+        else if (t === 'health') r = await c.health();
+        else if (t === 'light') r = await c.light(payload);
+        else if (t === 'privacy') r = await c.privacy(!!payload.on);
+        else if (t === 'wiki') r = await c.wiki(payload.query);
+        else if (t === 'translate') r = await c.translate(payload.text, payload.target);
         else if (t === 'music-list') r = { ok: true, music: await c.musicList() };
         else if (t === 'music-status') r = await c.musicStatus();
         else if (t === 'music-play') r = await c.musicPlay(payload.name);
@@ -213,7 +218,7 @@ class Hub {
         }
       } catch (e) {
         log.warn(`companion-http ${t} 失败 ${sn}: ${e.message}`);
-        if (e.code === 'companion_http') {
+        if (['companion_http', 'companion_timeout', 'companion_offline'].includes(e.code)) {
           this.emit({ type: 'device.command', sn, command: t, via: 'companion-http', error: e.message });
           return { ok: false, via: 'companion-http', error: e.message, code: e.code };
         }
@@ -386,6 +391,14 @@ class Hub {
       }],
     });
     return result;
+  }
+
+  clearHistory(sn, historyKey) {
+    const key = String(historyKey || sn || '');
+    const list = this.history.get(key);
+    const cleared = Array.isArray(list) ? list.length : 0;
+    this.history.delete(key);
+    return { ok: true, sn, historyKey: key, cleared };
   }
 
   async speakText(sn, text, options = {}) {

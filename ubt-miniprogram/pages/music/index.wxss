@@ -135,6 +135,13 @@
 .track-tag.soft { color: #7b8a82; background: #f3f5f1; }
 .track-tag.sync-ok { color: #2f6b57; background: #e3efe9; }
 .track-tag.sync-off { color: #8a6a3e; background: #f6eddd; }
+.preview-link {
+  display: inline-flex; align-items: center; margin-top: 9rpx;
+  padding: 3rpx 12rpx; border-radius: 12rpx; font-size: 19rpx;
+  color: #8a5f27; background: #f6eddd;
+}
+.preview-error { color: #8f352e; background: #fbf1ef; padding: 10rpx 14rpx; border-radius: 12rpx; }
+.preview-retry { margin-left: 10rpx; color: #2f6b57; font-weight: 600; }
 .play-btn {
   flex: none; min-width: 112rpx; height: 60rpx; padding: 0 14rpx;
   border-radius: 16rpx; font-size: 22rpx; font-weight: 650;

@@ -1,0 +1,105 @@
+<view class="page">
+  <view wx:if="{{forbidden}}" class="guard-overlay">
+    <view class="guard-card">
+      <view class="guard-mark">!</view>
+      <view class="guard-title">仅服务站顾问可用</view>
+      <view class="guard-sub">当前账号无权访问此页面</view>
+      <view class="guard-note">您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。</view>
+      <button class="btn btn-primary btn-block mt-24" bindtap="goHome">返回首页</button>
+    </view>
+  </view>
+  <block wx:if="{{loading}}">
+    <view class="card"><view class="empty"><view class="empty-mark">岗</view><view class="empty-title">正在读取岗位…</view></view></view>
+  </block>
+
+  <block wx:elif="{{error}}">
+    <view class="card">
+      <view class="empty">
+        <view class="empty-mark">!</view>
+        <view class="empty-title">岗位服务暂不可用</view>
+        <view class="empty-sub">{{error}}</view>
+      </view>
+      <button class="btn btn-primary btn-block" bindtap="retry">重新加载</button>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view class="hero jobs-hero">
+      <view class="between">
+        <view class="flex1">
+          <view class="hero-sub">让机器人上岗办事</view>
+          <view class="hero-title mt-8">岗位中心</view>
+          <view class="hero-meta mt-8">看 → 想 → 做 → 检查 → 记录</view>
+        </view>
+        <view class="jobs-hero-mark"><image class="ico-lg" src="/assets/icons/clipboard-list-white.png"></image></view>
+      </view>
+    </view>
+
+    <view wx:if="{{demo}}" class="demo-banner mt-16">
+      <view class="demo-tag">演示数据</view>
+      <view class="flex1">后台岗位接口尚未就绪{{demoReason ? '（' + demoReason + '）' : ''}}；本页为本地演示，不代表真实执行。</view>
+    </view>
+
+    <view class="grid-3 mt-20">
+      <view class="card quick-card" bindtap="goApprovals">
+        <view class="quick-line"><image class="ico-md" src="/assets/icons/shield-check-jade.png"></image><view class="quick-title">审批中心</view></view>
+        <view class="quick-sub">{{pendingCount ? pendingCount + ' 条待审批' : '暂无待审批'}}</view>
+      </view>
+      <view class="card quick-card" bindtap="goReports">
+        <view class="quick-line"><image class="ico-md" src="/assets/icons/history-jade.png"></image><view class="quick-title">执行记录</view></view>
+        <view class="quick-sub">会话、步骤与证据</view>
+      </view>
+      <view class="card quick-card" bindtap="goSchedule">
+        <view class="quick-line"><image class="ico-md" src="/assets/icons/calendar-clock-jade.png"></image><view class="quick-title">排班</view></view>
+        <view class="quick-sub">配置与开关</view>
+      </view>
+    </view>
+
+    <view wx:if="{{activeSessions.length}}" class="section">
+      <view class="section-head"><view class="section-title">进行中的岗位</view><view class="section-more" bindtap="goReports">全部记录</view></view>
+      <view class="card">
+        <view wx:for="{{activeSessions}}" wx:key="id" class="list-item" data-id="{{item.id}}" bindtap="openSession">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/activity-ink.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">{{item.jobName}}</view>
+            <view class="list-sub">{{item.goal || '岗位执行中'}} · {{item.statusText}}</view>
+          </view>
+          <view class="tag {{item.tone ? 'tag-' + item.tone : ''}}">{{item.statusText}}</view>
+          <text class="chevron">›</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">可启动岗位</view></view>
+      <view class="card card-tight">
+        <view class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/cpu-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">执行设备</view><view class="list-sub">岗位将在所选设备上执行</view></view>
+          <picker wx:if="{{devices.length}}" mode="selector" range="{{deviceNames}}" value="{{deviceIndex}}" bindchange="pickDevice">
+            <view class="picker-inline">{{deviceNames[deviceIndex] || '请选择'}} <text class="chevron">›</text></view>
+          </picker>
+          <view wx:else class="tiny muted">未绑定设备</view>
+        </view>
+      </view>
+
+      <view wx:for="{{jobs}}" wx:key="code" class="card job-card mt-16" data-code="{{item.code}}" bindtap="openJob">
+        <view class="between">
+          <view class="flex1">
+            <view class="row gap-8">
+              <view class="job-name">{{item.name}}</view>
+              <view class="tag tag-jade">{{item.roleText}}</view>
+            </view>
+            <view class="job-desc">{{item.description || '按岗位流程自主执行，关键动作可审批。'}}</view>
+            <view class="job-meta">v{{item.version}} · {{item.paramSchema.length ? item.paramSchema.length + ' 项启动参数' : '无需启动参数'}}</view>
+          </view>
+          <view class="job-go">启动<text class="chevron">›</text></view>
+        </view>
+      </view>
+      <view wx:if="{{!jobs.length}}" class="card mt-16"><view class="empty small-empty"><view class="empty-title">暂无已发布岗位</view><view class="empty-sub">请先在后台发布岗位</view></view></view>
+    </view>
+
+    <view wx:if="{{!devices.length}}" class="banner mt-24">还没有绑定设备，绑定后即可启动岗位。</view>
+    <view class="footer-note">P0 · 前台接待员 · 机器人物理验收 NOT-RUN</view>
+  </block>
+</view>

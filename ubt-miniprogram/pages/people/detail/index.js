@@ -31,12 +31,19 @@ function relationText(value) {
 }
 
 function normalizePerson(p, fallbackId) {
+  const firstTalk = whenText(p.first_talk_at || p.firstTalkAt || p.first_chat_at || p.first_seen_at || p.firstSeenAt);
+  const lastSeen = whenText(p.last_seen_at || p.lastSeenAt || p.updated_at || p.updatedAt || p.created_at);
+  const timeText = firstTalk !== '来源时间未知'
+    ? `首次对话 ${firstTalk}`
+    : (lastSeen !== '来源时间未知' ? `最近识别 ${lastSeen}` : '暂无对话记录');
+  const id = String(p.id !== undefined ? p.id : (p.person_id || fallbackId));
   return {
-    id: String(p.id !== undefined ? p.id : (p.person_id || fallbackId)),
+    id,
     name: p.name || p.display_name || p.displayName || '未命名人物',
     initial: (p.name || p.display_name || p.displayName || '人').slice(0, 1),
     relation: relationText(p.relation || p.relationship),
-    firstTalkText: whenText(p.first_talk_at || p.firstTalkAt || p.first_chat_at || p.first_seen_at || p.firstSeenAt || p.created_at),
+    firstTalkText: firstTalk,
+    timeText,
     memoryCount: Number(p.memory_count !== undefined ? p.memory_count : p.memoryCount) || 0,
     memoryEnabled: (p.memory_enabled !== undefined ? p.memory_enabled : p.memoryEnabled) !== false,
   };
@@ -69,8 +76,15 @@ Page({
     toggling: false,
     exporting: false,
     editing: false,
+    adding: false,
     editingMemory: null,
     editText: '',
+    editType: 'fact',
+    memoryTypes: [
+      { key: 'fact', label: '事实' },
+      { key: 'pref', label: '偏好' },
+      { key: 'event', label: '事件' },
+    ],
   },
   onLoad(options) {
     if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
@@ -132,7 +146,6 @@ Page({
     this.setData({
       loading: false,
       error: '',
-      demo,
       canToggle: canToggle === undefined ? this.data.canToggle : canToggle !== false,
       person: nextPerson,
       memories,
@@ -158,11 +171,7 @@ Page({
     const person = Object.assign({}, this.data.person, { memoryEnabled: enabled });
     this.setData({ person, toggling: true });
     try {
-      if (this.data.demo) {
-        mock.toggle(this.data.id, enabled);
-      } else {
-        await api.togglePersonMemory(this.data.id, enabled);
-      }
+      await api.togglePersonMemory(this.data.id, enabled);
       wx.showToast({ title: enabled ? '已开启记忆授权' : '已关闭记忆授权', icon: 'none' });
     } catch (err) {
       this.setData({ person: Object.assign({}, this.data.person, { memoryEnabled: !enabled }) });
@@ -175,26 +184,49 @@ Page({
     const id = e.currentTarget.dataset.id;
     const memory = this.data.memories.find((m) => m.id === id);
     if (!memory) return;
-    this.setData({ editing: true, editingMemory: memory, editText: memory.content });
+    this.setData({
+      editing: true, adding: false, editingMemory: memory,
+      editText: memory.content, editType: memory.type || 'fact',
+    });
   },
-  closeEdit() { this.setData({ editing: false, editingMemory: null, editText: '' }); },
+  openAdd() {
+    this.setData({
+      editing: true, adding: true, editingMemory: null,
+      editText: '', editType: 'fact',
+    });
+  },
+  pickEditType(e) { this.setData({ editType: e.currentTarget.dataset.type || 'fact' }); },
+  closeEdit() { this.setData({ editing: false, adding: false, editingMemory: null, editText: '' }); },
   onEditText(e) { this.setData({ editText: e.detail.value }); },
   noop() {},
   async saveEdit() {
     const memory = this.data.editingMemory;
     const content = String(this.data.editText || '').trim();
-    if (!memory) return;
     if (content.length < 2) { wx.showToast({ title: '记忆内容至少 2 个字', icon: 'none' }); return; }
     try {
-      if (this.data.demo) {
-        mock.update(this.data.id, memory.id, content);
+      if (memory) {
+        await api.updatePersonMemory(this.data.id, memory.id, content, this.data.editType);
+        const type = this.data.editType;
+        const memories = this.data.memories.map((m) => (m.id === memory.id
+          ? Object.assign({}, m, {
+            content, type,
+            typeLabel: TYPE_LABEL[type] || '记忆',
+            typeClass: TYPE_CLASS[type] || 'type-fact',
+          })
+          : m));
+        this.setPerson(Object.assign({}, this.data.person, { memoryCount: memories.length }), memories);
+        wx.showToast({ title: '已保存', icon: 'success' });
       } else {
-        await api.updatePersonMemory(this.data.id, memory.id, content);
+        const out = await api.addPersonMemory(this.data.id, content, this.data.editType);
+        const added = normalizeMemory(out.memory || {});
+        const exists = this.data.memories.some((m) => m.id === added.id);
+        const memories = exists
+          ? this.data.memories.map((m) => (m.id === added.id ? added : m))
+          : [added].concat(this.data.memories);
+        this.setPerson(Object.assign({}, this.data.person, { memoryCount: memories.length }), memories);
+        wx.showToast({ title: out.duplicate ? '相似记忆已存在' : '已添加', icon: out.duplicate ? 'none' : 'success' });
       }
-      const memories = this.data.memories.map((m) => (m.id === memory.id ? Object.assign({}, m, { content }) : m));
-      this.setPerson(Object.assign({}, this.data.person, { memoryCount: memories.length }), memories, this.data.demo);
-      this.setData({ editing: false, editingMemory: null, editText: '' });
-      wx.showToast({ title: '已保存', icon: 'success' });
+      this.setData({ editing: false, adding: false, editingMemory: null, editText: '' });
     } catch (e) {
       util.toastError(e);
     }
@@ -211,13 +243,9 @@ Page({
       success: async (r) => {
         if (!r.confirm) return;
         try {
-          if (this.data.demo) {
-            mock.remove(this.data.id, id);
-          } else {
-            await api.deletePersonMemory(this.data.id, id);
-          }
+          await api.deletePersonMemory(this.data.id, id);
           const memories = this.data.memories.filter((m) => m.id !== id);
-          this.setPerson(Object.assign({}, this.data.person, { memoryCount: memories.length }), memories, this.data.demo);
+          this.setPerson(Object.assign({}, this.data.person, { memoryCount: memories.length }), memories);
           wx.showToast({ title: '已删除', icon: 'success' });
         } catch (err) {
           util.toastError(err);
@@ -229,13 +257,8 @@ Page({
     if (this.data.exporting) return;
     this.setData({ exporting: true });
     try {
-      let payload;
-      if (this.data.demo) {
-        payload = mock.exportPayload(this.data.id);
-      } else {
-        const res = await api.exportPersonMemory(this.data.id);
-        payload = (res && (res.export || res.data)) || res;
-      }
+      const res = await api.exportPersonMemory(this.data.id);
+      const payload = (res && (res.export || res.data)) || res;
       const json = JSON.stringify(payload, null, 2);
       const safeId = String(this.data.id).replace(/[^\w-]/g, '');
       const filePath = `${wx.env.USER_DATA_PATH}/people-memory-${safeId}.json`;

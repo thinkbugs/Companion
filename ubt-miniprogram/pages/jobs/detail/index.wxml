@@ -1,0 +1,93 @@
+<view class="page">
+  <view wx:if="{{forbidden}}" class="guard-overlay">
+    <view class="guard-card">
+      <view class="guard-mark">!</view>
+      <view class="guard-title">仅服务站顾问可用</view>
+      <view class="guard-sub">当前账号无权访问此页面</view>
+      <view class="guard-note">您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。</view>
+      <button class="btn btn-primary btn-block mt-24" bindtap="goHome">返回首页</button>
+    </view>
+  </view>
+  <block wx:if="{{loading}}">
+    <view class="card"><view class="empty"><view class="empty-mark">岗</view><view class="empty-title">正在读取岗位…</view></view></view>
+  </block>
+
+  <block wx:elif="{{error}}">
+    <view class="card">
+      <view class="empty">
+        <view class="empty-mark">!</view>
+        <view class="empty-title">无法启动</view>
+        <view class="empty-sub">{{error}}</view>
+      </view>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view class="hero">
+      <view class="row gap-8">
+        <text class="hero-meta">{{job.roleText}}</text>
+        <text class="tag tag-muted">v{{job.version}}</text>
+      </view>
+      <view class="hero-title mt-8">{{job.name}}</view>
+      <view class="hero-sub mt-8">{{job.description || '按岗位流程自主执行，关键动作可审批。'}}</view>
+    </view>
+
+    <view wx:if="{{demo}}" class="demo-banner mt-16">
+      <view class="demo-tag">演示数据</view>
+      <view class="flex1">岗位接口尚未就绪，本次启动只会在本机生成演示会话，不会驱动机器人。</view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">执行设备</view></view>
+      <view class="card card-tight">
+        <view class="list-item">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/cpu-jade.png"></image></view>
+          <view class="flex1"><view class="list-title">{{deviceNames[deviceIndex] || '未绑定设备'}}</view><view class="list-sub">启动后可在工作台查看进度与画面</view></view>
+          <picker wx:if="{{devices.length}}" mode="selector" range="{{deviceNames}}" value="{{deviceIndex}}" bindchange="pickDevice">
+            <view class="picker-inline">切换 <text class="chevron">›</text></view>
+          </picker>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">启动参数</view></view>
+      <view class="card">
+        <view wx:if="{{!fields.length}}" class="empty small-empty">
+          <view class="empty-title">无需额外参数</view>
+          <view class="empty-sub">使用岗位默认配置启动</view>
+        </view>
+        <block wx:for="{{fields}}" wx:key="name">
+          <view class="field-label">{{item.label}}<text wx:if="{{item.required}}" class="req"> *</text></view>
+          <view wx:if="{{item.description}}" class="field-hint">{{item.description}}</view>
+
+          <input wx:if="{{item.type === 'text'}}" class="input" data-name="{{item.name}}" value="{{values[item.name]}}" placeholder="{{item.placeholder || '请输入' + item.label}}" bindinput="onInput" />
+          <input wx:elif="{{item.type === 'number'}}" class="input" type="digit" data-name="{{item.name}}" value="{{values[item.name]}}" placeholder="{{item.placeholder || '请输入数字'}}" bindinput="onInput" />
+          <textarea wx:elif="{{item.type === 'textarea'}}" class="textarea" data-name="{{item.name}}" value="{{values[item.name]}}" placeholder="{{item.placeholder || '请输入' + item.label}}" bindinput="onInput" />
+
+          <picker wx:elif="{{item.type === 'select'}}" mode="selector" range="{{item.options}}" data-name="{{item.name}}" bindchange="onPick">
+            <view class="picker-field"><text>{{values[item.name] || '请选择'}}</text><text class="chevron">›</text></view>
+          </picker>
+
+          <view wx:elif="{{item.type === 'boolean'}}" class="switch-row">
+            <view class="flex1"><view class="switch-label">{{values[item.name] ? '已开启' : '未开启'}}</view></view>
+            <switch checked="{{values[item.name]}}" color="#2f6b57" data-name="{{item.name}}" bindchange="onSwitch" />
+          </view>
+        </block>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="card confirm-card">
+        <view class="card-title">启动确认</view>
+        <view class="confirm-line">{{confirmText || '请选择设备'}}</view>
+        <view class="tiny muted mt-8">启动后机器人将按岗位流程自主执行；高风险动作会先发起审批。</view>
+        <button class="btn btn-primary btn-block mt-20" loading="{{starting}}" disabled="{{starting || !devices.length}}" bindtap="start">{{starting ? '正在创建会话…' : '启动岗位'}}</button>
+        <view wx:if="{{startError}}" class="banner danger mt-16">启动失败：{{startError}}</view>
+        <view wx:if="{{!devices.length}}" class="tiny danger-text mt-12">还没有绑定设备，无法启动。</view>
+      </view>
+    </view>
+
+    <view class="footer-note">物理执行需机器人在场；不在场时结果标 NOT-RUN</view>
+  </block>
+</view>

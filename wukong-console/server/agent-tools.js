@@ -4,11 +4,12 @@ const db = require('./db');
 const hub = require('./hub-client');
 const performance = require('./performance');
 const weather = require('./weather');
+const jobVision = require('./job-vision');
 const { parseJson, now } = require('./util');
 
 const MOTION_MIN_BATTERY = 20;
 const STOP_TOOLS = ['stop_motion', 'stop_music', 'stop_all'];
-const ALL_TOOLS = ['list_skills', 'get_weather', 'get_station_info', 'move', 'stop_motion', 'play_action', 'play_performance', 'play_music', 'stop_music', 'stop_all'];
+const ALL_TOOLS = ['list_skills', 'get_weather', 'get_station_info', 'see', 'find', 'move', 'stop_motion', 'play_action', 'play_performance', 'play_music', 'stop_music', 'stop_all'];
 const PROGRAM_HINTS = [
   [/全式|全套|完整.*军体拳/, 'jq_full_sequence'],
   [/跳.*舞|舞蹈|mini.?dance/i, 'mini_dance'],
@@ -89,7 +90,7 @@ function audit(device, tool, args, result, extra = {}) {
     actorName: 'realtime',
     action: 'agent.tool',
     target: device.sn,
-    detail: { tool, args, ok: !/失败|未开始|已取消|正在充电|低于|离线|没有找到/.test(output), result: output, ...extra },
+    detail: { tool, args, ok: !/失败|未开始|已取消|正在充电|低于|离线|没有找到|暂不可用|查不到|无法/.test(output), result: output, ...extra },
   });
   console.log(`[agent-tool] ${device.sn} ${tool} ${JSON.stringify(args || {})} -> ${output.slice(0, 160)}`);
 }
@@ -251,12 +252,16 @@ function buildRealtimeTools(device) {
     const date = args.date === 'tomorrow' ? 'tomorrow' : 'today';
     const out = await weather.getForDevice(device, '', { date });
     if (!out.ok) {
-      return `天气服务暂不可用，我暂时查不到实时天气。您可以先看看手机天气，或者我帮您联系服务站确认。`;
+      const code = out.code || 'weather_unavailable';
+      const reason = code === 'org_city_missing'
+        ? '服务站尚未配置所在城市，请在后台机构管理的“区域”字段补充'
+        : (out.error || '天气服务暂不可用');
+      return `天气服务暂不可用（${code}：${reason}），我暂时查不到实时天气。您可以先看看手机天气，或者我帮您联系服务站确认。`;
     }
     const updated = out.updatedAt
       ? new Date(out.updatedAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, hour: '2-digit', minute: '2-digit' })
       : '';
-    return `${out.text}${updated ? `（更新于${updated}）` : ''}`;
+    return `${out.text}${updated ? `（${out.stale ? '缓存数据，' : ''}更新于${updated}）` : ''}`;
   });
 
   add('get_station_info', '查询服务站的工作时间、地址和联系电话，回答几点开门、在哪里等问题。', {
@@ -275,7 +280,28 @@ function buildRealtimeTools(device) {
     return parts.join('；').slice(0, 500);
   });
 
-  add('move', '让机器人向前/后/左/右移动指定步数；充电中、低电或节目演出中会拒绝。', {
+  add('see', '看机器人摄像头当前画面，用 YOLO 识别常见物体并返回标签、置信度、方位角和红外距离；用户问“你看到什么/前面有什么/看看这是什么/识别一下/帮我看看前面”时必须调用，只依据返回结果回答。', {
+    type: 'object', properties: {
+      labels: { type: 'array', items: { type: 'string' }, description: '可选：限定标签列表' },
+      conf: { type: 'number', description: '可选：置信度 0.05-0.95' },
+    },
+  }, async (args) => {
+    const out = await jobVision.seeForChat(device, { labels: args.labels, conf: args.conf, max: 12 }, { dbi: db, sessionId: `realtime:${device.id}` });
+    return out.text;
+  });
+
+  add('find', '查看当前画面里有没有指定物体（如 person、键盘、杯子、手机、电视）；用户问“前面有没有X/能看见X吗/找一下X”时必须调用。COCO 80 类之外的物体（如手机支架）会返回不支持，不得编造看见或看不见。', {
+    type: 'object', properties: {
+      target: { type: 'string', description: '目标物体，如 键盘、杯子、手机、person' },
+    }, required: ['target'],
+  }, async (args) => {
+    const target = String(args.target || args.label || '').trim();
+    if (!target) return '请说明要查找的物体名称。';
+    const out = await jobVision.seeForChat(device, { label: target, max: 12 }, { dbi: db, sessionId: `realtime:${device.id}` });
+    return out.text;
+  });
+
+  add('move', '让机器人向前/后/左/右移动指定步数（1–10；用户说走过来/走到前面/往前走两步/到我跟前来时必须调用）；充电中、低电、姿态预检失败、前方障碍过近或离线会拒绝；仅按步移动+红外避障，不承诺精确导航到某个物体旁。', {
     type: 'object', properties: {
       direction: { type: 'string', enum: ['forward', 'backward', 'left', 'right'] },
       steps: { type: 'integer', minimum: 1, maximum: 10 },
@@ -428,6 +454,7 @@ function compactSummary(device) {
     if (music) lines.push(`可点歌曲：${music}`);
   }
   if (enabled.has('get_weather')) lines.push('天气用 get_weather，服务站时间/地址用 get_station_info');
+  if (enabled.has('see') || enabled.has('find')) lines.push('看画面/前面有什么用 see，找某物有没有用 find；只依据检测结果和红外距离回答，COCO 80 类之外的手机支架等不支持');
   lines.push('充电中或电量低时不要移动、做动作或开演；条件不满足就如实说明原因');
   return lines.join('；').slice(0, 900);
 }

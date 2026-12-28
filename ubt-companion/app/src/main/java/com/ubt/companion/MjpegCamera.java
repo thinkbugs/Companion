@@ -22,8 +22,8 @@ import java.util.Collections;
 /** Continuous JPEG frames for a multipart MJPEG stream. */
 public final class MjpegCamera {
     private static final String TAG = "UbMjpeg";
-    private static final int W = 640;
-    private static final int H = 480;
+    public static final int W = 640;
+    public static final int H = 480;
 
     private final Context ctx;
     private final HandlerThread thread;
@@ -90,6 +90,10 @@ public final class MjpegCamera {
             return null;
         }
         return b;
+    }
+
+    public long latestAt() {
+        return latestAt;
     }
 
     public boolean hasFrame() {

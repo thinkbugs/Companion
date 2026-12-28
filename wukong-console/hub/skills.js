@@ -7,12 +7,25 @@ function defs(snapshot) {
   return Array.isArray(snapshot && snapshot.skills) ? snapshot.skills : [];
 }
 
-function byCode(snapshot, code) {
-  return defs(snapshot).find((s) => s.code === code) || null;
+function allowedCodes(snapshot, sn) {
+  if (!sn) return null;
+  const avail = snapshot && snapshot.skillAvailability && snapshot.skillAvailability[String(sn)];
+  if (!avail || !Array.isArray(avail.enabled)) return null;
+  return new Set(avail.enabled);
 }
 
-function toTools(snapshot) {
-  return defs(snapshot)
+function defsFor(snapshot, sn) {
+  const list = defs(snapshot);
+  const set = allowedCodes(snapshot, sn);
+  return set ? list.filter((s) => set.has(s.code)) : list;
+}
+
+function byCode(snapshot, code, sn) {
+  return defsFor(snapshot, sn).find((s) => s.code === code) || null;
+}
+
+function toTools(snapshot, sn) {
+  return defsFor(snapshot, sn)
     .filter((s) => s.expose)
     .map((s) => ({
       type: 'function',
@@ -66,6 +79,35 @@ async function runBuiltin(hub, sn, def, args, ctx) {
   const cfg = def.config || {};
   const a = args || {};
   const inputText = String((ctx && ctx.input) || '');
+  if (def.code === 'get_weather') {
+    const c = config.get();
+    const base = String(c.adminUrl || '').replace(/\/+$/, '');
+    if (!base) return { ok: false, code: 'weather_unavailable', error: '后台地址未配置，无法查询天气' };
+    const date = String(a.date || '').toLowerCase() === 'tomorrow' ? 'tomorrow' : 'today';
+    let res;
+    try {
+      res = await fetch(`${base}/api/internal/weather`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-hub-token': c.token || '' },
+        body: JSON.stringify({ sn: String(sn || ''), date }),
+        signal: AbortSignal.timeout(24000),
+      });
+    } catch (e) {
+      return { ok: false, code: 'weather_unavailable', error: `天气服务请求失败：${e.message}` };
+    }
+    let d = null;
+    try { d = await res.json(); } catch { d = null; }
+    if (!d) return { ok: false, code: 'weather_unavailable', error: `天气服务 HTTP ${res.status}` };
+    if (res.status !== 200 || d.ok === false) {
+      const code = d.code || 'weather_unavailable';
+      return { ok: false, code, error: `[${code}] ${d.error || `天气服务 HTTP ${res.status}`}` };
+    }
+    const updated = d.updatedAt
+      ? new Date(d.updatedAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, hour: '2-digit', minute: '2-digit' })
+      : '';
+    const text = `${d.text || ''}${updated ? `（${d.stale ? '缓存数据，' : ''}更新于${updated}）` : ''}`;
+    return Object.assign({}, d, { ok: true, text });
+  }
   if (def.code === 'service_hours') {
     return { ok: true, text: cfg.text || '服务站工作日 9:00-17:00 受理业务。', address: cfg.address || '' };
   }
@@ -118,7 +160,7 @@ async function runBuiltin(hub, sn, def, args, ctx) {
     const query = String(a.query || inputText).slice(0, 300);
     if (!query) return { ok: false, error: 'query 不能为空' };
     const docs = ((hub.getSnapshot() || {}).kb || []).filter((d) => d.status === 'published' && (!d.expiresAt || d.expiresAt >= new Date().toISOString().slice(0, 10)));
-    const result = await kb.searchHybrid(docs, query, Math.max(1, Math.min(5, Number(a.topK) || Number(cfg.topK) || 3)), {});
+    const result = await kb.searchHybrid(docs, query, Math.max(1, Math.min(5, Number(a.topK) || Number(cfg.topK) || 3)), { embeddingTimeoutMs: (config.get().routing && config.get().routing.embeddingTimeoutMs) !== undefined ? config.get().routing.embeddingTimeoutMs : 800 });
     const hits = (result.hits || []).map((h) => ({
       title: h.title, source_dept: h.source_dept, publish_date: h.publish_date,
       excerpt: String(h.excerpt || h.body || '').slice(0, 220), score: h.score,
@@ -230,12 +272,127 @@ async function runBuiltin(hub, sn, def, args, ctx) {
     });
     return { ok: true, ticket: t, consented, intent };
   }
+  if (def.code === 'move') {
+    const rawDir = String(a.direction || a.dir || a.action || '').trim().toLowerCase();
+    const dirMap = {
+      forward: 'forward', front: 'forward', 前: 'forward', 向前: 'forward', 往前走: 'forward',
+      walk_forward: 'forward', move_forward: 'forward',
+      backward: 'backward', back: 'backward', 后: 'backward', 向后: 'backward',
+      walk_backward: 'backward', move_backward: 'backward',
+      left: 'left', 左: 'left', 向左: 'left', walk_left: 'left', move_left: 'left',
+      right: 'right', 右: 'right', 向右: 'right', walk_right: 'right', move_right: 'right',
+    };
+    const direction = dirMap[rawDir] || dirMap[rawDir.replace(/\s+/g, '_')] || '';
+    if (!direction) {
+      return { ok: false, code: 'invalid_direction', error: '请说明移动方向：forward（前）、backward（后）、left（左）、right（右）；也支持 action=walk_forward 等别名' };
+    }
+    let steps = 2;
+    if (a.steps !== undefined && a.steps !== null && a.steps !== '') {
+      const n = Number(a.steps);
+      if (!Number.isInteger(n) || n < 1 || n > 10) return { ok: false, code: 'invalid_steps', error: 'steps 必须为 1–10 的整数' };
+      steps = n;
+    }
+    const bodyOf = (r) => {
+      const d = (r && r.data) || r || {};
+      if (d && typeof d === 'object' && d.data && typeof d.data === 'object' && !Array.isArray(d.data)) return d.data;
+      return d && typeof d === 'object' ? d : {};
+    };
+    let health = null;
+    try {
+      const hr = await hub.command(sn, 'health', {}, 6000);
+      if (hr && hr.ok === false) {
+        const hc = String(hr.code || '');
+        if (/^companion_(offline|timeout|http)$/.test(hc)) {
+          return { ok: false, code: 'device_offline', error: `机器人离线或伴侣通道不可达：${hr.error || hc}`, direction, steps };
+        }
+      } else if (hr && hr.ok !== false) {
+        health = bodyOf(hr);
+      }
+    } catch (e) {
+      return { ok: false, code: 'device_offline', error: `无法读取机器人状态：${e.message}`, direction, steps };
+    }
+    if (health) {
+      if (health.charging === true) return { ok: false, code: 'charging', error: '机器人正在充电，请先断开充电线再移动', direction, steps };
+      if (health.motionAllowed === false) return { ok: false, code: 'motion_blocked', error: '姿态预检未通过：机器人当前不允许移动，请先站立/复位并清理周围空间', direction, steps };
+      const battery = health.battery === null || health.battery === undefined ? null : Number(health.battery);
+      if (battery !== null && Number.isFinite(battery) && battery < 20) {
+        return { ok: false, code: 'low_battery', error: `机器人电量过低（${battery}%），请先充电到 20% 以上再移动`, direction, steps };
+      }
+    }
+    if (direction === 'forward') {
+      try {
+        const sr = await hub.command(sn, 'sensor', {}, 6000);
+        if (sr && sr.ok !== false) {
+          const sb = bodyOf(sr);
+          const sensor = sb.sensor && typeof sb.sensor === 'object' ? sb.sensor : sb;
+          const rawIr = sensor.irMm !== undefined ? sensor.irMm : sensor.ir;
+          const ir = Number(rawIr);
+          if (rawIr !== null && rawIr !== undefined && Number.isFinite(ir) && ir > 0 && ir < 400) {
+            return { ok: false, code: 'obstacle_too_close', error: `前方障碍过近（约 ${Math.round(ir)}mm），已拒绝前进`, direction, steps };
+          }
+        }
+      } catch { /* sensor best effort */ }
+    }
+    const r = await hub.command(sn, 'move', { dir: direction, step: steps }, 18000);
+    const rd = bodyOf(r);
+    const ok = !!(r && r.ok !== false && !(r && r.data && r.data.ok === false) && !(rd && rd.ok === false));
+    if (!ok) {
+      const err = String((r && (r.error || r.message)) || (rd && (rd.error || rd.message)) || '移动没有执行成功').slice(0, 200);
+      return { ok: false, code: (r && r.code) || (rd && rd.code) || 'move_failed', error: err, direction, steps, commandResult: r };
+    }
+    const label = { forward: '向前', backward: '向后', left: '向左', right: '向右' }[direction];
+    return {
+      ok: true, moved: true, direction, dir: direction, steps, unit: '步', commandResult: r,
+      note: '仅按步移动并配合红外避障，不保证精确到达某个物体旁',
+      text: `已执行${label} ${steps} 步（仅按步移动并配合红外避障，不保证精确到达指定物体旁）。`,
+    };
+  }
   if (def.code === 'action_demo' || def.code === 'expression_demo' || def.code === 'music_demo') {
     const type = def.code === 'action_demo' ? 'action' : def.code === 'expression_demo' ? 'expression' : 'music-play';
-    const name = String(a.action || a.expression || a.name || cfg.action || cfg.expression || '').slice(0, 80);
-    if (!name) return { ok: false, error: '缺少演示名称' };
+    const rawName = String(a.action || a.expression || a.name || cfg.action || cfg.expression || '').slice(0, 80);
+    if (!rawName) return { ok: false, error: '缺少演示名称' };
+    if (def.code === 'action_demo' && /^(?:walk|move|go|step|走|移动|前行|前进|后退)/i.test(rawName)) {
+      return { ok: false, code: 'use_move_skill', error: '走路/移动请调用 move 技能（direction: forward/backward/left/right，steps: 1–10）', result: { ok: false, error: '请使用 move 技能' } };
+    }
+    const aliases = { '敬礼': 'cer_salute', '军礼': 'cer_salute', '挥手': 'cer_wave', '招手': 'cer_wave', '抱拳': 'cer_fist_palm' };
+    const name = def.code === 'action_demo' ? (aliases[rawName] || rawName) : rawName;
     const r = await hub.command(sn, type, { name });
-    return { ok: r.ok !== false, type, name, result: r };
+    const ok = !!(r && r.ok !== false);
+    const err = ok ? '' : String((r && (r.error || r.message || (r.data && (r.data.error || r.data.message)))) || '设备未执行成功').slice(0, 200);
+    return { ok, type, name, result: r, ...(err ? { error: err } : {}) };
+  }
+  if (def.code === 'see' || def.code === 'find') {
+    const c = config.get();
+    const base = String(c.adminUrl || '').replace(/\/+$/, '');
+    if (!base) return { ok: false, code: 'vision_unavailable', error: '后台地址未配置，无法视觉识别' };
+    const body = {
+      sn: String(sn || ''),
+      tool: def.code,
+      query: inputText,
+      labels: Array.isArray(a.labels) ? a.labels.filter((x) => typeof x === 'string').slice(0, 64) : undefined,
+      conf: a.conf !== undefined && a.conf !== null && Number.isFinite(Number(a.conf)) ? Number(a.conf) : undefined,
+      max: a.max !== undefined && a.max !== null ? Number(a.max) : undefined,
+    };
+    if (def.code === 'find') body.target = String(a.target || a.label || a.query || inputText || '').slice(0, 80);
+    let res;
+    try {
+      res = await fetch(`${base}/api/internal/vision/see`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-hub-token': c.token || '' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(22000),
+      });
+    } catch (e) {
+      return { ok: false, code: 'vision_unavailable', error: `视觉识别服务请求失败：${e.message}`, text: `视觉识别服务请求失败：${e.message}` };
+    }
+    let d = null;
+    try { d = await res.json(); } catch { d = null; }
+    if (!d) return { ok: false, code: 'vision_unavailable', error: `视觉识别失败 HTTP ${res.status}`, text: `视觉识别失败 HTTP ${res.status}` };
+    if (res.status < 200 || res.status >= 300 || d.ok === false) {
+      const err = d.error || `视觉识别失败 HTTP ${res.status}`;
+      return { ...d, ok: false, code: d.code || 'vision_unavailable', error: err, text: err };
+    }
+    return { ...d, ok: true, text: d.text || '' };
   }
   if (def.code === 'mood_checkin') {
     const mood = String(a.mood || inputText).slice(0, 40);
@@ -246,6 +403,33 @@ async function runBuiltin(hub, sn, def, args, ctx) {
       return { ok: true, mood, risk: 'high', text: '我很在意您现在的安全。先别一个人扛着，我帮您联系工作人员和家人，好吗？' };
     }
     return { ok: true, mood, risk: a.risk || 'low', text: reply };
+  }
+  if (def.code === 'call_contact') {
+    const c = config.get();
+    const base = String(c.adminUrl || '').replace(/\/+$/, '');
+    if (!base) return { ok: false, code: 'telephony_unavailable', error: '后台地址未配置，无法拨号' };
+    const name = String(a.name || '').slice(0, 40);
+    const number = String(a.number || '').slice(0, 24);
+    if (!name && !number) return { ok: false, code: 'bad_request', error: '请提供联系人姓名或电话号码' };
+    let res;
+    try {
+      res = await fetch(`${base}/api/internal/robot-call`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-hub-token': c.token || '' },
+        body: JSON.stringify({ sn: String(sn || ''), name, number, source: 'voice_skill' }),
+        signal: AbortSignal.timeout(18000),
+      });
+    } catch (e) {
+      return { ok: false, code: 'call_unavailable', error: `拨号服务请求失败：${e.message}` };
+    }
+    let d = null;
+    try { d = await res.json(); } catch { d = null; }
+    if (!d) return { ok: false, code: 'call_unavailable', error: `拨号服务 HTTP ${res.status}` };
+    if (res.status < 200 || res.status >= 300 || d.ok === false) {
+      return { ok: false, code: d.code || 'call_failed', error: d.error || d.message || `拨号失败 HTTP ${res.status}`, name: d.name || name, number: d.number || number, matches: d.matches || [] };
+    }
+    const text = d.message || `正在给${d.name || number}拨打…`;
+    return { ...d, ok: true, text };
   }
   return { ok: false, error: `未知内置技能 ${def.code}` };
 }
@@ -279,13 +463,15 @@ async function runAction(hub, sn, def, args) {
   const name = String(cfg.name || (args && args.name) || '').trim();
   if (!name) return { ok: false, error: '动作技能未配置 name' };
   const r = await hub.command(sn, cfg.custom ? 'custom-action' : 'action', { name });
-  return { ok: true, result: r };
+  const ok = !!(r && r.ok !== false);
+  const err = ok ? '' : String((r && (r.error || r.message || (r.data && (r.data.error || r.data.message)))) || '设备未执行成功').slice(0, 200);
+  return { ok, result: r, ...(err ? { error: err } : {}) };
 }
 
 async function run(hub, sn, code, args, ctx = {}) {
   const started = Date.now();
   const snapshot = hub.getSnapshot();
-  const def = byCode(snapshot, code);
+  const def = byCode(snapshot, code, sn);
   if (!def) return { ok: false, error: `技能不存在或未启用：${code}`, latencyMs: Date.now() - started };
   try {
     let result;
@@ -300,4 +486,4 @@ async function run(hub, sn, code, args, ctx = {}) {
   }
 }
 
-module.exports = { defs, byCode, toTools, run, renderTemplate, hostAllowed };
+module.exports = { defs, allowedCodes, defsFor, byCode, toTools, run, renderTemplate, hostAllowed };

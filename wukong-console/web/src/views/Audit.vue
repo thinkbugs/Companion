@@ -9,6 +9,10 @@
       <el-input v-model="actor" placeholder="操作人 / 动作" clearable style="width: 200px" @keyup.enter="load" />
       <el-input v-model="action" placeholder="动作前缀，如 kb." clearable style="width: 180px" @keyup.enter="load" />
       <el-button @click="load">筛选</el-button>
+      <el-button @click="quick('app.')">App</el-button>
+      <el-button @click="quick('app.device.command')">设备命令</el-button>
+      <el-button @click="quick('agent.tool')">实时工具</el-button>
+      <el-button @click="quick('')">全部</el-button>
     </div>
 
     <div class="card">
@@ -58,6 +62,11 @@ async function load() {
   } catch (e) {
     ElMessage.error(e.message);
   }
+}
+
+function quick(prefix) {
+  action.value = prefix;
+  load();
 }
 
 onMounted(load);

@@ -19,6 +19,81 @@
     </div>
 
     <el-tabs v-model="tab">
+      <el-tab-pane label="人物记忆" name="people">
+        <div class="toolbar">
+          <el-input v-model="peopleQ" placeholder="搜索姓名 / 关系 / ID" clearable style="width: 260px" @keyup.enter="loadPeople" />
+          <el-button @click="loadPeople">筛选</el-button>
+          <el-button @click="loadPeople">刷新</el-button>
+          <div class="spacer"></div>
+          <span class="muted" style="font-size: 12px">人物记忆开关关闭后，实时上下文不再注入该人物记忆</span>
+        </div>
+        <div class="card">
+          <el-table :data="people" size="default" empty-text="暂无人物">
+            <el-table-column label="人物" min-width="180">
+              <template #default="{ row }">
+                <b>{{ row.name }}</b>
+                <div class="muted" style="font-size: 12px">{{ row.relation || '未标注关系' }}<span v-if="row.sn"> · {{ row.sn }}</span></div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="deviceName" label="绑定设备" width="150" />
+            <el-table-column label="记忆" width="90">
+              <template #default="{ row }">{{ row.memoryCount }} 条</template>
+            </el-table-column>
+            <el-table-column label="记忆开关" width="120">
+              <template #default="{ row }">
+                <el-switch v-model="row.memoryEnabled" :loading="row._saving" @change="(v) => setPersonMemory(row, v)" />
+              </template>
+            </el-table-column>
+            <el-table-column label="最近出现" width="130">
+              <template #default="{ row }">{{ fmt(row.lastSeenAt) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="150">
+              <template #default="{ row }">
+                <el-button size="small" @click="openPerson(row)">详情</el-button>
+                <el-button size="small" @click="openPerson(row)">记忆</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <el-dialog v-model="personDetailVisible" :title="personDetail ? `${personDetail.name} · 人物记忆` : '人物详情'" width="720px">
+          <template v-if="personDetail">
+            <div style="display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 12px">
+              <span>关系：{{ personDetail.relation || '未标注' }}</span>
+              <span>设备：{{ personDetail.deviceName || '-' }}</span>
+              <span>开关：<el-switch v-model="personDetail.memoryEnabled" @change="(v) => setPersonMemory(personDetail, v)" /></span>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 10px">
+              <el-input v-model="newPersonMemory.content" placeholder="新增一条真实记忆，例如：喜欢喝茶" style="flex: 1" />
+              <el-select v-model="newPersonMemory.type" style="width: 100px">
+                <el-option label="偏好" value="pref" />
+                <el-option label="事实" value="fact" />
+                <el-option label="事件" value="event" />
+              </el-select>
+              <el-button type="primary" :loading="addingPersonMemory" @click="addPersonMemory">新增</el-button>
+            </div>
+            <el-table :data="personMemories" size="small" empty-text="暂无记忆">
+              <el-table-column prop="content" label="内容" min-width="300" />
+              <el-table-column label="类型" width="80">
+                <template #default="{ row }">{{ row.type === 'pref' ? '偏好' : row.type === 'event' ? '事件' : '事实' }}</template>
+              </el-table-column>
+              <el-table-column label="置信度" width="90">
+                <template #default="{ row }">{{ Math.round((row.confidence || 0) * 100) }}%</template>
+              </el-table-column>
+              <el-table-column label="时间" width="120">
+                <template #default="{ row }">{{ fmt(row.updatedAt) }}</template>
+              </el-table-column>
+              <el-table-column label="操作" width="90">
+                <template #default="{ row }">
+                  <el-button size="small" type="danger" plain @click="removePersonMemory(row)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <p class="muted" style="font-size: 12px; margin-top: 8px">删除为软删除，实时上下文会立即排除；导出可走 /openapi/v1/people/:id/memory/export</p>
+          </template>
+        </el-dialog>
+      </el-tab-pane>
+
       <el-tab-pane label="记忆" name="memory">
         <el-alert
           type="info" :closable="false" show-icon style="margin-bottom: 14px"
@@ -145,9 +220,16 @@ import { api } from '../api/client';
 import { useAuth } from '../stores/auth';
 
 const auth = useAuth();
-const tab = ref('memory');
+const tab = ref('people');
 const devices = ref([]);
 const memories = ref([]);
+const people = ref([]);
+const peopleQ = ref('');
+const personDetailVisible = ref(false);
+const personDetail = ref(null);
+const personMemories = ref([]);
+const addingPersonMemory = ref(false);
+const newPersonMemory = reactive({ content: '', type: 'pref' });
 const deviceId = ref(null);
 const person = ref('');
 const addVisible = ref(false);
@@ -165,6 +247,81 @@ function fmt(ts) {
   if (!ts) return '-';
   const d = new Date(ts);
   return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+async function loadPeople() {
+  try {
+    const params = new URLSearchParams();
+    if (peopleQ.value.trim()) params.set('q', peopleQ.value.trim());
+    const data = await api(`/api/people?${params.toString()}`);
+    people.value = (data.people || []).map((p) => ({ ...p, _saving: false }));
+  } catch (e) {
+    ElMessage.error(e.message);
+  }
+}
+
+async function openPerson(row) {
+  try {
+    const data = await api(`/api/people/${encodeURIComponent(row.id)}`);
+    personDetail.value = data.person;
+    personMemories.value = data.memories || [];
+    newPersonMemory.content = '';
+    personDetailVisible.value = true;
+  } catch (e) {
+    ElMessage.error(e.message);
+  }
+}
+
+async function setPersonMemory(target, value) {
+  if (!target) return;
+  target._saving = true;
+  try {
+    const data = await api(`/api/people/${encodeURIComponent(target.id)}`, { method: 'PATCH', body: { memoryEnabled: !!value } });
+    target.memoryEnabled = data.person.memoryEnabled;
+    if (personDetail.value && personDetail.value.id === target.id) personDetail.value.memoryEnabled = data.person.memoryEnabled;
+    const row = people.value.find((p) => p.id === target.id);
+    if (row) row.memoryEnabled = data.person.memoryEnabled;
+    ElMessage.success(data.person.memoryEnabled ? '已开启该人物记忆' : '已关闭该人物记忆');
+  } catch (e) {
+    target.memoryEnabled = !value;
+    ElMessage.error(e.message);
+  } finally {
+    target._saving = false;
+  }
+}
+
+async function addPersonMemory() {
+  if (!personDetail.value) return;
+  const content = newPersonMemory.content.trim();
+  if (!content) { ElMessage.warning('请输入记忆内容'); return; }
+  addingPersonMemory.value = true;
+  try {
+    const data = await api(`/api/people/${encodeURIComponent(personDetail.value.id)}/memory`, {
+      method: 'POST',
+      body: { content, type: newPersonMemory.type, confidence: 0.9 },
+    });
+    ElMessage.success(data.duplicate ? '已有相似记忆，未重复添加' : '记忆已添加');
+    newPersonMemory.content = '';
+    await openPerson(personDetail.value);
+    await loadPeople();
+  } catch (e) {
+    ElMessage.error(e.message);
+  } finally {
+    addingPersonMemory.value = false;
+  }
+}
+
+async function removePersonMemory(memory) {
+  if (!personDetail.value) return;
+  try {
+    await ElMessageBox.confirm('确认删除这条记忆？删除后实时对话将不再引用。', '删除记忆', { type: 'warning' });
+    await api(`/api/people/${encodeURIComponent(personDetail.value.id)}/memory/${encodeURIComponent(memory.id)}`, { method: 'DELETE' });
+    ElMessage.success('已删除');
+    await openPerson(personDetail.value);
+    await loadPeople();
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message || '删除失败');
+  }
 }
 
 async function load() {
@@ -281,6 +438,7 @@ onMounted(async () => {
     devices.value = d.devices || [];
   } catch { /* ignore */ }
   load();
+  loadPeople();
   loadFaces();
 });
 </script>

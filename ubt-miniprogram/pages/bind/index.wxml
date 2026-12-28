@@ -16,7 +16,7 @@
     <view class="card-title">从哪里获取？</view>
     <view class="list-item">
       <view class="list-icon"><image class="ico-sm" src="/assets/icons/building-2-jade.png"></image></view>
-      <view class="flex1"><view class="list-title">服务站员工</view><view class="list-sub">员工在小程序“服务站工作台”生成绑定码</view></view>
+      <view class="flex1"><view class="list-title">服务站顾问</view><view class="list-sub">绑定码由服务站顾问生成并提供</view></view>
     </view>
     <view class="list-item">
       <view class="list-icon"><image class="ico-sm" src="/assets/icons/user-round-jade.png"></image></view>

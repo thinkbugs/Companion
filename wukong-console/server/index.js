@@ -8,6 +8,7 @@ const api = require('./api');
 const auth = require('./auth');
 const hub = require('./hub-client');
 const db = require('./db');
+const jobScheduler = require('./job-scheduler');
 const silence = require('./silence');
 const aicontrolSync = require('./aicontrol-sync');
 const orchestrationSeed = require('./orchestration-seed');
@@ -21,6 +22,7 @@ const mediaLibrary = require('./media-library');
 const mediaSync = require('./media-sync');
 const scenePresets = require('./scene-presets');
 const skillPresets = require('./skill-presets');
+const skillMarket = require('./skill-market');
 const contentCategories = require('./content-categories');
 const catalog = require('./catalog');
 const pkg = require('../package.json');
@@ -224,6 +226,9 @@ const server = http.createServer(async (req, res) => {
   sendFile(res, path.join(DIST, 'index.html'));
 });
 
+server.on('connection', (socket) => { socket.on('error', () => { /* avoid process crash on client reset */ }); });
+server.on('clientError', (err, socket) => { try { socket.destroy(); } catch { /* ignore */ } });
+
 const xzWs = COMPANION_MODE ? { close() {} } : attachWs(server);
 const realtimeWss = COMPANION_MODE ? robotRealtime.attach(server) : null;
 
@@ -330,6 +335,11 @@ try {
     console.log(`能力编排预设已补充：新增 ${r.inserted}，已存在 ${r.skipped}`);
   }
   contentCategories.ensureAll();
+  skillPresets.ensureWeatherSkill();
+  skillPresets.ensureCallContactSkill();
+  skillPresets.ensureVisionSkills();
+  skillPresets.ensureMoveSkill();
+  skillMarket.syncCatalog();
   mcp.seedDefaults();
 } catch { /* ignore seed errors */ }
 const NO_HUB_SYNC = process.env.WC_DISABLE_HUB_SYNC === '1';
@@ -344,6 +354,15 @@ server.listen(cfg.port, cfg.host, () => {
   console.log(`  数据库 : ${db.DB_PATH}`);
   console.log(`  Hub 令牌: ${cfg.hubToken}`);
   console.log('');
+  try {
+    const init = jobScheduler.initShifts(Date.now());
+    if (init.updated.length || init.errors.length) {
+      console.log(`  岗位班次: 初始化 ${init.updated.length} 条，错误 ${init.errors.length} 条`);
+    }
+    jobScheduler.start(15000);
+  } catch (e) {
+    console.log(`  岗位班次调度器启动失败：${e.message}`);
+  }
   if (!COMPANION_MODE) startXzTransports().catch((e) => console.error('AIControl 附加通道启动失败:', e.message));
   if (!NO_HUB_SYNC) {
     setTimeout(() => catalog.syncCompanion().catch((e) => console.log(`目录同步跳过：${e.message}`)), 3000);
@@ -373,11 +392,18 @@ server.listen(cfg.port, cfg.host, () => {
 });
 
 function shutdown() {
+  try { jobScheduler.stop(); } catch { /* ignore */ }
   try { xzBroker && xzBroker.close(); } catch { /* ignore */ }
   try { xzUdp && xzUdp.close(); } catch { /* ignore */ }
   try { xzWs.close(); } catch { /* ignore */ }
   try { if (realtimeWss) realtimeWss.close(); } catch { /* ignore */ }
+  // Upgraded realtime sockets keep close() pending; bound shutdown for deploys
+  try {
+    if (realtimeWss) for (const ws of realtimeWss.clients) { try { ws.terminate(); } catch { /* ignore */ } }
+  } catch { /* ignore */ }
+  try { server.closeAllConnections(); } catch { /* ignore */ }
   server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

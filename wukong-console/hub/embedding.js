@@ -65,15 +65,16 @@ function chunkText(text, size = CHUNK_SIZE, overlap = CHUNK_OVERLAP) {
   return chunks.slice(0, MAX_CHUNKS_PER_DOC);
 }
 
-async function requestEmbeddings(texts) {
+async function requestEmbeddings(texts, opts = {}) {
   const cfg = config.get().providers.embedding || {};
   if (!cfg.enabled || !cfg.apiKey) throw new Error('embedding 未启用或未配置 Key');
   const base = String(cfg.baseUrl || '').replace(/\/+$/, '');
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : (Number(cfg.timeoutMs) || 20000);
   const res = await fetch(`${base}/embeddings`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
     body: JSON.stringify({ model: cfg.model || 'text-embedding-v4', input: texts }),
-    signal: AbortSignal.timeout(cfg.timeoutMs || 20000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
@@ -152,12 +153,23 @@ async function ensureDocs(docs) {
 async function search(query, docs, opts = {}) {
   const cfg = config.get().providers.embedding || {};
   if (!cfg.enabled) return { ok: false, scores: new Map(), error: 'embedding disabled' };
-  const ensured = await ensureDocs(docs);
+  let ensured;
+  const waitCap = Number(opts.embeddingTimeoutMs || opts.timeoutMs) || 0;
+  if (waitCap > 0) {
+    const ensurePromise = ensureDocs(docs);
+    ensurePromise.catch(() => {});
+    ensured = await Promise.race([
+      ensurePromise,
+      new Promise((resolve) => setTimeout(() => resolve({ ok: true, partial: true, embedded: 0, chunks: 0 }), waitCap)),
+    ]);
+  } else {
+    ensured = await ensureDocs(docs);
+  }
   if (!ensured.ok) return { ok: false, scores: new Map(), error: ensured.error };
   if (!docs.length) return { ok: true, scores: new Map(), embedded: ensured.embedded, chunks: ensured.chunks };
   let queryVector;
   try {
-    const vectors = await requestEmbeddings([String(query || '').slice(0, 500)]);
+    const vectors = await requestEmbeddings([String(query || '').slice(0, 500)], { timeoutMs: opts.timeoutMs || opts.embeddingTimeoutMs });
     queryVector = vectors[0];
   } catch (e) {
     log.warn(`embedding 查询失败，降级为字面检索: ${e.message}`);

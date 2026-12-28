@@ -1,0 +1,160 @@
+<view class="page">
+  <view wx:if="{{forbidden}}" class="guard-overlay">
+    <view class="guard-card">
+      <view class="guard-mark">!</view>
+      <view class="guard-title">仅服务站顾问可用</view>
+      <view class="guard-sub">当前账号无权访问此页面</view>
+      <view class="guard-note">您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。</view>
+      <button class="btn btn-primary btn-block mt-24" bindtap="goHome">返回首页</button>
+    </view>
+  </view>
+  <view class="hero">
+    <view class="between">
+      <view class="flex1">
+        <view class="hero-sub">定时上岗配置</view>
+        <view class="hero-title mt-8">岗位排班</view>
+        <view class="hero-meta mt-8">班次由后台调度器定时执行 · 可随时开关</view>
+      </view>
+      <view class="hero-mark"><image class="ico-lg" src="/assets/icons/calendar-clock-white.png"></image></view>
+    </view>
+  </view>
+
+  <view wx:if="{{demo}}" class="demo-banner mt-16">
+    <view class="demo-tag">演示数据</view>
+    <view class="flex1">排班接口尚未就绪，以下班次只保存在本机演示。</view>
+  </view>
+
+  <view wx:if="{{toggleNotice}}" class="banner mt-16">
+    <view class="flex1">{{toggleNotice}}</view>
+  </view>
+
+  <block wx:if="{{loading}}">
+    <view class="card mt-16"><view class="empty"><view class="empty-mark">班</view><view class="empty-title">正在读取排班…</view></view></view>
+  </block>
+
+  <block wx:elif="{{error}}">
+    <view class="card mt-16">
+      <view class="empty"><view class="empty-mark">!</view><view class="empty-title">排班暂不可用</view><view class="empty-sub">{{error}}</view></view>
+      <button class="btn btn-primary btn-block" bindtap="retry">重新加载</button>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view class="section">
+      <view class="section-head">
+        <view class="section-title">排班日历</view>
+        <view class="cal-nav">
+          <view class="cal-nav-btn" bindtap="prevMonth">‹</view>
+          <view class="cal-month">{{monthLabel}}</view>
+          <view class="cal-nav-btn" bindtap="nextMonth">›</view>
+        </view>
+      </view>
+      <view class="card cal-card">
+        <view class="cal-week">
+          <view wx:for="{{weekdays}}" wx:key="*this" class="cal-week-cell">{{item}}</view>
+        </view>
+        <view class="cal-grid">
+          <view wx:for="{{calendarCells}}" wx:key="key" class="cal-cell {{item.blank ? 'cal-blank' : ''}} {{item.isSelected ? 'cal-selected' : ''}} {{item.isToday ? 'cal-today' : ''}}" data-date="{{item.dateKey}}" bindtap="pickDate">
+            <block wx:if="{{!item.blank}}">
+              <view class="cal-day">{{item.day}}</view>
+              <view wx:if="{{item.count}}" class="cal-mark">{{item.shortsText}}</view>
+            </block>
+          </view>
+        </view>
+        <view wx:if="{{monthEmptyText}}" class="cal-empty">{{monthEmptyText}}</view>
+        <view wx:if="{{!monthEmptyText}}" class="cal-foot">
+          <text class="cal-foot-text">点击日期查看当天班次</text>
+          <view class="cal-today-btn" bindtap="goToday">回到今天</view>
+        </view>
+      </view>
+      <view class="card cal-day-card mt-16">
+        <view class="between">
+          <view class="card-title">{{selectedTitle}}</view>
+          <view class="tiny muted">{{selectedShifts.length ? selectedShifts.length + ' 个班次' : '无排班'}}</view>
+        </view>
+        <view wx:if="{{!selectedShifts.length}}" class="cal-day-empty">这一天没有排班</view>
+        <view wx:for="{{selectedShifts}}" wx:key="id" class="cal-shift">
+          <view class="cal-shift-time">{{item.timeText}}</view>
+          <view class="flex1">
+            <view class="list-title">{{item.jobName}} · {{item.name}}</view>
+            <view class="list-sub">{{item.scheduleText}}</view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">班次</view><view class="section-more" bindtap="toggleForm">{{showForm ? '收起' : '新增班次'}}</view></view>
+
+      <view wx:if="{{showForm}}" class="card">
+        <view class="field-label">班次名称</view>
+        <input class="input" value="{{form.name}}" placeholder="例如：早班接待" bindinput="onName" />
+
+        <view class="field-label">岗位</view>
+        <picker wx:if="{{jobs.length}}" mode="selector" range="{{jobNames}}" value="{{jobIndex}}" bindchange="pickJob">
+          <view class="picker-field"><text>{{jobNames[jobIndex] || '请选择岗位'}}</text><text class="chevron">›</text></view>
+        </picker>
+        <view wx:else class="picker-field muted">暂无可用岗位</view>
+
+        <view class="field-label">设备</view>
+        <picker wx:if="{{devices.length}}" mode="selector" range="{{deviceNames}}" value="{{deviceIndex}}" bindchange="pickDevice">
+          <view class="picker-field"><text>{{deviceNames[deviceIndex] || '请选择设备'}}</text><text class="chevron">›</text></view>
+        </picker>
+        <view wx:else class="picker-field muted">还没有绑定设备</view>
+
+        <view class="row gap-16">
+          <view class="flex1">
+            <view class="field-label">开始时间</view>
+            <picker mode="time" value="{{form.time}}" bindchange="onTime">
+              <view class="picker-field"><text>{{form.time}}</text><text class="chevron">›</text></view>
+            </picker>
+          </view>
+          <view class="flex1">
+            <view class="field-label">重复</view>
+            <picker mode="selector" range="{{dayOptions}}" value="{{dayIndex}}" bindchange="pickDay">
+              <view class="picker-field"><text>{{dayOptions[dayIndex]}}</text><text class="chevron">›</text></view>
+            </picker>
+          </view>
+        </view>
+
+        <button class="btn btn-primary btn-block mt-24" loading="{{saving}}" disabled="{{saving || !jobs.length || !devices.length}}" bindtap="create">保存班次</button>
+        <view class="tiny muted mt-12">保存后由后台调度器按计划执行；也可随时在岗位中心手动启动。</view>
+      </view>
+
+      <view wx:if="{{!shifts.length && !showForm}}" class="card">
+        <view class="empty">
+          <view class="empty-mark"><image class="ico-lg" src="/assets/icons/calendar-clock-jade.png"></image></view>
+          <view class="empty-title">还没有排班</view>
+          <view class="empty-sub">为常用岗位配置班次，方便按时间手动启动。</view>
+          <button class="btn btn-primary btn-block mt-16" bindtap="toggleForm">新增班次</button>
+        </view>
+      </view>
+
+      <view wx:for="{{shifts}}" wx:key="id" class="card shift-card mt-16">
+        <view class="between">
+          <view class="flex1">
+            <view class="row gap-8">
+              <view class="shift-name">{{item.name}}</view>
+              <view class="tag {{item.enabled ? 'tag-jade' : ''}}">{{item.enabled ? '已开启' : '已关闭'}}</view>
+            </view>
+            <view class="shift-sub">{{item.jobName}} · {{item.deviceName}}</view>
+            <view class="shift-meta">{{item.scheduleText}}</view>
+            <view class="shift-times">
+              <view class="shift-time">
+                <text class="shift-time-label">下次执行</text>
+                <text class="shift-time-value {{item.nextDim ? 'shift-time-dim' : ''}}">{{item.nextText}}</text>
+              </view>
+              <view class="shift-time">
+                <text class="shift-time-label">上次执行</text>
+                <text class="shift-time-value {{item.lastDim ? 'shift-time-dim' : ''}}">{{item.lastText}}</text>
+              </view>
+            </view>
+          </view>
+          <switch checked="{{item.enabled}}" color="#2f6b57" data-id="{{item.id}}" disabled="{{busyId === item.id}}" bindchange="toggle" />
+        </view>
+      </view>
+    </view>
+
+    <view class="footer-note">班次由后台调度器执行 · 开关即时生效 · 不改变现有遥控与表演</view>
+  </block>
+</view>

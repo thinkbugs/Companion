@@ -1,5 +1,6 @@
 const api = require('../../utils/api');
 const util = require('../../utils/util');
+const role = require('../../utils/role');
 
 const TICKET_STATUS = { waiting: '排队中', called: '已叫号', serving: '办理中', done: '已完成', missed: '已过号', cancelled: '已取消' };
 const APPT_STATUS = { booked: '待确认', confirmed: '已确认', checked_in: '已签到', completed: '已完成', cancelled: '已取消', missed: '已过号' };
@@ -25,6 +26,7 @@ Page({
     capabilities: {},
     stats: null,
     staff: null,
+    isStaff: false,
     loading: true,
     editing: false,
     showAdvanced: false,
@@ -34,6 +36,10 @@ Page({
     initial: '云',
     identityLabel: '',
     roleSub: '',
+    profileRole: '用户',
+    profileOrg: '个人用户',
+    profileCity: '未填写',
+    profileLogin: '微信登录',
     memberSinceText: '—',
     phoneText: '未绑定手机号',
     consentText: '未授权',
@@ -53,7 +59,10 @@ Page({
     ttsSpeak: false,
     base: api.getBase(),
     showServer: false,
-    version: '0.20.0',
+    version: '0.22.0',
+    jobActive: 0,
+    jobPending: 0,
+    jobsReady: false,
   },
   onLoad() {
     if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
@@ -90,7 +99,7 @@ Page({
       const stats = ov.stats || {};
       const service = ov.service || {};
       const family = ov.family || {};
-      const isStaff = !!(ov.capabilities && ov.capabilities.isStaff);
+      const isStaff = role.isStaff(user, ov.capabilities);
 
       app.setUser(user);
       app.setDevices(ov.devices || []);
@@ -103,6 +112,10 @@ Page({
       const nextAppointment = this.decorateAppointment(service.nextAppointment);
       const activeTicket = this.decorateTicket(service.activeTicket);
       const lastService = this.decorateLastService(service.lastService);
+      const jobSrc = ov.data && (ov.data.activeJobs !== undefined || ov.data.pendingApprovals !== undefined) ? ov.data : ov;
+      const jobActive = Array.isArray(jobSrc.activeJobs) ? jobSrc.activeJobs.length : (Number(jobSrc.activeJobs) || 0);
+      const jobPending = Array.isArray(jobSrc.pendingApprovals) ? jobSrc.pendingApprovals.length : (Number(jobSrc.pendingApprovals) || 0);
+      const jobsReady = jobSrc.activeJobs !== undefined || jobSrc.pendingApprovals !== undefined;
       const latestMessage = (family.messages || [])[0];
       const messageSub = latestMessage
         ? `${latestMessage.fromName}：${latestMessage.text}`
@@ -143,14 +156,21 @@ Page({
         capabilities: ov.capabilities || {},
         stats,
         staff: ov.staff || null,
+        isStaff,
         nickname: user.nickname || '',
         avatar: user.avatar || '',
         phone: '',
         initial: (user.nickname || '云').slice(0, 1),
-        identityLabel: isStaff ? '服务站员工' : (util.relationLabel(relation) || user.roleLabel || '用户'),
+        identityLabel: isStaff ? '服务站顾问' : (util.relationLabel(relation) || user.roleLabel || '用户'),
         roleSub: isStaff
-          ? `${(ov.staff && ov.staff.orgName) || '服务站'} · 可管理本站设备`
+          ? `${(ov.staff && ov.staff.orgName) || '服务站'} · 服务站顾问工作台`
           : (current ? `${current.name} · ${current.persona ? current.persona.name : '未配置角色'}` : '绑定机器人后开始使用'),
+        profileRole: isStaff ? '服务站顾问' : (user.roleLabel || '用户'),
+        profileOrg: user.orgName || user.org_name
+          || (isStaff && ov.staff && ov.staff.orgName)
+          || (user.orgId ? `机构 #${user.orgId}` : '个人用户'),
+        profileCity: user.city || user.cityName || '未填写',
+        profileLogin: user.loginName || '微信登录',
         memberSinceText: user.memberSince ? dayText(user.memberSince) : '—',
         phoneText: user.phone || '未绑定手机号',
         consentText: user.consent ? '已授权' : '未授权',
@@ -171,8 +191,11 @@ Page({
         base: api.getBase(),
         loading: false,
         editing: false,
+        jobActive,
+        jobPending,
+        jobsReady,
       });
-      wx.setNavigationBarTitle({ title: isStaff ? '我的 · 服务站' : '我的' });
+      wx.setNavigationBarTitle({ title: isStaff ? '我的 · 服务站顾问' : '我的' });
     } catch (e) {
       this.setData({ loading: false });
       util.toastError(e);
@@ -270,8 +293,13 @@ Page({
       },
     });
   },
+  goSkills() { wx.navigateTo({ url: '/pages/skills/market/index' }); },
   goPeople() { wx.navigateTo({ url: '/pages/people/index' }); },
   goMusic() { wx.navigateTo({ url: '/pages/music/index' }); },
+  goJobs() { wx.navigateTo({ url: '/pages/jobs/index' }); },
+  goApprovals() { wx.navigateTo({ url: '/pages/jobs/approvals/index' }); },
+  goSchedule() { wx.navigateTo({ url: '/pages/jobs/schedule/index' }); },
+  goReports() { wx.navigateTo({ url: '/pages/jobs/reports/index' }); },
   toggleTts(e) {
     const v = e.detail.value;
     wx.setStorageSync('ttsSpeak', v);
@@ -327,6 +355,7 @@ Page({
     });
   },
   goBind() { wx.navigateTo({ url: '/pages/bind/index' }); },
+  goWifi() { wx.navigateTo({ url: '/pages/wifi/index' }); },
   goReminders() { wx.navigateTo({ url: '/pages/reminders/index' }); },
   goFaces() { wx.navigateTo({ url: '/pages/faces/index' }); },
   goMembers() { wx.navigateTo({ url: '/pages/members/index' }); },

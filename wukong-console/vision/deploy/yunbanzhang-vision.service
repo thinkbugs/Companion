@@ -1,0 +1,18 @@
+[Unit]
+Description=YunBanZhang Vision (YOLOv8n CPU)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/www/wwwroot/yunbanzhang/vision
+Environment=YOLO_MODEL=/www/wwwroot/yunbanzhang/vision/yolov8n.pt
+Environment=YOLO_DEVICE=cpu
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/www/wwwroot/yunbanzhang/vision/.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8090
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

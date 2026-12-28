@@ -30,6 +30,13 @@ const PRESETS = [
     config: { text: '服务站工作日 9:00-17:00 受理业务，中午 12:00-13:30 有值班人员。', address: '' },
   },
   {
+    code: 'get_weather', name: '天气查询', category: '生活服务', group: '实时信息', risk: 'low',
+    description: '查询服务站所在城市的真实天气（今天或明天），返回城市、天气、温度、风速和降水概率；不编造城市或天气。',
+    input: obj({ date: p('string', 'today 今天，tomorrow 明天', { enum: ['today', 'tomorrow'] }) }),
+    examples: [{ date: 'today', result: '信阳·浉河区今天阴，气温…' }],
+    config: {},
+  },
+  {
     code: 'location_guide', name: '窗口与地址引导', category: '接待引导', group: '到访接待', risk: 'low',
     description: '查询窗口位置、楼层和办事路线。',
     input: obj({ place: p('string', '要去的窗口或事项') }, ['place']),
@@ -58,6 +65,13 @@ const PRESETS = [
       name: p('string', '姓名'), phone: p('string', '联系电话'), consented: p('boolean', '是否同意保存联系方式'),
     }, ['matter']),
     examples: [{ matter: '优待证', date: '2026-12-15', time: '上午' }],
+    config: {},
+  },
+  {
+    code: 'call_contact', name: '语音拨号联系人', category: '通信服务', group: '电话联系', risk: 'medium',
+    description: '按姓名或号码给联系人拨打电话：解析联系人、校验黑白名单，优先 Companion 原生拨号，否则交给电话网关 Agent；返回“正在给X拨打…”。',
+    input: obj({ name: p('string', '联系人姓名'), number: p('string', '电话号码') }),
+    examples: [{ name: '张班长', result: '正在给张班长拨打…' }],
     config: {},
   },
   {
@@ -201,10 +215,21 @@ const PRESETS = [
   },
   {
     code: 'action_demo', name: '动作演示', category: '设备演示', group: '互动演示', risk: 'low',
-    description: '让机器人执行一个动作，用于迎宾、讲解或活动展示。',
-    input: obj({ action: p('string', '动作名称或 ID') }, ['action']),
-    examples: [{ action: '敬礼' }],
+    description: '让机器人执行原地动作（敬礼、挥手、抱拳、跳舞等），用于迎宾、讲解或活动展示；走路/移动请调用 move 技能，不要用 action_demo。',
+    input: obj({ action: p('string', '动作名称或 ID，如 敬礼、挥手、抱拳、cer_salute') }, ['action']),
+    examples: [{ action: '敬礼' }, { action: '挥手' }],
     config: { action: '' },
+  },
+  {
+    code: 'move', name: '移动机器人', category: '设备演示', group: '互动演示', risk: 'medium',
+    description: '让机器人按步移动：direction 为 forward/backward/left/right，steps 1–10（兼容 action=walk_forward 等别名）。用户说“走过来/走到前面/往前走两步/到我跟前来/去…旁边”时必须调用 move；仅按步移动并配合红外避障，不承诺精确导航到某个物体旁。',
+    input: obj({
+      direction: p('string', '移动方向：forward/backward/left/right，也支持中文前/后/左/右', { enum: ['forward', 'backward', 'left', 'right'] }),
+      steps: p('integer', '移动步数 1–10，默认 2', { minimum: 1, maximum: 10 }),
+      action: p('string', '兼容别名：walk_forward/walk_backward/walk_left/walk_right'),
+    }),
+    examples: [{ direction: 'forward', steps: 2 }, { action: 'walk_forward', steps: 2 }],
+    config: {},
   },
   {
     code: 'expression_demo', name: '表情演示', category: '设备演示', group: '互动演示', risk: 'low',
@@ -233,6 +258,20 @@ const PRESETS = [
       },
       fallback: '我在呢，您慢慢说。',
     },
+  },
+  {
+    code: 'see', name: '看看画面', category: '视觉感知', group: '实时视觉', risk: 'low',
+    description: '看机器人摄像头当前画面，用 YOLO 识别常见物体，返回标签、置信度、方位角和红外距离。用户问“你看到什么/前面有什么/看看这是什么/识别一下/帮我看看前面”时必须调用；没有检测就说没看清，不得编造。',
+    input: obj({ labels: p('array', '可选：限定标签数组'), conf: p('number', '可选：置信度 0.05–0.95') }),
+    examples: [{ result: '画面识别到 键盘(keyboard) 置信度 0.81 偏左约 12°；红外距离约 850mm。' }],
+    config: {},
+  },
+  {
+    code: 'find', name: '画面里找物体', category: '视觉感知', group: '实时视觉', risk: 'low',
+    description: '查看机器人当前画面里有没有指定物体（如 person/键盘/杯子/手机/电视）；用户问“前面有没有X/能看见X吗/找一下X”时必须调用。COCO 80 类之外的物体（如手机支架）返回 supported=false，不得编造看见或看不见。',
+    input: obj({ target: p('string', '目标物体，如 键盘、杯子、手机、person') }, ['target']),
+    examples: [{ target: '键盘', result: '识别到“键盘”：键盘(keyboard) 置信度 0.81…' }],
+    config: {},
   },
 ];
 
@@ -263,4 +302,26 @@ function importPresets(actor = 'system') {
   return { ok: true, created, updated, total: PRESETS.length };
 }
 
-module.exports = { PRESETS, importPresets };
+function ensureSkill(code) {
+  const s = PRESETS.find((x) => x.code === code);
+  if (!s) return null;
+  const existing = db.get('SELECT * FROM skills WHERE code = ?', s.code);
+  const ts = now();
+  if (existing) {
+    db.run("UPDATE skills SET name=?, type='builtin', description=?, input_schema=?, expose=1, enabled=1, updated_at=? WHERE id=?",
+      existing.name || s.name, s.description, toJson(s.input || obj({})), ts, existing.id);
+    return existing.id;
+  }
+  const maxSort = db.get('SELECT COALESCE(MAX(sort_order), 0) m FROM skills').m || 0;
+  const r = db.run(`INSERT INTO skills (code, name, type, description, category, group_name, tags, risk_level, examples, sort_order,
+    input_schema, config, expose, enabled, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  s.code, s.name, 'builtin', s.description, s.category || '生活服务', s.group || '实时信息', toJson([]),
+  s.risk || 'low', toJson(s.examples || []), maxSort + 10, toJson(s.input || obj({})), toJson(s.config || {}), 1, 1, ts, ts);
+  return Number(r.lastInsertRowid);
+}
+function ensureWeatherSkill() { return ensureSkill('get_weather'); }
+function ensureCallContactSkill() { return ensureSkill('call_contact'); }
+function ensureVisionSkills() { return [ensureSkill('see'), ensureSkill('find')]; }
+function ensureMoveSkill() { return ensureSkill('move'); }
+
+module.exports = { PRESETS, importPresets, ensureWeatherSkill, ensureCallContactSkill, ensureVisionSkills, ensureMoveSkill };

@@ -30,7 +30,22 @@ const serviceDesk = require('./service-desk');
 const appointments = require('./appointments');
 const mediaLibrary = require('./media-library');
 const mediaSync = require('./media-sync');
+const peopleMemory = require('./people-memory');
+const faceCache = require('./face-cache');
 const deviceMode = require('./device-mode');
+const jobRuntime = require('./job-runtime');
+const jobScheduler = require('./job-scheduler');
+const weather = require('./weather');
+const jobTools = require('./job-tools');
+const jobVision = require('./job-vision');
+const jobArtifacts = require('./job-artifacts');
+const jobBudget = require('./job-budget');
+const visionRegistry = require('./vision-registry');
+const skillMarket = require('./skill-market');
+const motionPolicy = require('./motion-policy');
+const telephonySvc = require('./telephony');
+const companionDirect = require('./companion-direct');
+const runtime = require('./xiaozhi/runtime');
 const scenePresets = require('./scene-presets');
 const skillPresets = require('./skill-presets');
 const contentCategories = require('./content-categories');
@@ -190,8 +205,44 @@ function updateDeviceSettings(device, patch) {
     greeting: patch && typeof patch.greeting === 'string' ? patch.greeting.slice(0, 200) : current.greeting,
     caps: patch && patch.caps ? patch.caps : current.caps,
   };
+  if (patch && Object.prototype.hasOwnProperty.call(patch, 'allowChargingMotion')) {
+    if (patch.allowChargingMotion === null) delete next.allowChargingMotion;
+    else if (typeof patch.allowChargingMotion === 'boolean') next.allowChargingMotion = patch.allowChargingMotion;
+  }
   db.run('UPDATE devices SET settings = ? WHERE id = ?', toJson(next), device.id);
   return next;
+}
+
+function motionViewForDevice(dbi, device) {
+  const p = motionPolicy.resolveDevicePolicy({ dbi, device });
+  return {
+    allowChargingMotion: p.allowChargingMotion,
+    global: p.global,
+    deviceOverride: p.deviceOverride,
+    source: p.source,
+  };
+}
+
+async function reloadCompanionMotionConfig(devices, reason = 'settings') {
+  const list = Array.isArray(devices) ? devices.filter(Boolean) : [];
+  const results = await Promise.all(list.map(async (d) => {
+    if (!d || d.deleted) return null;
+    if ((d.protocol || 'mini') === 'aicontrol') {
+      return { deviceId: d.id, sn: d.sn, ok: false, skipped: true, code: 'aicontrol_not_companion' };
+    }
+    let r = null;
+    try {
+      r = await companionDirect.reloadConfig(d, 4000);
+    } catch (e) {
+      r = { ok: false, status: 0, data: { ok: false, code: 'companion_offline', error: e.message } };
+    }
+    const data = (r && r.data) || {};
+    const ok = !!(r && r.ok && data.ok !== false);
+    const item = { deviceId: d.id, sn: d.sn, ok, status: (r && r.status) || 0, code: ok ? '' : (data.code || 'reload_failed') };
+    if (!ok) console.warn(`[motion-config] Companion config reload 未成功 ${d.sn} (${reason}): ${item.code}${data.error ? ` ${data.error}` : ''}`);
+    return item;
+  }));
+  return results.filter(Boolean);
 }
 
 function stateOf(id) {
@@ -217,6 +268,7 @@ function deviceDto(d) {
     `SELECT g.id, g.name, g.type, m.role FROM device_group_members m JOIN device_groups g ON g.id = m.group_id
      WHERE m.device_id = ? ORDER BY g.id`, d.id
   );
+  const motion = motionViewForDevice(db, d);
   return {
     id: d.id, sn: d.sn, mac: d.mac || '', name: d.name, model: d.model, ip: d.ip, sdkPort: d.sdk_port, protocol: d.protocol || 'mini',
     orgId: d.org_id, orgName: org ? org.name : '', orgType: org ? org.type : '',
@@ -230,6 +282,8 @@ function deviceDto(d) {
     lostAt: d.lost_at || null, disabledReason: d.disabled_reason || '',
     createdAt: d.created_at, updatedAt: d.updated_at || null, activated: (d.activation_status || 'active') === 'active',
     online: !!st.online, sdkOnline: !!st.sdk_online, companionOnline: !!st.companion_online, battery: st.battery, charging: !!st.charging,
+    voicePaused: null, motionAllowed: null, privacy: null, light: null,
+    motion,
     firmware: st.firmware || '', statusText: st.status_text || '', lastSeen: st.last_seen || null,
     persona: b ? { id: b.persona_id, name: b.persona_name } : null,
     scene: b ? { id: b.scene_id, name: b.scene_name, code: b.scene_code } : null,
@@ -239,6 +293,97 @@ function deviceDto(d) {
 
 function listDevices() {
   return db.all('SELECT * FROM devices WHERE deleted = 0 ORDER BY id').map(deviceDto);
+}
+
+async function hydrateDeviceHealth(devices) {
+  await Promise.all((devices || []).map(async (d) => {
+    if (!d || d.protocol === 'aicontrol') return;
+    try {
+      const r = await hub.command(d.sn, 'health', {}, 3000);
+      const h = r && r.ok ? (r.data || {}) : null;
+      if (!h || h.ok === false) return;
+      d.companionOnline = true;
+      if (h.battery !== undefined) d.battery = h.battery;
+      if (h.charging !== undefined) d.charging = !!h.charging;
+      if (h.voicePaused !== undefined) d.voicePaused = !!h.voicePaused;
+      if (h.motionAllowed !== undefined) d.motionAllowed = !!h.motionAllowed;
+      if (h.privacy !== undefined) d.privacy = h.privacy;
+      if (h.light !== undefined) d.light = h.light;
+    } catch { /* offline stays cached */ }
+  }));
+  return devices;
+}
+
+async function deviceHealth(d) {
+  if (!d || d.protocol === 'aicontrol') return { ok: false, skipped: true };
+  try {
+    const r = await hub.command(d.sn, 'health', {}, 5000);
+    const h = r && r.ok ? (r.data || {}) : {};
+    if (!r || !r.ok || h.ok === false) {
+      return { ok: false, error: h.message || h.error || (r && r.error) || '无法读取机器人状态' };
+    }
+    return {
+      ok: true, charging: !!h.charging, motionAllowed: h.motionAllowed,
+      battery: h.battery, voicePaused: !!h.voicePaused, privacy: h.privacy, light: h.light,
+    };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+function deviceState(h) {
+  if (!h || !h.ok) return undefined;
+  return { charging: h.charging, motionAllowed: h.motionAllowed, battery: h.battery };
+}
+
+function motionPreflight(h, label = '动作', device = null) {
+  if (!h || h.skipped) return null;
+  const state = deviceState(h);
+  const blocked = (status, code, message, hint) => ({
+    status,
+    body: { ok: false, code, message, error: `[code ${code}] ${message}（${hint}）`, hint, detail: hint, retryable: true, deviceState: state },
+  });
+  if (!h.ok) return blocked(503, 'device_state_unreachable', `无法读取机器人状态，已跳过${label}`, '请检查 Companion 与网络后重试');
+  const policy = device ? motionPolicy.resolveDevicePolicy({ dbi: db, device }) : { allowChargingMotion: false };
+  if (h.charging && !policy.allowChargingMotion) return blocked(409, 'charging', `机器人正在充电，已跳过${label}`, '请断开充电线，电量≥30% 后重试');
+  if (h.motionAllowed === false) return blocked(409, 'motion_blocked', `机器人当前不允许动作，已跳过${label}`, '机器人未站立或处于保护状态：请放在平整地面站立，或先执行复位(009)，清理周围空间后再试');
+  if (typeof h.battery === 'number' && h.battery < 30) return blocked(409, 'low_battery', `机器人电量过低（${h.battery}%），已跳过${label}`, '请充电到 30% 以上并断开充电线后重试');
+  return null;
+}
+
+function deviceFailure(r, fallback = '设备执行失败', extra = {}) {
+  const data = r && r.data && typeof r.data === 'object' ? r.data : {};
+  const rawCode = data.code !== undefined ? data.code : (r && r.code);
+  const message = data.message || data.error || (r && r.error) || fallback;
+  let hint = data.hint || '';
+  if (!hint) {
+    if (/站起失败|未站立/.test(String(message))) hint = '机器人未站立/站起失败：请先把机器人放在平整地面并站立，或先执行复位(009)，清理周围空间后再试';
+    else if (rawCode === -1 || rawCode === '-1') hint = '机器人未站立/站起失败：请先把机器人放在平整地面并站立，或先执行复位(009)，清理周围空间后再试';
+    else if (/充电|charging/i.test(String(message))) hint = '充电中，请断开充电线后再试';
+    else if (rawCode === 'speak_busy' || /busy|正忙|忙碌/i.test(String(message))) hint = '机器人正忙，请稍后再试';
+    else if (/超时|timeout|不可达|offline/i.test(String(message))) hint = '请检查 Companion 与网络连接';
+    else hint = '请根据提示调整后重试';
+  }
+  const code = rawCode !== undefined ? rawCode : (extra.code || 'device_error');
+  const label = code === undefined || code === '' ? message : `[code ${code}] ${message}`;
+  return {
+    ok: false,
+    code,
+    message,
+    error: hint ? `${label}（${hint}）` : label,
+    hint,
+    detail: hint || message,
+    sdk_cmd: data.sdk_cmd,
+    deviceState: extra.deviceState,
+    channel: extra.channel,
+    retryable: data.retryable !== undefined ? !!data.retryable : true,
+  };
+}
+
+function failureHttpStatus(r, code) {
+  if (r && (r.status === 503 || r.status === 502)) return 503;
+  if (/^(sdk_|hub_|companion_)/.test(String(code || ''))) return 502;
+  return 409;
 }
 
 function publishedKb() {
@@ -263,6 +408,7 @@ function buildSnapshot() {
       } : null,
       scene: b ? { code: b.scene_code, name: b.scene_name, flags: parseJson(b.feature_flags, {}), vision: parseJson(b.vision, {}) } : null,
       memories,
+      motion: { allow_charging: motionPolicy.resolveDevicePolicy({ dbi: db, device: d }).allowChargingMotion },
     };
   });
   const phrases = db.all("SELECT * FROM phrases WHERE status = 'active' ORDER BY priority DESC").map((p) => ({
@@ -293,6 +439,7 @@ function buildSnapshot() {
     })),
     phrases,
     skills,
+    skillAvailability: skillMarket.deviceAvailability(),
     workflows,
     actions,
     faceProfiles,
@@ -501,6 +648,7 @@ route('GET', '/api/devices', 'devices:read', async (req, res, params, session) =
   const hubState = await refreshStates();
   const orgIds = orgScopeIds(session.user);
   const devices = listDevices().filter((d) => !orgIds || orgIds.includes(Number(d.orgId)));
+  await hydrateDeviceHealth(devices);
   json(res, 200, { devices, hub: { online: hubState.hubOnline, error: hubState.error || null } });
 });
 
@@ -540,6 +688,8 @@ route('GET', '/api/devices/:id', 'devices:read', async (req, res, params, sessio
   const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(params.id));
   if (!d || !canUseDevice(session.user, d)) { json(res, 404, { error: '设备不存在' }); return; }
   await refreshStates();
+  const deviceViewDto = deviceDto(d);
+  await hydrateDeviceHealth([deviceViewDto]);
   let xiaozhi = null;
   let settings = getDeviceSettings(d);
   if (d.protocol === 'aicontrol') {
@@ -555,8 +705,9 @@ route('GET', '/api/devices/:id', 'devices:read', async (req, res, params, sessio
     };
   }
   json(res, 200, {
-    device: deviceDto(d),
+    device: deviceViewDto,
     settings,
+    motion: motionViewForDevice(db, d),
     binding: d.protocol === 'aicontrol' ? null : latestBinding(d.id),
     turns: db.all('SELECT * FROM turns WHERE device_id = ? ORDER BY ts DESC LIMIT 30', d.id),
     memories: db.all('SELECT * FROM memories WHERE device_id = ? AND revoked = 0 ORDER BY created_at DESC', d.id),
@@ -712,7 +863,18 @@ route('POST', '/api/devices/:id/settings', 'devices:write', async (req, res, par
   const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(params.id));
   if (!d || !canUseDevice(session.user, d)) { json(res, 404, { error: '设备不存在' }); return; }
   const body = await readBody(req);
-  const settings = updateDeviceSettings(d, body.settings || {});
+  const rawSettings = body && body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings) ? body.settings : {};
+  const hasSettingMotion = Object.prototype.hasOwnProperty.call(rawSettings, 'allowChargingMotion');
+  const hasTopMotion = Object.prototype.hasOwnProperty.call(body || {}, 'allowChargingMotion');
+  const overrideProvided = hasSettingMotion || hasTopMotion;
+  const overrideValue = hasSettingMotion ? rawSettings.allowChargingMotion : (hasTopMotion ? body.allowChargingMotion : undefined);
+  if (overrideProvided && overrideValue !== null && typeof overrideValue !== 'boolean') {
+    json(res, 400, { ok: false, code: 'invalid_allow_charging_motion', error: 'allowChargingMotion 必须为布尔值或 null（null 清除设备覆盖）' });
+    return;
+  }
+  const patch = Object.assign({}, rawSettings);
+  if (overrideProvided) patch.allowChargingMotion = overrideValue;
+  const settings = updateDeviceSettings(d, patch);
   if (d.protocol === 'aicontrol') {
     const r = await aicontrol.request('/admin/api/device/settings', { method: 'POST', body: { mac: d.sn, settings }, timeout: 15000 });
     if (!r.ok) { json(res, r.status || 502, r.data || { error: 'AIControl 设置失败' }); return; }
@@ -720,8 +882,15 @@ route('POST', '/api/devices/:id/settings', 'devices:write', async (req, res, par
     const s = runtime.getSession(d.sn);
     if (s) s.applyDeviceSettings(settings);
   }
-  audit(session, req, 'device.settings', d.sn, { protocol: d.protocol, enabled: settings.enabled });
-  json(res, 200, { ok: true, settings });
+  const fresh = db.get('SELECT * FROM devices WHERE id = ?', d.id);
+  const reloads = await reloadCompanionMotionConfig([fresh], 'device.settings');
+  const motion = motionViewForDevice(db, fresh);
+  audit(session, req, 'device.settings', d.sn, {
+    protocol: d.protocol, enabled: settings.enabled,
+    ...(overrideProvided ? { allowChargingMotion: overrideValue } : {}),
+    motion, reloads,
+  });
+  json(res, 200, { ok: true, settings, motion, reload: reloads[0] || null, reloads });
 });
 
 route('POST', '/api/devices/:id/capabilities', 'devices:write', async (req, res, params, session) => {
@@ -737,13 +906,16 @@ route('POST', '/api/devices/:id/capabilities', 'devices:write', async (req, res,
     return;
   }
   const settings = updateDeviceSettings(d, { ...current, caps });
+  const fresh = db.get('SELECT * FROM devices WHERE id = ?', d.id);
+  const reloads = await reloadCompanionMotionConfig([fresh], 'device.capabilities');
   audit(session, req, 'device.capabilities', d.sn, {
     wake: caps.wake.enabled,
     wakeWords: caps.wake.words,
     aec: caps.audio.aec,
     idleChat: caps.idleChat.enabled,
+    reloads,
   });
-  json(res, 200, { ok: true, settings });
+  json(res, 200, { ok: true, settings, reload: reloads[0] || null, reloads });
 });
 
 route('GET', '/api/devices/:id/emotions', 'devices:read', async (req, res, params) => {
@@ -797,18 +969,22 @@ route('POST', '/api/devices/:id/remote/move', 'devices:command', async (req, res
   const dir = String(body.dir || '');
   const step = Math.min(5, Math.max(1, Number(body.step) || 2));
   if (!['left', 'right', 'forward', 'backward'].includes(dir)) { json(res, 400, { ok: false, error: '方向无效' }); return; }
+  const health = await deviceHealth(d);
+  const pre = motionPreflight(health, '移动', d);
+  if (pre) { json(res, pre.status, pre.body); return; }
+  const healthState = deviceState(health);
   try {
     const r = await remoteProxy.request(d, `/api/move?dir=${encodeURIComponent(dir)}&step=${step}`);
     const ok = r.status === 200 && r.data && r.data.ok;
-    const detail = (r.data && (r.data.detail || r.data.error)) || String(r.text || '').slice(0, 200) || '移动失败';
-    if (ok) auditRemoteMove(session, req, d, dir);
-    json(res, ok ? 200 : (detail && r.status < 500 ? 409 : 502), {
-      ok,
-      error: ok ? undefined : detail,
-      detail,
-    });
+    if (ok) {
+      auditRemoteMove(session, req, d, dir);
+      json(res, 200, { ok: true, message: '移动指令已下发', deviceState: healthState });
+    } else {
+      const failure = deviceFailure({ status: r.status, data: r.data, error: String(r.text || '').slice(0, 200) }, '移动失败', { deviceState: healthState });
+      json(res, failureHttpStatus({ status: r.status }, failure.code), failure);
+    }
   } catch (e) {
-    json(res, 502, { ok: false, error: e.message });
+    json(res, 502, { ok: false, code: 'device_unreachable', error: e.message, message: e.message, hint: '请检查机器人网络与 Companion 在线状态', retryable: true, deviceState: healthState });
   }
 });
 
@@ -855,15 +1031,22 @@ route('POST', '/api/devices/:id/custom-action', 'devices:command', async (req, r
   const name = String(body.name || '').trim();
   if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) { json(res, 400, { ok: false, error: '动作名称无效' }); return; }
   const dry = body.dry === true || body.dry === 1;
+  const health = await deviceHealth(d);
+  const pre = motionPreflight(health, '自定义动作', d);
+  if (pre) { json(res, pre.status, pre.body); return; }
+  const healthState = deviceState(health);
   try {
     const r = await remoteProxy.request(d, `/api/custom-action?name=${encodeURIComponent(name)}${dry ? '&dry=1' : ''}`, { timeoutMs: 25000 });
     const data = r.data || { ok: false, error: String(r.text || '').slice(0, 200) };
     if (r.status === 200 && data.ok) {
       audit(session, req, 'device.custom_action', d.sn, { name, dry });
+      json(res, 200, Object.assign({}, data, { deviceState: healthState }));
+      return;
     }
-    json(res, r.status === 200 && data.ok ? 200 : 409, data);
+    const failure = deviceFailure({ status: r.status, data }, '自定义动作执行失败', { deviceState: healthState });
+    json(res, failureHttpStatus({ status: r.status }, failure.code), failure);
   } catch (e) {
-    json(res, 502, { ok: false, error: e.message });
+    json(res, 502, { ok: false, code: 'device_unreachable', error: e.message, message: e.message, hint: '请检查机器人网络与 Companion 在线状态', retryable: true, deviceState: healthState });
   }
 });
 
@@ -967,11 +1150,29 @@ route('POST', '/api/devices/:id/command', 'devices:command', async (req, res, pa
     }
     return;
   }
+  const motionTypes = ['action', 'custom-action', 'expression', 'behavior', 'move'];
+  if (type === 'action' && payload.name && !/^[A-Za-z0-9_-]{1,40}$/.test(String(payload.name))) {
+    json(res, 400, { ok: false, code: 'invalid_action_id', error: '动作执行必须使用 action_id（例如 017），不能直接发送中文名称', message: '动作执行必须使用 action_id（例如 017），不能直接发送中文名称', hint: '请在动作库中选择动作后重试', retryable: false });
+    return;
+  }
+  let healthState;
+  if (motionTypes.includes(type)) {
+    const health = await deviceHealth(d);
+    const pre = motionPreflight(health, type === 'move' ? '移动' : '动作', d);
+    if (pre) { json(res, pre.status, pre.body); return; }
+    healthState = deviceState(health);
+  }
   const r = await hub.command(d.sn, type, payload);
-  audit(session, req, 'device.command', d.sn, { type, ok: r.ok, status: r.status, latencyMs: Date.now() - started });
-  if (!r.ok) { json(res, r.status || 502, r.data); return; }
+  const data = (r && r.data && typeof r.data === 'object') ? r.data : {};
+  const ok = r.ok && data.ok !== false;
+  audit(session, req, 'device.command', d.sn, { type, ok, status: r.status, latencyMs: Date.now() - started });
+  if (!ok) {
+    const failure = deviceFailure(r, '设备指令失败', { deviceState: healthState });
+    json(res, failureHttpStatus(r, failure.code), failure);
+    return;
+  }
   await refreshStates();
-  json(res, 200, r.data);
+  json(res, 200, Object.assign({}, data, { deviceState: healthState || undefined }));
 });
 
 route('POST', '/api/devices/:id/sync', 'devices:write', async (req, res, params, session) => {
@@ -1290,11 +1491,24 @@ route('POST', '/api/performances/:code/run', 'orchestrations:write', async (req,
   if (!d || !canUseDevice(session.user, d)) { json(res, 404, { error: '设备不存在' }); return; }
   const actor = { name: session.user.displayName };
   const vars = body.name ? { name: String(body.name).slice(0, 20) } : {};
+  let healthState;
+  if (!body.preview) {
+    const health = await deviceHealth(d);
+    const pre = motionPreflight(health, '节目试播', d);
+    if (pre) { json(res, pre.status, Object.assign({}, pre.body, { program: program.code })); return; }
+    healthState = deviceState(health);
+  }
   if (!body.preview) { try { await performance.refreshAudioAvailability(d); } catch { /* best effort */ } }
   const out = body.preview
     ? { run: performance.preview(program, d, actor, { vars }) }
     : performance.start(program, d, actor, { vars });
-  if (out.error) { json(res, out.error.status, out.error.body); return; }
+  if (out.error) {
+    const eb = out.error.body || {};
+    const message = eb.message || eb.error || '节目试播失败';
+    const hint = eb.hint || (eb.code === 'charging' ? '断开充电线后重试' : '');
+    json(res, out.error.status, Object.assign({}, eb, { ok: false, message, error: hint ? `${message}（${hint}）` : message, hint, deviceState: healthState, program: program.code }));
+    return;
+  }
   audit(session, req, body.preview ? 'performance.preview' : 'performance.run', d.sn, { program: program.code, runId: out.run.id });
   json(res, 200, { ok: true, run: out.run });
 });
@@ -1845,7 +2059,8 @@ route('POST', '/api/voices/:id/audition', 'hub:test', async (req, res, params, s
     audit(session, req, 'voice.audition', String(params.id), { bytes: r.bytes, latencyMs: r.latencyMs });
     json(res, 200, { ok: true, ...r });
   } catch (e) {
-    json(res, 502, { error: e.message });
+    const code = e.code || 'tts_error';
+    json(res, 502, { ok: false, code, message: e.message, error: `[code ${code}] ${e.message}`, hint: '请检查 TTS 提供方配置、额度与音色状态', detail: e.message });
   }
 });
 
@@ -2258,6 +2473,131 @@ route('DELETE', '/api/turns', 'conversations:delete', async (req, res, params, s
   json(res, 200, { ok: true });
 });
 
+/* ---------------- People & long-term memory ---------------- */
+
+function adminPersonAccess(session, person) {
+  if (!person) return false;
+  if (!person.device_id) return session.user.role === 'super_admin';
+  const device = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', person.device_id);
+  return canUseDevice(session.user, device);
+}
+
+function adminPersonDto(p) {
+  return {
+    id: p.id,
+    name: p.name,
+    relation: p.relation || '',
+    faceId: p.face_id || '',
+    deviceId: p.device_id || null,
+    deviceName: p.device_name || '',
+    sn: p.sn || '',
+    ownerAppUserId: p.owner_app_user_id || null,
+    memoryCount: Number(p.memory_count) || 0,
+    memoryEnabled: Number(p.memory_enabled) !== 0,
+    consentAt: p.consent_at || null,
+    lastSeenAt: p.last_seen_at || p.updated_at || p.created_at,
+    createdAt: p.created_at,
+    updatedAt: p.updated_at || p.created_at,
+  };
+}
+
+route('GET', '/api/people', 'memories:read', async (req, res, params, session) => {
+  const q = String(req.query.get('q') || '').trim().toLowerCase();
+  const deviceId = Number(req.query.get('deviceId') || 0);
+  const args = [];
+  let sql = `SELECT p.*, d.name AS device_name, d.sn,
+      (SELECT COUNT(*) FROM memory_items m WHERE m.person_id = p.id AND m.valid_to IS NULL) AS memory_count,
+      (SELECT MAX(s.started_at) FROM sessions s WHERE s.person_id = p.id) AS last_seen_at
+    FROM people p LEFT JOIN devices d ON d.id = p.device_id WHERE 1=1`;
+  if (deviceId) { sql += ' AND p.device_id = ?'; args.push(deviceId); }
+  if (q) { sql += ' AND (LOWER(p.name) LIKE ? OR LOWER(p.id) LIKE ? OR LOWER(p.relation) LIKE ?)'; args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  sql += orgScopeSql(session.user, 'd.org_id');
+  sql += ' ORDER BY COALESCE(p.updated_at, p.created_at) DESC LIMIT 500';
+  json(res, 200, { ok: true, people: db.all(sql, ...args).map(adminPersonDto), memoryEnabledToggle: true });
+});
+
+route('GET', '/api/people/:id', 'memories:read', async (req, res, params, session) => {
+  const person = peopleMemory.getPerson(decodeURIComponent(params.id));
+  if (!person || !adminPersonAccess(session, person)) { json(res, 404, { error: '人物不存在' }); return; }
+  const device = person.device_id ? db.get('SELECT id, name, sn FROM devices WHERE id = ?', person.device_id) : null;
+  const includeDeleted = req.query.get('includeDeleted') === '1';
+  json(res, 200, {
+    ok: true,
+    person: Object.assign(peopleMemory.personView(person), { deviceName: device ? device.name : '', sn: device ? device.sn : '' }),
+    memories: peopleMemory.listMemory(person.id, { limit: 200, includeDeleted }),
+    memoryEnabledToggle: true,
+  });
+});
+
+route('PATCH', '/api/people/:id', 'memories:write', async (req, res, params, session) => {
+  const person = peopleMemory.getPerson(decodeURIComponent(params.id));
+  if (!person || !adminPersonAccess(session, person)) { json(res, 404, { error: '人物不存在' }); return; }
+  const body = await readBody(req);
+  try {
+    const updated = peopleMemory.updatePerson({
+      id: person.id,
+      name: body.name,
+      relation: body.relation,
+      memoryEnabled: body.memoryEnabled,
+    });
+    audit(session, req, 'people.update', person.id, {
+      name: updated.name, relation: updated.relation, memoryEnabled: updated.memoryEnabled,
+    });
+    json(res, 200, { ok: true, person: peopleMemory.personView(updated), memoryEnabledToggle: true });
+  } catch (e) {
+    json(res, 400, { error: e.message });
+  }
+});
+
+route('POST', '/api/people/:id/memory', 'memories:write', async (req, res, params, session) => {
+  const person = peopleMemory.getPerson(decodeURIComponent(params.id));
+  if (!person || !adminPersonAccess(session, person)) { json(res, 404, { error: '人物不存在' }); return; }
+  const body = await readBody(req);
+  try {
+    const out = peopleMemory.addMemory({
+      personId: person.id,
+      type: body.type,
+      content: body.content,
+      confidence: body.confidence,
+      sourceSession: 'admin_manual',
+      deviceId: person.device_id,
+    });
+    audit(session, req, 'people.memory.create', person.id, {
+      memoryId: out.memory && out.memory.id, type: out.memory && out.memory.type,
+      content: String(body.content || '').slice(0, 80), duplicate: !!out.duplicate,
+    });
+    json(res, 200, { ok: true, duplicate: !!out.duplicate, memory: out.memory });
+  } catch (e) {
+    json(res, 400, { error: e.message });
+  }
+});
+
+route('PATCH', '/api/people/:id/memory/:mid', 'memories:write', async (req, res, params, session) => {
+  const person = peopleMemory.getPerson(decodeURIComponent(params.id));
+  if (!person || !adminPersonAccess(session, person)) { json(res, 404, { error: '人物不存在' }); return; }
+  const body = await readBody(req);
+  try {
+    const updated = peopleMemory.updateMemory({
+      personId: person.id, id: decodeURIComponent(params.mid),
+      content: body.content, type: body.type, confidence: body.confidence,
+    });
+    if (!updated) { json(res, 404, { error: '记忆不存在或已删除' }); return; }
+    audit(session, req, 'people.memory.update', person.id, { memoryId: updated.id, type: updated.type, content: updated.content.slice(0, 80) });
+    json(res, 200, { ok: true, memory: updated });
+  } catch (e) {
+    json(res, 400, { error: e.message });
+  }
+});
+
+route('DELETE', '/api/people/:id/memory/:mid', 'memories:write', async (req, res, params, session) => {
+  const person = peopleMemory.getPerson(decodeURIComponent(params.id));
+  if (!person || !adminPersonAccess(session, person)) { json(res, 404, { error: '人物不存在' }); return; }
+  const deleted = peopleMemory.deleteMemory({ personId: person.id, id: decodeURIComponent(params.mid) });
+  if (!deleted) { json(res, 404, { error: '记忆不存在' }); return; }
+  audit(session, req, 'people.memory.delete', person.id, { memoryId: deleted.id, soft: true });
+  json(res, 200, { ok: true, memory: deleted });
+});
+
 /* ---------------- Memories ---------------- */
 
 route('GET', '/api/memories', 'memories:read', async (req, res, params, session) => {
@@ -2553,6 +2893,107 @@ route('GET', '/api/skill-runs', 'skills:read', async (req, res) => {
     ...r, input: parseJson(r.input, {}), output: parseJson(r.output, {}),
   }));
   json(res, 200, { runs: rows });
+});
+
+route('GET', '/api/skill-market/catalog', 'skills:read', async (req, res) => {
+  const url = new URL(req.url, 'http://local');
+  const rawDeviceId = url.searchParams.get('deviceId');
+  let deviceId = null;
+  if (rawDeviceId !== null && rawDeviceId !== '') {
+    deviceId = Number(rawDeviceId);
+    if (!Number.isInteger(deviceId) || deviceId <= 0) { json(res, 400, { ok: false, code: 'invalid_device', error: 'deviceId 非法' }); return; }
+    const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', deviceId);
+    if (!d) { json(res, 404, { ok: false, code: 'device_not_found', error: '设备不存在' }); return; }
+  }
+  const out = skillMarket.catalog(deviceId);
+  json(res, 200, { ok: true, deviceId, ...out });
+});
+
+route('PATCH', '/api/skill-market/catalog/:skillKey', 'skills:write', async (req, res, params, session) => {
+  const body = await readBody(req);
+  try {
+    const item = skillMarket.updateCatalogMeta(params.skillKey, body, session.user.username || String(session.user.id));
+    audit(session, req, 'skill.market.update', params.skillKey, { version: item.version, changelog: item.changelog, compatibility: item.compatibility, icon: item.icon, category: item.category });
+    json(res, 200, { ok: true, item });
+  } catch (e) {
+    json(res, e.status || 400, { ok: false, code: e.code || 'update_failed', error: e.message });
+  }
+});
+
+route('GET', '/api/skill-market/catalog/:skillKey/versions', 'skills:read', async (req, res, params) => {
+  try {
+    const out = skillMarket.listVersions(params.skillKey);
+    json(res, 200, { ok: true, ...out });
+  } catch (e) {
+    json(res, e.status || 400, { ok: false, code: e.code || 'versions_failed', error: e.message });
+  }
+});
+
+route('POST', '/api/skill-market/catalog/:skillKey/rollback', 'skills:write', async (req, res, params, session) => {
+  const body = await readBody(req);
+  try {
+    const actor = session.user.username || String(session.user.id);
+    const out = skillMarket.rollbackCatalogMeta(params.skillKey, body.version, actor);
+    audit(session, req, 'skill.market.rollback', params.skillKey, {
+      from: out.rollback.from, to: out.rollback.to, version: out.item.version,
+      changelog: out.item.changelog, compatibility: out.item.compatibility,
+      icon: out.item.icon, category: out.item.category,
+      restoredVersionId: out.rollback.restoredVersionId, historyRecordId: out.rollback.historyRecordId,
+    });
+    json(res, 200, { ok: true, ...out });
+  } catch (e) {
+    json(res, e.status || 400, { ok: false, code: e.code || 'rollback_failed', error: e.message });
+  }
+});
+
+route('GET', '/api/skill-market/ratings', 'skills:read', async (req, res) => {
+  const url = new URL(req.url, 'http://local');
+  try {
+    const out = skillMarket.listRatings({
+      skillKey: url.searchParams.get('skillKey') || '',
+      deviceId: url.searchParams.get('deviceId'),
+      status: url.searchParams.get('status') || '',
+    });
+    json(res, 200, { ok: true, ...out });
+  } catch (e) {
+    json(res, e.status || 400, { ok: false, code: e.code || 'ratings_failed', error: e.message });
+  }
+});
+
+route('POST', '/api/skill-market/ratings/:id/:action', 'skills:write', async (req, res, params, session) => {
+  try {
+    const actor = session.user.username || String(session.user.id);
+    const out = skillMarket.moderateRating(params.id, params.action, actor);
+    audit(session, req, `skill.market.rating.${out.action}`, String(out.rating.id), {
+      skillKey: out.rating.skillKey, deviceId: out.rating.deviceId, appUserId: out.rating.appUserId,
+      rating: out.rating.rating, changed: out.changed, deleted: out.deleted,
+      status: out.deleted ? 'deleted' : out.rating.status,
+      aggregate: out.aggregate, deviceAggregate: out.deviceAggregate,
+    });
+    json(res, 200, { ok: true, ...out });
+  } catch (e) {
+    json(res, e.status || 400, { ok: false, code: e.code || 'rating_moderation_failed', error: e.message });
+  }
+});
+
+route('POST', '/api/skill-market/devices/:deviceId/skills/:skillKey/:action', 'skills:write', async (req, res, params, session) => {
+  const device = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(params.deviceId));
+  if (!device) { json(res, 404, { ok: false, code: 'device_not_found', error: '设备不存在' }); return; }
+  try {
+    const result = skillMarket.applyDeviceAction(device.id, params.skillKey, params.action);
+    audit(session, req, `skill.market.${result.action}`, device.sn, {
+      skillKey: result.skillKey, deviceId: device.id, changed: result.changed,
+      installed: result.state.installed, enabled: result.state.enabled,
+    });
+    let hubSync = { ok: false };
+    try {
+      const r = await syncHub(session, req, `skill.market.${result.action}`, device.sn);
+      hubSync = { ok: !!r.ok, status: r.status || 0 };
+    } catch (e) { hubSync = { ok: false, error: e.message }; }
+    json(res, 200, { ok: true, ...result, hubSync });
+  } catch (e) {
+    json(res, e.status || 400, { ok: false, code: e.code || 'skill_market_failed', error: e.message });
+  }
 });
 
 route('GET', '/api/workflows', 'workflows:read', async (req, res) => {
@@ -2971,10 +3412,19 @@ route('POST', '/api/expressions/:id/test', 'media:write', async (req, res, param
   if (!d) { json(res, 404, { error: '设备不存在' }); return; }
   if (d.protocol === 'aicontrol') { json(res, 400, { ok: false, error: 'AIControl 暂不支持内置表情指令，请在 Mini SDK 通道测试' }); return; }
   if (!e.expression_key) { json(res, 400, { ok: false, error: '该自定义表情没有绑定机器人表情 key，无法在 Mini 上播放' }); return; }
+  const health = await deviceHealth(d);
+  const pre = motionPreflight(health, '表情试播', d);
+  if (pre) { json(res, pre.status, pre.body); return; }
+  const healthState = deviceState(health);
   try {
     const r = await hub.command(d.sn, 'expression', { name: e.expression_key });
     const data = r.data || {};
-    if (!r.ok || data.ok === false) { audit(session, req, 'expression.test', e.code, { device: d.sn, ok: false, code: data.code || r.code }); json(res, 409, { ok: false, code: data.code || r.code || 'expression_error', error: data.error || r.error || '表情执行失败' }); return; }
+    if (!r.ok || data.ok === false) {
+      const failure = deviceFailure(r, '表情执行失败', { deviceState: healthState });
+      audit(session, req, 'expression.test', e.code, { device: d.sn, ok: false, code: failure.code });
+      json(res, failureHttpStatus(r, failure.code), failure);
+      return;
+    }
     audit(session, req, 'expression.test', e.code, { device: d.sn, ok: true });
     json(res, 200, { ok: true, expression: e.name, key: e.expression_key, result: data });
   } catch (err) {
@@ -3062,7 +3512,12 @@ route('POST', '/api/audio-assets/:id/test', 'media:write', async (req, res, para
   try {
     const r = await hub.command(d.sn, 'play-audio', { file: a.file_name, volume: body.volume || 0.7 });
     const data = r.data || {};
-    if (!r.ok || data.ok === false) { audit(session, req, 'audio.test', a.file_name, { device: d.sn, ok: false, code: data.code || r.code }); json(res, 409, { ok: false, code: data.code || r.code || 'audio_error', error: data.error || r.error || '音频播放失败' }); return; }
+    if (!r.ok || data.ok === false) {
+      const failure = deviceFailure(r, '音频播放失败');
+      audit(session, req, 'audio.test', a.file_name, { device: d.sn, ok: false, code: failure.code });
+      json(res, failureHttpStatus(r, failure.code), failure);
+      return;
+    }
     audit(session, req, 'audio.test', a.file_name, { device: d.sn, ok: true });
     json(res, 200, { ok: true, audio: a.title, result: data });
   } catch (err) {
@@ -3306,8 +3761,9 @@ route('POST', '/api/music-tracks/:id/test', 'media:write', async (req, res, para
     const r = await hub.command(d.sn, 'play-audio', { file: m.file_name, volume: body.volume || 0.7 });
     const data = r.data || {};
     if (!r.ok || data.ok === false) {
-      audit(session, req, 'music.test', m.file_name, { device: d.sn, ok: false, code: data.code || r.code });
-      json(res, 409, { ok: false, code: data.code || r.code || 'music_error', error: data.detail || data.error || r.error || '音乐播放失败' });
+      const failure = deviceFailure(r, '音乐播放失败');
+      audit(session, req, 'music.test', m.file_name, { device: d.sn, ok: false, code: failure.code });
+      json(res, failureHttpStatus(r, failure.code), failure);
       return;
     }
     audit(session, req, 'music.test', m.file_name, { device: d.sn, ok: true });
@@ -3353,9 +3809,16 @@ route('POST', '/api/catalog/test', 'hub:test', async (req, res, params, session)
   if (!kind || !body.id) { json(res, 400, { error: 'kind 与 id 必填' }); return; }
   const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(body.deviceId || 1));
   if (!d || !canUseDevice(session.user, d)) { json(res, 404, { error: '设备不存在' }); return; }
+  const health = await deviceHealth(d);
+  const pre = motionPreflight(health, kind === 'expression' ? '表情试播' : '动作试播', d);
+  if (pre) { json(res, pre.status, Object.assign({}, pre.body, { kind, id: body.id })); return; }
+  const healthState = deviceState(health);
   const r = await catalog.test(kind, body.id, d);
-  audit(session, req, 'catalog.test', `${kind}:${body.id}`, { ok: r.ok, latency: r.latencyMs, error: r.error });
-  json(res, r.ok ? 200 : 502, r);
+  const ok = !!(r && r.ok);
+  audit(session, req, 'catalog.test', `${kind}:${body.id}`, { ok, latency: r && r.latencyMs, error: r && r.error });
+  if (ok) { json(res, 200, Object.assign({}, r, { deviceState: healthState })); return; }
+  const failure = deviceFailure({ data: r || {} }, `${kind}试播失败`, { deviceState: healthState });
+  json(res, 409, Object.assign({ kind, id: body.id }, failure));
 });
 
 route('GET', '/api/actions', 'actions:read', async (req, res) => {
@@ -3441,6 +3904,14 @@ route('POST', '/api/actions/:id/test', 'actions:write', async (req, res, params,
   const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(body.deviceId || 1));
   if (!d) { json(res, 404, { error: '设备不存在' }); return; }
   const builtin = a.source_type === 'robot_builtin';
+  if (builtin && !/^[A-Za-z0-9_-]{1,40}$/.test(String(a.action_id || ''))) {
+    json(res, 400, { ok: false, code: 'invalid_action_id', error: '内置动作缺少有效 action_id，不能用中文名称执行', hint: '请重新导入内置动作库后重试', deviceState: undefined });
+    return;
+  }
+  const health = await deviceHealth(d);
+  const pre = motionPreflight(health, '动作试播', d);
+  if (pre) { json(res, pre.status, pre.body); return; }
+  const healthState = deviceState(health);
   let target = d;
   let channel = 'sdk';
   let fallback = null;
@@ -3490,31 +3961,1123 @@ route('POST', '/api/actions/:id/test', 'actions:write', async (req, res, params,
   }
   const data = r.data && typeof r.data === 'object' ? r.data : {};
   const businessOk = r.ok && data.ok !== false;
-  const code = data.code || r.code || (businessOk ? '' : 'action_failed');
-  const error = data.error || r.error || (businessOk ? '' : '动作试播失败');
-  let hint = '';
-  if (!businessOk) {
-    if (/^sdk_/.test(code)) {
-      hint = builtin
-        ? (fallback
-          ? 'Mini SDK 不可用，AIControl 通道试播也未成功。请确认机器人语音服务在线，或启动 PC 助手/伴侣服务。'
-          : 'Mini SDK 未连接，且未配置可用的 AIControl 设备。请确认设备在线，或启动 PC 助手/伴侣服务。')
-        : 'UBX 自定义动作需要 Mini SDK 在线。请在机器人 PC 启动助手/伴侣服务后再试；内置动作可切换 AIControl 设备试播。';
-    } else if (code === 'speak_busy') {
-      hint = '机器人正在播报或执行其他动作，请稍后再试。';
-    } else {
-      hint = error;
-    }
+  const failure = businessOk ? null : deviceFailure(r, '动作试播失败', { deviceState: healthState, channel });
+  if (failure && /^sdk_/.test(String(failure.code))) {
+    failure.hint = builtin
+      ? (fallback
+        ? 'Mini SDK 不可用，AIControl 通道试播也未成功。请确认机器人语音服务在线，或启动 PC 助手/伴侣服务。'
+        : 'Mini SDK 未连接，且未配置可用的 AIControl 设备。请确认设备在线，或启动 PC 助手/伴侣服务。')
+      : 'UBX 自定义动作需要 Mini SDK 在线。请在机器人 PC 启动助手/伴侣服务后再试；内置动作可切换 AIControl 设备试播。';
+    failure.error = `[code ${failure.code}] ${failure.message}（${failure.hint}）`;
+    failure.detail = failure.hint;
   }
+  const code = businessOk ? '' : failure.code;
   const payload = {
-    ok: businessOk, code, error: businessOk ? '' : error, hint,
+    ok: businessOk, code,
+    error: businessOk ? '' : failure.error,
+    message: businessOk ? '' : failure.message,
+    hint: businessOk ? '' : failure.hint,
+    detail: businessOk ? '' : failure.detail,
+    deviceState: healthState,
+    sdk_cmd: businessOk ? data.sdk_cmd : failure.sdk_cmd,
     device: { id: target.id, name: target.name, protocol: target.protocol },
     channel, fallback,
     result: businessOk ? (data.result !== undefined ? data.result : data) : undefined,
     latencyMs: data.latencyMs,
   };
   audit(session, req, 'action.test', a.name, { ok: businessOk, device: d.sn, via: target.sn, source: a.source_type, code, fallback: !!fallback });
-  json(res, businessOk ? 200 : (r.status && r.status >= 400 ? r.status : 502), payload);
+  json(res, businessOk ? 200 : failureHttpStatus(r, code), payload);
+});
+
+/* ---------------- Jobs / P0 agent ---------------- */
+
+function jobDto(row) {
+  if (!row) return null;
+  return Object.assign({}, row, { config: parseJson(row.config_json, {}) });
+}
+
+function jobVersionDto(row) {
+  if (!row) return null;
+  return Object.assign({}, row, {
+    manifest: parseJson(row.manifest_json, {}), tools: parseJson(row.tools_json, []),
+    guards: parseJson(row.guards_json, {}),
+  });
+}
+
+route('GET', '/api/jobs', 'jobs:read', async (req, res) => {
+  const url = new URL(req.url, 'http://local');
+  const status = url.searchParams.get('status') || '';
+  const role = url.searchParams.get('role') || '';
+  let rows = db.all('SELECT * FROM job_definitions ORDER BY id');
+  if (status) rows = rows.filter((x) => x.status === status);
+  if (role) rows = rows.filter((x) => x.role === role);
+  json(res, 200, {
+    ok: true,
+    jobs: rows.map((x) => Object.assign(jobDto(x), {
+      currentVersion: jobVersionDto(db.get('SELECT * FROM job_versions WHERE job_id = ? AND version = ?', x.id, x.current_version || 1)),
+      sessions: db.get('SELECT COUNT(*) n FROM job_sessions WHERE job_id = ?', x.id).n,
+    })),
+  });
+});
+
+route('POST', '/api/jobs', 'jobs:write', async (req, res, params, session) => {
+  const body = await readBody(req);
+  const code = String(body.code || '').trim();
+  const name = String(body.name || '').trim();
+  if (!/^[a-z0-9_\-]{2,40}$/.test(code) || !name) { json(res, 400, { ok: false, error: 'code（小写字母数字下划线）与 name 必填' }); return; }
+  if (db.get('SELECT id FROM job_definitions WHERE code = ?', code)) { json(res, 409, { ok: false, error: '岗位编码已存在' }); return; }
+  const ts = now();
+  const r = db.run('INSERT INTO job_definitions (code,name,role,description,status,current_version,config_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    code, name, String(body.role || 'receptionist'), String(body.description || ''), 'draft', 1, toJson(body.config || {}), ts, ts);
+  const id = Number(r.lastInsertRowid);
+  const manifestJson = body.manifest || {};
+  db.run('INSERT INTO job_versions (job_id,version,manifest_json,prompt,tools_json,guards_json,changelog,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    id, 1, toJson(manifestJson), String(body.prompt || ''), toJson(body.tools || []), toJson(body.guards || {}), 'created', session.user.displayName || 'admin', ts);
+  audit(session, req, 'job.create', code, { id });
+  json(res, 200, { ok: true, job: jobDto(db.get('SELECT * FROM job_definitions WHERE id = ?', id)) });
+});
+
+route('GET', '/api/jobs/:id', 'jobs:read', async (req, res, params) => {
+  const j = db.get('SELECT * FROM job_definitions WHERE id = ?', Number(params.id));
+  if (!j) { json(res, 404, { ok: false, error: '岗位不存在' }); return; }
+  json(res, 200, {
+    ok: true, job: jobDto(j),
+    versions: db.all('SELECT * FROM job_versions WHERE job_id = ? ORDER BY version DESC', j.id).map(jobVersionDto),
+    currentVersion: jobVersionDto(db.get('SELECT * FROM job_versions WHERE job_id = ? AND version = ?', j.id, j.current_version || 1)),
+    sessions: db.all('SELECT * FROM job_sessions WHERE job_id = ? ORDER BY started_at DESC LIMIT 20', j.id).map((s) => jobRuntime.sessionView(s)),
+  });
+});
+
+route('PATCH', '/api/jobs/:id', 'jobs:write', async (req, res, params, session) => {
+  const j = db.get('SELECT * FROM job_definitions WHERE id = ?', Number(params.id));
+  if (!j) { json(res, 404, { ok: false, error: '岗位不存在' }); return; }
+  const body = await readBody(req);
+  db.run('UPDATE job_definitions SET name=?, role=?, description=?, status=?, config_json=?, updated_at=? WHERE id=?',
+    body.name !== undefined ? String(body.name).slice(0, 80) : j.name,
+    body.role !== undefined ? String(body.role).slice(0, 30) : j.role,
+    body.description !== undefined ? String(body.description).slice(0, 1000) : j.description,
+    body.status !== undefined ? String(body.status) : j.status,
+    body.config !== undefined ? toJson(body.config) : j.config_json,
+    now(), j.id);
+  audit(session, req, 'job.update', j.code, { status: body.status });
+  json(res, 200, { ok: true, job: jobDto(db.get('SELECT * FROM job_definitions WHERE id = ?', j.id)) });
+});
+
+route('DELETE', '/api/jobs/:id', 'jobs:write', async (req, res, params, session) => {
+  const j = db.get('SELECT * FROM job_definitions WHERE id = ?', Number(params.id));
+  if (!j) { json(res, 404, { ok: false, error: '岗位不存在' }); return; }
+  db.run("UPDATE job_definitions SET status='offline', updated_at=? WHERE id=?", now(), j.id);
+  audit(session, req, 'job.offline', j.code, {});
+  json(res, 200, { ok: true });
+});
+
+route('POST', '/api/jobs/:id/publish', 'jobs:write', async (req, res, params, session) => {
+  const j = db.get('SELECT * FROM job_definitions WHERE id = ?', Number(params.id));
+  if (!j) { json(res, 404, { ok: false, error: '岗位不存在' }); return; }
+  const body = await readBody(req);
+  const latest = db.get('SELECT * FROM job_versions WHERE job_id = ? ORDER BY version DESC LIMIT 1', j.id);
+  const version = latest ? latest.version + 1 : 1;
+  const manifest = body.manifest || (latest ? parseJson(latest.manifest_json, {}) : {});
+  const ts = now();
+  db.run('INSERT INTO job_versions (job_id,version,manifest_json,prompt,tools_json,guards_json,changelog,created_by,created_at,published_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    j.id, version, toJson(manifest), String(body.prompt || (latest && latest.prompt) || ''), toJson(body.tools || (latest ? parseJson(latest.tools_json, []) : [])),
+    toJson(body.guards || (latest ? parseJson(latest.guards_json, {}) : {})), String(body.changelog || 'publish'), session.user.displayName || 'admin', ts, ts);
+  db.run("UPDATE job_definitions SET status='published', current_version=?, updated_at=? WHERE id=?", version, ts, j.id);
+  audit(session, req, 'job.publish', j.code, { version });
+  json(res, 200, { ok: true, version });
+});
+
+route('GET', '/api/jobs/:id/versions', 'jobs:read', async (req, res, params) => {
+  const j = db.get('SELECT * FROM job_definitions WHERE id = ?', Number(params.id));
+  if (!j) { json(res, 404, { ok: false, error: '岗位不存在' }); return; }
+  json(res, 200, { ok: true, versions: db.all('SELECT * FROM job_versions WHERE job_id = ? ORDER BY version DESC', j.id).map(jobVersionDto) });
+});
+
+route('POST', '/api/jobs/:id/rollback', 'jobs:write', async (req, res, params, session) => {
+  const j = db.get('SELECT * FROM job_definitions WHERE id = ?', Number(params.id));
+  if (!j) { json(res, 404, { ok: false, error: '岗位不存在' }); return; }
+  const body = await readBody(req);
+  const v = db.get('SELECT * FROM job_versions WHERE job_id = ? AND version = ?', j.id, Number(body.version));
+  if (!v) { json(res, 404, { ok: false, error: '版本不存在' }); return; }
+  db.run('UPDATE job_definitions SET current_version=?, updated_at=? WHERE id=?', v.version, now(), j.id);
+  audit(session, req, 'job.rollback', j.code, { version: v.version });
+  json(res, 200, { ok: true, version: v.version });
+});
+
+route('GET', '/api/job-tools', 'jobs:read', async (req, res) => {
+  json(res, 200, { ok: true, tools: db.all('SELECT * FROM job_tools ORDER BY id') });
+});
+
+route('POST', '/api/job-tools', 'jobs:write', async (req, res, params, session) => {
+  const body = await readBody(req);
+  const name = String(body.name || '').trim();
+  if (!/^[a-z0-9_]{2,40}$/.test(name)) { json(res, 400, { ok: false, error: '工具名必须为小写字母数字下划线' }); return; }
+  const ts = now();
+  const cur = db.get('SELECT * FROM job_tools WHERE name = ?', name);
+  if (cur) {
+    db.run('UPDATE job_tools SET kind=?,description=?,input_schema=?,output_schema=?,risk_level=?,requires_approval=?,timeout_ms=?,endpoint=?,enabled=?,updated_at=? WHERE id=?',
+      String(body.kind || cur.kind), String(body.description || cur.description), toJson(body.inputSchema || {}), toJson(body.outputSchema || {}),
+      String(body.riskLevel || cur.risk_level), body.requiresApproval ? 1 : 0, Number(body.timeoutMs) || cur.timeout_ms, String(body.endpoint || cur.endpoint), body.enabled === false ? 0 : 1, ts, cur.id);
+    audit(session, req, 'job.tool.update', name, {});
+    json(res, 200, { ok: true, tool: db.get('SELECT * FROM job_tools WHERE id = ?', cur.id) });
+    return;
+  }
+  const r = db.run('INSERT INTO job_tools (name,kind,description,input_schema,output_schema,risk_level,requires_approval,timeout_ms,idempotent,endpoint,enabled,version,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    name, String(body.kind || 'backend'), String(body.description || ''), toJson(body.inputSchema || {}), toJson(body.outputSchema || {}),
+    String(body.riskLevel || 'low'), body.requiresApproval ? 1 : 0, Number(body.timeoutMs) || 15000, 1, String(body.endpoint || ''), 1, 1, ts, ts);
+  audit(session, req, 'job.tool.create', name, {});
+  json(res, 200, { ok: true, tool: db.get('SELECT * FROM job_tools WHERE id = ?', Number(r.lastInsertRowid)) });
+});
+
+route('PATCH', '/api/job-tools/:id', 'jobs:write', async (req, res, params, session) => {
+  const t = db.get('SELECT * FROM job_tools WHERE id = ?', Number(params.id));
+  if (!t) { json(res, 404, { ok: false, error: '工具不存在' }); return; }
+  const body = await readBody(req);
+  db.run('UPDATE job_tools SET enabled=?, risk_level=?, requires_approval=?, timeout_ms=?, description=?, updated_at=? WHERE id=?',
+    body.enabled === undefined ? t.enabled : (body.enabled ? 1 : 0),
+    body.riskLevel !== undefined ? String(body.riskLevel) : t.risk_level,
+    body.requiresApproval === undefined ? t.requires_approval : (body.requiresApproval ? 1 : 0),
+    body.timeoutMs !== undefined ? Number(body.timeoutMs) : t.timeout_ms,
+    body.description !== undefined ? String(body.description) : t.description, now(), t.id);
+  audit(session, req, 'job.tool.patch', t.name, {});
+  json(res, 200, { ok: true, tool: db.get('SELECT * FROM job_tools WHERE id = ?', t.id) });
+});
+
+route('POST', '/api/job-sessions', 'jobs:run', async (req, res, params, session) => {
+  const body = await readBody(req);
+  const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(body.deviceId));
+  if (!d || !canUseDevice(session.user, d)) { json(res, 404, { ok: false, error: '设备不存在' }); return; }
+  try {
+    const id = jobRuntime.createSession({ jobCode: body.jobCode || 'receptionist', deviceId: d.id, appUserId: body.appUserId || null, params: body.params || {}, goal: body.goal || '' });
+    audit(session, req, 'job.session.start', d.sn, { sessionId: id, jobCode: body.jobCode || 'receptionist', mock: !!(body.params && body.params.mock) });
+    json(res, 200, { ok: true, session: jobRuntime.sessionView(db.get('SELECT * FROM job_sessions WHERE id = ?', id)) });
+  } catch (e) {
+    json(res, e.code === 'job_not_found' || e.code === 'device_not_found' ? 404 : 500, { ok: false, code: e.code || 'job_start_failed', error: e.message });
+  }
+});
+
+route('GET', '/api/job-sessions', 'jobs:read', async (req, res) => {
+  const url = new URL(req.url, 'http://local');
+  const deviceId = Number(url.searchParams.get('deviceId') || 0);
+  const status = url.searchParams.get('status') || '';
+  const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 50));
+  let rows = db.all('SELECT * FROM job_sessions ORDER BY started_at DESC LIMIT ?', limit);
+  if (deviceId) rows = rows.filter((x) => Number(x.device_id) === deviceId);
+  if (status) rows = rows.filter((x) => x.status === status);
+  json(res, 200, { ok: true, sessions: rows.map((s) => jobRuntime.sessionView(s)) });
+});
+
+route('GET', '/api/job-sessions/:id', 'jobs:read', async (req, res, params) => {
+  const s = db.get('SELECT * FROM job_sessions WHERE id = ?', params.id);
+  if (!s) { json(res, 404, { ok: false, error: '会话不存在' }); return; }
+  json(res, 200, { ok: true, session: jobRuntime.sessionView(s) });
+});
+
+route('POST', '/api/job-sessions/:id/pause', 'jobs:run', async (req, res, params, session) => {
+  try { json(res, 200, { ok: true, session: jobRuntime.pause(params.id) }); }
+  catch (e) { json(res, 409, { ok: false, code: e.code || 'pause_failed', error: e.message }); }
+});
+route('POST', '/api/job-sessions/:id/resume', 'jobs:run', async (req, res, params, session) => {
+  try { json(res, 200, { ok: true, session: jobRuntime.resume(params.id) }); }
+  catch (e) { json(res, 409, { ok: false, code: e.code || 'resume_failed', error: e.message }); }
+});
+route('POST', '/api/job-sessions/:id/cancel', 'jobs:run', async (req, res, params, session) => {
+  try { json(res, 200, { ok: true, session: jobRuntime.cancel(params.id) }); }
+  catch (e) { json(res, 409, { ok: false, code: e.code || 'cancel_failed', error: e.message }); }
+});
+
+route('GET', '/api/job-sessions/:id/events', 'jobs:read', async (req, res, params) => {
+  const url = new URL(req.url, 'http://local');
+  const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
+  json(res, 200, { ok: true, events: db.all('SELECT * FROM job_events WHERE session_id = ? AND seq > ? ORDER BY seq', params.id, since).map((e) => Object.assign({}, e, { payload: parseJson(e.payload_json, {}) })) });
+});
+
+route('GET', '/api/job-sessions/:id/artifacts', 'jobs:read', async (req, res, params) => {
+  json(res, 200, { ok: true, artifacts: db.all('SELECT * FROM job_artifacts WHERE session_id = ? ORDER BY created_at DESC', params.id) });
+});
+
+route('GET', '/api/job-artifacts/:id/raw', 'jobs:read', async (req, res, params) => {
+  let hit;
+  try { hit = jobArtifacts.locate(params.id); }
+  catch { hit = null; }
+  if (!hit) { json(res, 404, { ok: false, code: 'artifact_not_found', error: '产物不存在或文件缺失' }); return; }
+  res.writeHead(200, {
+    'Content-Type': hit.mime,
+    'Content-Length': hit.buffer.length,
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Disposition': `inline; filename="${hit.fileName}"`,
+  });
+  res.end(hit.buffer);
+});
+
+route('GET', '/api/job-budget', 'jobs:read', async (req, res) => {
+  const raw = db.kvGet('job.budget', {});
+  json(res, 200, { ok: true, settings: jobBudget.mergeBudgetConfig(raw), raw });
+});
+
+route('PUT', '/api/job-budget', 'jobs:write', async (req, res, params, session) => {
+  const b = await readBody(req);
+  try {
+    const raw = jobBudget.normalizeBudgetObject(b, { strict: true });
+    db.kvSet('job.budget', raw);
+    const settings = jobBudget.mergeBudgetConfig(raw);
+    audit(session, req, 'job.budget.settings', 'defaults', { maxToolCalls: settings.maxToolCalls, maxDurationMs: settings.maxDurationMs, maxCostUnits: settings.maxCostUnits, failureThreshold: settings.failureThreshold, failurePolicy: settings.failurePolicy, visionCostUnits: settings.visionCostUnits });
+    json(res, 200, { ok: true, settings, raw });
+  } catch (e) {
+    json(res, 400, { ok: false, code: e.code || 'invalid_budget', error: e.message });
+  }
+});
+
+route('GET', '/api/job-metrics', 'jobs:read', async (req, res) => {
+  const url = new URL(req.url, 'http://local');
+  const from = Number(url.searchParams.get('from')) || (now() - 24 * 3600 * 1000);
+  const to = Number(url.searchParams.get('to')) || now();
+  const sessions = db.all('SELECT status, COUNT(*) n FROM job_sessions WHERE started_at BETWEEN ? AND ? GROUP BY status', from, to);
+  const tools = db.all('SELECT tool, status, COUNT(*) n, AVG(latency_ms) avgMs FROM job_tool_calls WHERE created_at BETWEEN ? AND ? GROUP BY tool, status', from, to);
+  const pendingApprovals = db.get("SELECT COUNT(*) n FROM job_approvals WHERE status='pending'").n;
+  const round4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+  const pct = (v) => Math.round((Number(v) || 0) * 1000) / 10;
+
+  const jobRows = db.all('SELECT job_id, status, COUNT(*) n FROM job_sessions WHERE started_at BETWEEN ? AND ? GROUP BY job_id, status', from, to);
+  const byJobMap = new Map();
+  for (const j of db.all('SELECT id, code, name FROM job_definitions ORDER BY id')) {
+    byJobMap.set(j.id, { jobId: j.id, code: j.code, name: j.name, sessions: 0, completed: 0, failed: 0 });
+  }
+  for (const row of jobRows) {
+    let item = byJobMap.get(row.job_id);
+    if (!item) {
+      item = { jobId: row.job_id, code: `job_${row.job_id}`, name: `岗位#${row.job_id}`, sessions: 0, completed: 0, failed: 0 };
+      byJobMap.set(row.job_id, item);
+    }
+    item.sessions += row.n;
+    if (row.status === 'completed') item.completed += row.n;
+    else if (row.status === 'failed') item.failed += row.n;
+  }
+  const byJob = [...byJobMap.values()].map((x) => {
+    const rate = x.sessions ? round4(x.completed / x.sessions) : 0;
+    return Object.assign({}, x, { completionRate: rate, completionRatePct: pct(rate) });
+  });
+  const totalSessions = byJob.reduce((n, x) => n + x.sessions, 0);
+  const totalCompleted = byJob.reduce((n, x) => n + x.completed, 0);
+  const totalFailed = byJob.reduce((n, x) => n + x.failed, 0);
+  const completionRate = totalSessions ? round4(totalCompleted / totalSessions) : 0;
+  const totals = {
+    sessions: totalSessions,
+    completed: totalCompleted,
+    failed: totalFailed,
+    completionRate,
+    completionRatePct: pct(completionRate),
+  };
+
+  const sessionDurations = db.all(
+    "SELECT started_at, ended_at FROM job_sessions WHERE started_at BETWEEN ? AND ? AND status = 'completed' AND started_at IS NOT NULL AND ended_at IS NOT NULL AND ended_at >= started_at",
+    from, to
+  );
+  const avgSessionDurationMs = sessionDurations.length
+    ? Math.round(sessionDurations.reduce((s, r) => s + (r.ended_at - r.started_at), 0) / sessionDurations.length)
+    : null;
+
+  const approvalRows = db.all('SELECT status, COUNT(*) n FROM job_approvals WHERE requested_at BETWEEN ? AND ? GROUP BY status', from, to);
+  const approvalCounts = { total: 0, approved: 0, rejected: 0, expired: 0, pending: 0, cancelled: 0, other: 0 };
+  for (const row of approvalRows) {
+    approvalCounts.total += row.n;
+    if (Object.prototype.hasOwnProperty.call(approvalCounts, row.status)) approvalCounts[row.status] += row.n;
+    else approvalCounts.other += row.n;
+  }
+  const approvalDecided = approvalCounts.approved + approvalCounts.rejected + approvalCounts.expired;
+  const approvalRate = approvalDecided ? round4(approvalCounts.approved / approvalDecided) : 0;
+  const approvalWaits = db.all(
+    'SELECT requested_at, decided_at FROM job_approvals WHERE requested_at BETWEEN ? AND ? AND decided_at IS NOT NULL AND requested_at IS NOT NULL AND decided_at >= requested_at',
+    from, to
+  );
+  const approvalAvgWaitMs = approvalWaits.length
+    ? Math.round(approvalWaits.reduce((s, r) => s + (r.decided_at - r.requested_at), 0) / approvalWaits.length)
+    : null;
+  const approvalStats = Object.assign({}, approvalCounts, {
+    decided: approvalDecided,
+    avgWaitMs: approvalAvgWaitMs,
+    rate: approvalRate,
+    ratePct: pct(approvalRate),
+  });
+
+  const toolStats = new Map();
+  for (const row of tools) {
+    let item = toolStats.get(row.tool);
+    if (!item) {
+      item = { tool: row.tool, total: 0, done: 0, failed: 0, denied: 0, other: 0 };
+      toolStats.set(row.tool, item);
+    }
+    item.total += row.n;
+    if (row.status === 'done') item.done += row.n;
+    else if (row.status === 'failed') item.failed += row.n;
+    else if (row.status === 'denied') item.denied += row.n;
+    else item.other += row.n;
+  }
+  const toolErrors = [...toolStats.values()].map((x) => {
+    const rate = x.total ? round4(x.failed / x.total) : 0;
+    return Object.assign({}, x, { errorRate: rate, errorRatePct: pct(rate) });
+  }).sort((a, b) => b.total - a.total || a.tool.localeCompare(b.tool));
+
+  const toDate = new Date(to);
+  const endDay = new Date(toDate.getFullYear(), toDate.getMonth(), toDate.getDate());
+  const startDay = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate() - 6);
+  const dayKey = (ms) => {
+    const d = new Date(Number(ms));
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const trendMap = new Map();
+  const trend = [];
+  for (let i = 0; i < 7; i += 1) {
+    const d = new Date(startDay.getFullYear(), startDay.getMonth(), startDay.getDate() + i);
+    const key = dayKey(d.getTime());
+    const item = { date: key, sessions: 0, completed: 0 };
+    trend.push(item);
+    trendMap.set(key, item);
+  }
+  const trendEnd = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate() + 1).getTime();
+  const trendRows = db.all('SELECT started_at, status FROM job_sessions WHERE started_at >= ? AND started_at < ?', startDay.getTime(), trendEnd);
+  for (const row of trendRows) {
+    const item = trendMap.get(dayKey(row.started_at));
+    if (!item) continue;
+    item.sessions += 1;
+    if (row.status === 'completed') item.completed += 1;
+  }
+
+  const budgetSessions = db.all(
+    `SELECT s.id, s.status, s.started_at, s.ended_at, s.context_json, s.job_id, j.code AS job_code, j.name AS job_name
+     FROM job_sessions s LEFT JOIN job_definitions j ON j.id = s.job_id
+     WHERE s.started_at BETWEEN ? AND ? ORDER BY s.started_at DESC LIMIT 500`,
+    from, to
+  );
+  const budgetRangeIds = new Set(budgetSessions.map((s) => s.id));
+  const budgetToolRows = db.all(
+    'SELECT session_id, tool, status, COUNT(*) n FROM job_tool_calls WHERE created_at BETWEEN ? AND ? GROUP BY session_id, tool, status',
+    from, to
+  );
+  const budgetToolAgg = new Map();
+  const sessionCallCount = new Map();
+  for (const row of budgetToolRows) {
+    if (!budgetRangeIds.has(row.session_id)) continue;
+    sessionCallCount.set(row.session_id, (sessionCallCount.get(row.session_id) || 0) + row.n);
+    let ti = budgetToolAgg.get(row.tool);
+    if (!ti) {
+      ti = { tool: row.tool, calls: 0, failed: 0, estimatedCostUnits: null, costCalls: 0 };
+      budgetToolAgg.set(row.tool, ti);
+    }
+    ti.calls += row.n;
+    if (row.status === 'failed') ti.failed += row.n;
+  }
+  const budgetTotals = {
+    sessions: budgetSessions.length,
+    sessionsWithBudget: 0,
+    toolCalls: 0,
+    costUnits: null,
+    costKnownSessions: 0,
+    avgCostUnits: null,
+    budgetExceeded: 0,
+    durationExceeded: 0,
+    circuitBreakerTrips: 0,
+    avgToolCallUtilization: null,
+    avgCostUtilization: null,
+    avgDurationUtilization: null,
+    avgWallDurationMs: null,
+    avgActiveDurationMs: null,
+  };
+  const utilTool = [];
+  const utilCost = [];
+  const utilDuration = [];
+  const wallDurations = [];
+  const activeDurations = [];
+  let costSum = 0;
+  const budgetBySession = [];
+  const utilOf = (used, limit) => {
+    if (used === null || used === undefined || limit === null || limit === undefined) return null;
+    const u = Number(used); const l = Number(limit);
+    if (!Number.isFinite(u) || !Number.isFinite(l) || l <= 0) return null;
+    return round4(u / l);
+  };
+  for (const s of budgetSessions) {
+    const ctx = parseJson(s.context_json, {});
+    const b = ctx.budget && typeof ctx.budget === 'object' ? ctx.budget : null;
+    const cfg = b && b.config && typeof b.config === 'object' ? b.config : null;
+    const actualCalls = sessionCallCount.get(s.id) || 0;
+    const toolCalls = b && Number.isFinite(Number(b.toolCallsUsed)) ? Number(b.toolCallsUsed) : actualCalls;
+    const costUnits = b && b.costUnitsUsed !== undefined && Number.isFinite(Number(b.costUnitsUsed)) ? Number(b.costUnitsUsed) : null;
+    const maxToolCalls = cfg && Number.isFinite(Number(cfg.maxToolCalls)) ? Number(cfg.maxToolCalls) : null;
+    const maxCostUnits = cfg && Number.isFinite(Number(cfg.maxCostUnits)) ? Number(cfg.maxCostUnits) : null;
+    const maxDurationMs = cfg && Number.isFinite(Number(cfg.maxDurationMs)) ? Number(cfg.maxDurationMs) : null;
+    const started = Number(s.started_at) || null;
+    const ended = Number(s.ended_at) || null;
+    const wallDurationMs = started ? Math.max(0, (ended || now()) - started) : null;
+    const timing = ctx.timing && typeof ctx.timing === 'object' ? ctx.timing : null;
+    let activeDurationMs = wallDurationMs;
+    if (timing && (Number.isFinite(Number(timing.activeMs)) || Number(timing.activeStartedAt) > 0)) {
+      const base = Math.max(0, Number(timing.activeMs) || 0);
+      const startedAtNum = Number(timing.activeStartedAt);
+      const openAt = Number.isFinite(startedAtNum) && startedAtNum > 0 ? startedAtNum : null;
+      const endAt = ended || now();
+      activeDurationMs = Math.round((base + (openAt ? Math.max(0, endAt - openAt) : 0)) * 1000) / 1000;
+    }
+    const item = {
+      sessionId: s.id,
+      jobId: s.job_id,
+      jobCode: s.job_code || '',
+      jobName: s.job_name || '',
+      status: s.status,
+      toolCalls,
+      actualToolCalls: actualCalls,
+      maxToolCalls,
+      toolCallUtilization: utilOf(toolCalls, maxToolCalls),
+      costUnits,
+      maxCostUnits,
+      costUtilization: utilOf(costUnits, maxCostUnits),
+      durationMs: wallDurationMs,
+      wallDurationMs,
+      activeDurationMs,
+      maxDurationMs,
+      durationUtilization: utilOf(activeDurationMs, maxDurationMs),
+      wallDurationUtilization: utilOf(wallDurationMs, maxDurationMs),
+      consecutiveFailures: b ? Number(b.consecutiveFailures) || 0 : 0,
+      totalFailures: b ? Number(b.totalFailures) || 0 : 0,
+      circuitBreakerTrips: b ? Number(b.circuitBreakerTrips) || 0 : 0,
+      circuitOpen: !!(b && b.circuit && b.circuit.open),
+      budgetExceeded: !!(b && b.exceeded === 'budget_exceeded'),
+      durationExceeded: !!(b && b.exceeded === 'duration_exceeded'),
+      failureThreshold: cfg && Number.isFinite(Number(cfg.failureThreshold)) ? Number(cfg.failureThreshold) : null,
+      failurePolicy: cfg ? cfg.failurePolicy : null,
+    };
+    budgetBySession.push(item);
+    budgetTotals.toolCalls += toolCalls;
+    if (b) budgetTotals.sessionsWithBudget += 1;
+    if (costUnits !== null) { costSum += costUnits; budgetTotals.costKnownSessions += 1; }
+    if (item.budgetExceeded) budgetTotals.budgetExceeded += 1;
+    if (item.durationExceeded) budgetTotals.durationExceeded += 1;
+    budgetTotals.circuitBreakerTrips += item.circuitBreakerTrips;
+    if (item.toolCallUtilization !== null) utilTool.push(item.toolCallUtilization);
+    if (item.costUtilization !== null) utilCost.push(item.costUtilization);
+    if (item.durationUtilization !== null) utilDuration.push(item.durationUtilization);
+    if (wallDurationMs !== null) wallDurations.push(wallDurationMs);
+    if (activeDurationMs !== null) activeDurations.push(activeDurationMs);
+    if (b && b.costByTool && typeof b.costByTool === 'object') {
+      for (const [toolName, tc] of Object.entries(b.costByTool)) {
+        let ti = budgetToolAgg.get(toolName);
+        if (!ti) { ti = { tool: toolName, calls: 0, failed: 0, estimatedCostUnits: null, costCalls: 0 }; budgetToolAgg.set(toolName, ti); }
+        const tcCost = Number(tc && tc.costUnits) || 0;
+        const tcCalls = Number(tc && tc.calls) || 0;
+        ti.estimatedCostUnits = (ti.estimatedCostUnits === null ? 0 : ti.estimatedCostUnits) + tcCost;
+        ti.costCalls += tcCalls;
+      }
+    }
+  }
+  const avgOf = (arr) => (arr.length ? round4(arr.reduce((a, b) => a + b, 0) / arr.length) : null);
+  if (budgetTotals.costKnownSessions > 0) {
+    budgetTotals.costUnits = Math.round(costSum * 1000) / 1000;
+    budgetTotals.avgCostUnits = round4(costSum / budgetTotals.costKnownSessions);
+  }
+  budgetTotals.avgToolCallUtilization = avgOf(utilTool);
+  budgetTotals.avgCostUtilization = avgOf(utilCost);
+  budgetTotals.avgDurationUtilization = avgOf(utilDuration);
+  budgetTotals.avgWallDurationMs = wallDurations.length ? Math.round(wallDurations.reduce((a, b) => a + b, 0) / wallDurations.length) : null;
+  budgetTotals.avgActiveDurationMs = activeDurations.length ? Math.round(activeDurations.reduce((a, b) => a + b, 0) / activeDurations.length) : null;
+  const budgetByTool = [...budgetToolAgg.values()].map((t) => ({
+    tool: t.tool, calls: t.calls, failed: t.failed,
+    estimatedCostUnits: t.estimatedCostUnits,
+    avgCostUnitsPerCall: t.estimatedCostUnits !== null && t.costCalls > 0 ? Math.round((t.estimatedCostUnits / t.costCalls) * 1000) / 1000 : null,
+  })).sort((a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool));
+  const budget = { totals: budgetTotals, bySession: budgetBySession, byTool: budgetByTool };
+
+  json(res, 200, {
+    ok: true, from, to, sessions, tools, pendingApprovals,
+    totals, byJob, avgSessionDurationMs,
+    approvalStats, approvalAvgWaitMs, approvalRate, approvalRatePct: pct(approvalRate),
+    toolErrors, trend, budget,
+  });
+});
+
+route('GET', '/api/job-approvals', 'approvals:read', async (req, res) => {
+  const url = new URL(req.url, 'http://local');
+  const status = url.searchParams.get('status') || '';
+  let rows = db.all('SELECT * FROM job_approvals ORDER BY requested_at DESC LIMIT 200');
+  if (status) rows = rows.filter((x) => x.status === status);
+  json(res, 200, { ok: true, approvals: rows });
+});
+
+route('POST', '/api/job-approvals/:id/decide', 'approvals:write', async (req, res, params, session) => {
+  const body = await readBody(req);
+  const decision = String(body.decision || '');
+  if (!['approved', 'rejected'].includes(decision)) { json(res, 400, { ok: false, error: 'decision 必须为 approved/rejected' }); return; }
+  try {
+    const row = jobRuntime.decideApproval(params.id, decision, body.note || '', `admin:${session.user.id}`);
+    audit(session, req, `job.approval.${decision}`, params.id, { note: body.note || '' });
+    json(res, 200, { ok: true, approval: row });
+  } catch (e) {
+    json(res, 409, { ok: false, code: e.code || 'approval_failed', error: e.message });
+  }
+});
+
+route('GET', '/api/job-zones', 'jobs:read', async (req, res) => {
+  const url = new URL(req.url, 'http://local');
+  const deviceId = Number(url.searchParams.get('deviceId') || 0);
+  let rows = db.all('SELECT * FROM job_zones ORDER BY id');
+  if (deviceId) rows = rows.filter((x) => Number(x.device_id) === deviceId);
+  json(res, 200, { ok: true, zones: rows.map((z) => Object.assign({}, z, { polygon: parseJson(z.polygon_json, {}), config: parseJson(z.config_json, {}) })) });
+});
+
+route('POST', '/api/job-zones', 'jobs:write', async (req, res, params, session) => {
+  const b = await readBody(req);
+  if (!String(b.name || '').trim()) { json(res, 400, { ok: false, error: 'name 必填' }); return; }
+  const id = crypto.randomUUID();
+  const ts = now();
+  db.run('INSERT INTO job_zones (id,device_id,name,kind,polygon_json,config_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+    id, b.deviceId ? Number(b.deviceId) : null, String(b.name).slice(0, 80), String(b.kind || 'station'), toJson(b.polygon || {}), toJson(b.config || {}), ts, ts);
+  audit(session, req, 'job.zone.create', id, { name: b.name });
+  json(res, 200, { ok: true, id });
+});
+
+route('PATCH', '/api/job-zones/:id', 'jobs:write', async (req, res, params, session) => {
+  const z = db.get('SELECT * FROM job_zones WHERE id = ?', params.id);
+  if (!z) { json(res, 404, { ok: false, error: '区域不存在' }); return; }
+  const b = await readBody(req);
+  db.run('UPDATE job_zones SET name=?, kind=?, polygon_json=?, config_json=?, updated_at=? WHERE id=?',
+    b.name !== undefined ? String(b.name) : z.name, b.kind !== undefined ? String(b.kind) : z.kind,
+    b.polygon !== undefined ? toJson(b.polygon) : z.polygon_json, b.config !== undefined ? toJson(b.config) : z.config_json, now(), z.id);
+  audit(session, req, 'job.zone.update', z.id, {});
+  json(res, 200, { ok: true });
+});
+
+route('DELETE', '/api/job-zones/:id', 'jobs:write', async (req, res, params, session) => {
+  db.run('DELETE FROM job_waypoints WHERE zone_id = ?', params.id);
+  const n = db.run('DELETE FROM job_zones WHERE id = ?', params.id).changes;
+  audit(session, req, 'job.zone.delete', params.id, { changes: n });
+  json(res, 200, { ok: true, deleted: n });
+});
+
+route('GET', '/api/job-waypoints', 'jobs:read', async (req, res) => {
+  const url = new URL(req.url, 'http://local');
+  const zoneId = url.searchParams.get('zoneId') || '';
+  const rows = zoneId ? db.all('SELECT * FROM job_waypoints WHERE zone_id = ? ORDER BY order_no', zoneId) : db.all('SELECT * FROM job_waypoints ORDER BY zone_id, order_no');
+  json(res, 200, { ok: true, waypoints: rows.map((w) => Object.assign({}, w, { meta: parseJson(w.meta_json, {}) })) });
+});
+
+route('POST', '/api/job-waypoints', 'jobs:write', async (req, res, params, session) => {
+  const b = await readBody(req);
+  if (!String(b.name || '').trim()) { json(res, 400, { ok: false, error: 'name 必填' }); return; }
+  const id = crypto.randomUUID();
+  db.run('INSERT INTO job_waypoints (id,zone_id,name,order_no,x,y,heading,marker,meta_json) VALUES (?,?,?,?,?,?,?,?,?)',
+    id, b.zoneId || null, String(b.name).slice(0, 80), Number(b.orderNo) || 0, Number(b.x) || 0, Number(b.y) || 0, Number(b.heading) || 0, String(b.marker || ''), toJson(b.meta || {}));
+  audit(session, req, 'job.waypoint.create', id, { name: b.name });
+  json(res, 200, { ok: true, id });
+});
+
+route('PATCH', '/api/job-waypoints/:id', 'jobs:write', async (req, res, params, session) => {
+  const w = db.get('SELECT * FROM job_waypoints WHERE id = ?', params.id);
+  if (!w) { json(res, 404, { ok: false, error: '点位不存在' }); return; }
+  const b = await readBody(req);
+  db.run('UPDATE job_waypoints SET name=?, order_no=?, x=?, y=?, heading=?, marker=?, meta_json=? WHERE id=?',
+    b.name !== undefined ? String(b.name) : w.name, b.orderNo !== undefined ? Number(b.orderNo) : w.order_no,
+    b.x !== undefined ? Number(b.x) : w.x, b.y !== undefined ? Number(b.y) : w.y, b.heading !== undefined ? Number(b.heading) : w.heading,
+    b.marker !== undefined ? String(b.marker) : w.marker, b.meta !== undefined ? toJson(b.meta) : w.meta_json, w.id);
+  audit(session, req, 'job.waypoint.update', w.id, {});
+  json(res, 200, { ok: true });
+});
+
+route('DELETE', '/api/job-waypoints/:id', 'jobs:write', async (req, res, params, session) => {
+  const n = db.run('DELETE FROM job_waypoints WHERE id = ?', params.id).changes;
+  audit(session, req, 'job.waypoint.delete', params.id, { changes: n });
+  json(res, 200, { ok: true, deleted: n });
+});
+
+function shiftRotationInput(b) {
+  if (!b || typeof b !== 'object') return null;
+  if (b.rotation === null) return { clear: true };
+  const out = {};
+  let touched = false;
+  if (b.rotation && typeof b.rotation === 'object') {
+    if (b.rotation.jobCodes !== undefined) { out.jobCodes = b.rotation.jobCodes; touched = true; }
+    if (b.rotation.mode !== undefined) { out.mode = b.rotation.mode; touched = true; }
+  }
+  if (b.rotationJobCodes !== undefined) { out.jobCodes = b.rotationJobCodes; touched = true; }
+  if (b.rotationMode !== undefined) { out.mode = b.rotationMode; touched = true; }
+  return touched ? out : null;
+}
+
+function applyShiftRotation(shiftId, input) {
+  if (!input) return null;
+  if (input.clear) return jobScheduler.setShiftRotation(shiftId, { jobCodes: [] });
+  if (input.jobCodes !== undefined && (!Array.isArray(input.jobCodes) || input.jobCodes.some((x) => typeof x !== 'string'))) {
+    throw Object.assign(new Error('rotationJobCodes 必须为字符串数组'), { code: 'invalid_rotation' });
+  }
+  if (input.mode !== undefined && !['sequence', 'date'].includes(input.mode)) {
+    throw Object.assign(new Error('rotationMode 必须为 sequence 或 date'), { code: 'invalid_rotation' });
+  }
+  const cur = jobScheduler.getShiftRotation(shiftId);
+  return jobScheduler.setShiftRotation(shiftId, {
+    jobCodes: input.jobCodes !== undefined ? input.jobCodes : cur.jobCodes,
+    mode: input.mode !== undefined ? input.mode : cur.mode,
+  });
+}
+
+route('GET', '/api/job-shifts', 'jobs:read', async (req, res) => {
+  json(res, 200, {
+    ok: true,
+    shifts: db.all('SELECT * FROM job_shifts ORDER BY created_at DESC').map((s) => Object.assign({}, s, {
+      params: parseJson(s.params_json, {}), rotation: jobScheduler.getShiftRotation(s.id),
+    })),
+  });
+});
+
+route('POST', '/api/job-shifts', 'shifts:write', async (req, res, params, session) => {
+  const b = await readBody(req);
+  const job = db.get('SELECT * FROM job_definitions WHERE id = ?', Number(b.jobId));
+  const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(b.deviceId));
+  if (!job || !d) { json(res, 404, { ok: false, error: '岗位或设备不存在' }); return; }
+  const id = crypto.randomUUID();
+  const ts = now();
+  db.run('INSERT INTO job_shifts (id,job_id,device_id,name,cron,timezone,enabled,params_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    id, job.id, d.id, String(b.name || '班次').slice(0, 80), String(b.cron || ''), String(b.timezone || 'Asia/Shanghai'), b.enabled ? 1 : 0, toJson(b.params || {}), ts, ts);
+  let rotation = null;
+  try {
+    rotation = applyShiftRotation(id, shiftRotationInput(b));
+  } catch (e) {
+    db.run('DELETE FROM job_shifts WHERE id = ?', id);
+    json(res, 400, { ok: false, code: e.code || 'invalid_rotation', error: e.message });
+    return;
+  }
+  try { jobScheduler.recomputeShift(id, ts); } catch { /* scheduler must not break CRUD */ }
+  audit(session, req, 'job.shift.create', id, { job: job.code, device: d.sn, rotation: rotation || undefined });
+  json(res, 200, { ok: true, id, rotation });
+});
+
+route('PATCH', '/api/job-shifts/:id', 'shifts:write', async (req, res, params, session) => {
+  const s = db.get('SELECT * FROM job_shifts WHERE id = ?', params.id);
+  if (!s) { json(res, 404, { ok: false, error: '班次不存在' }); return; }
+  const b = await readBody(req);
+  db.run('UPDATE job_shifts SET name=?, cron=?, timezone=?, enabled=?, params_json=?, updated_at=? WHERE id=?',
+    b.name !== undefined ? String(b.name) : s.name, b.cron !== undefined ? String(b.cron) : s.cron,
+    b.timezone !== undefined ? String(b.timezone) : s.timezone, b.enabled === undefined ? s.enabled : (b.enabled ? 1 : 0),
+    b.params !== undefined ? toJson(b.params) : s.params_json, now(), s.id);
+  let rotation = null;
+  try {
+    rotation = applyShiftRotation(s.id, shiftRotationInput(b));
+  } catch (e) {
+    json(res, 400, { ok: false, code: e.code || 'invalid_rotation', error: e.message });
+    return;
+  }
+  if (b.enabled !== undefined || b.cron !== undefined || b.timezone !== undefined) {
+    try { jobScheduler.recomputeShift(s.id, now()); } catch { /* scheduler must not break CRUD */ }
+  }
+  audit(session, req, 'job.shift.update', s.id, { enabled: b.enabled, rotation: rotation || undefined });
+  json(res, 200, { ok: true, rotation: rotation || jobScheduler.getShiftRotation(s.id) });
+});
+
+route('DELETE', '/api/job-shifts/:id', 'shifts:write', async (req, res, params, session) => {
+  const n = db.run('DELETE FROM job_shifts WHERE id = ?', params.id).changes;
+  db.run('DELETE FROM job_shift_rotations WHERE shift_id = ?', params.id);
+  audit(session, req, 'job.shift.delete', params.id, { changes: n });
+  json(res, 200, { ok: true, deleted: n });
+});
+
+route('GET', '/api/job-calendar', 'jobs:read', async (req, res) => {
+  const items = jobScheduler.listBlockedDates();
+  json(res, 200, { ok: true, blockedDates: items.map((x) => x.date), items });
+});
+
+route('PUT', '/api/job-calendar', 'shifts:write', async (req, res, params, session) => {
+  const b = await readBody(req);
+  const input = b.items !== undefined ? b.items : (b.dates !== undefined ? b.dates : (b.blockedDates !== undefined ? b.blockedDates : []));
+  if (!Array.isArray(input)) { json(res, 400, { ok: false, code: 'invalid_date', error: 'dates/items 必须为数组' }); return; }
+  let items;
+  try { items = jobScheduler.replaceBlockedDates(input); }
+  catch (e) { json(res, 400, { ok: false, code: e.code || 'invalid_date', error: e.message }); return; }
+  audit(session, req, 'job.calendar.update', 'blocked_dates', { dates: items.map((x) => x.date) });
+  json(res, 200, { ok: true, blockedDates: items.map((x) => x.date), items });
+});
+
+route('GET', '/api/job-event-triggers', 'jobs:read', async (req, res) => {
+  json(res, 200, { ok: true, triggers: jobScheduler.listEventTriggers() });
+});
+
+route('POST', '/api/job-event-triggers', 'shifts:write', async (req, res, params, session) => {
+  const b = await readBody(req);
+  try {
+    let jobId = b.jobId;
+    if (b.jobCode && jobId === undefined) {
+      const job = db.get('SELECT id FROM job_definitions WHERE code = ?', String(b.jobCode));
+      if (!job) { json(res, 400, { ok: false, code: 'job_not_found', error: '岗位不存在' }); return; }
+      jobId = job.id;
+    }
+    const rule = jobScheduler.createEventTrigger({
+      name: b.name, eventCode: b.eventCode || b.event, jobId,
+      deviceId: b.deviceId, deviceSn: b.deviceSn,
+      params: b.params, cooldownMs: b.cooldownMs, enabled: b.enabled,
+    });
+    audit(session, req, 'job.event_trigger.create', rule.id, { eventCode: rule.event_code, jobCode: rule.jobCode, deviceId: rule.device_id, cooldownMs: rule.cooldown_ms });
+    json(res, 200, { ok: true, trigger: rule });
+  } catch (e) {
+    json(res, e.code === 'job_not_found' || e.code === 'device_not_found' ? 404 : 400, { ok: false, code: e.code || 'create_failed', error: e.message });
+  }
+});
+
+route('PATCH', '/api/job-event-triggers/:id', 'shifts:write', async (req, res, params, session) => {
+  const b = await readBody(req);
+  try {
+    const patch = {};
+    for (const k of ['name', 'eventCode', 'jobId', 'jobCode', 'deviceId', 'deviceSn', 'params', 'cooldownMs', 'enabled']) {
+      if (b[k] !== undefined) patch[k] = b[k];
+    }
+    const rule = jobScheduler.updateEventTrigger(params.id, patch);
+    if (!rule) { json(res, 404, { ok: false, code: 'trigger_not_found', error: '事件触发规则不存在' }); return; }
+    audit(session, req, 'job.event_trigger.update', rule.id, { eventCode: rule.event_code, enabled: rule.enabled, cooldownMs: rule.cooldown_ms });
+    json(res, 200, { ok: true, trigger: rule });
+  } catch (e) {
+    json(res, e.code === 'job_not_found' || e.code === 'device_not_found' ? 404 : 400, { ok: false, code: e.code || 'update_failed', error: e.message });
+  }
+});
+
+route('DELETE', '/api/job-event-triggers/:id', 'shifts:write', async (req, res, params, session) => {
+  const n = jobScheduler.deleteEventTrigger(params.id);
+  audit(session, req, 'job.event_trigger.delete', params.id, { changes: n });
+  json(res, 200, { ok: true, deleted: n });
+});
+
+route('POST', '/api/job-events/trigger', 'jobs:run', async (req, res, params, session) => {
+  const b = await readBody(req);
+  const result = jobScheduler.triggerEvent({
+    eventCode: b.eventCode || b.event || b.code,
+    deviceId: b.deviceId, deviceSn: b.deviceSn, payload: b.payload || {},
+    at: b.at, source: b.source ? `admin:${b.source}` : 'admin',
+  });
+  audit(session, req, 'job.event_trigger.api', result.eventCode || '', {
+    matched: result.matched, triggered: result.triggered.length, skipped: result.skipped.length, errors: result.errors.length,
+  });
+  json(res, result.ok ? 200 : 400, result);
+});
+
+route('GET', '/api/vision/path-health', 'vision:read', async (req, res) => {
+  const url = new URL(req.url, 'http://local');
+  const device = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(url.searchParams.get('deviceId') || 1))
+    || db.get('SELECT * FROM devices WHERE deleted = 0 ORDER BY id LIMIT 1');
+  const [visionHealth, hubHealth] = await Promise.all([
+    jobVision.health(db).catch((e) => ({ ok: false, error: e.message })),
+    hub.health().catch((e) => ({ ok: false, error: e.message })),
+  ]);
+  let companion = { ok: false, error: '设备不存在' };
+  if (device) {
+    const r = await companionDirect.call(device, '/api/health', {}, 5000).catch((e) => ({ ok: false, data: { error: e.message } }));
+    const d = (r && r.data) || {};
+    companion = r && r.ok && d.ok !== false
+      ? {
+          ok: true, via: 'companion-http',
+          charging: !!d.charging, battery: d.battery, motionAllowed: d.motionAllowed,
+          privacy: d.privacy, voicePaused: !!d.voicePaused, speaking: !!d.speaking,
+          frameEndpointExpected: '/api/vision/frame',
+        }
+      : { ok: false, error: d.message || d.error || 'Companion 不可达' };
+  }
+  const notes = [];
+  if (!visionHealth.ok) notes.push('视觉服务不可用：检查 vision endpoint 与 yunbanzhang-vision.service');
+  if (!companion.ok) notes.push('Companion 8081 不可达：检查公网 127.0.0.1:8081 反向隧道（frp/ssh -R）');
+  if (!hubHealth.ok) notes.push('Hub 8802 不可达');
+  json(res, 200, {
+    ok: !!(visionHealth.ok && companion.ok && hubHealth.ok),
+    deviceId: device ? device.id : null,
+    vision: { ok: !!visionHealth.ok, endpoint: jobVision.endpoint(db), status: visionHealth.status || '', error: visionHealth.error || '' },
+    companion,
+    hub: { ok: !!hubHealth.ok, error: hubHealth.error || '' },
+    notes,
+  });
+});
+
+function visionSettingsView(raw) {
+  const v = raw && typeof raw === 'object' ? raw : {};
+  const labels = Array.isArray(v.labels)
+    ? [...new Set(v.labels.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 64)))].slice(0, 64)
+    : [];
+  const confNum = Number(v.conf);
+  const conf = Number.isFinite(confNum) ? Math.max(0.05, Math.min(0.95, confNum)) : 0.35;
+  const hfovNum = Number(v.hfovDeg);
+  const hfovDeg = Number.isFinite(hfovNum) ? Math.max(1, Math.min(180, hfovNum)) : 60;
+  const trackIouNum = Number(v.trackIouThreshold);
+  const trackIouThreshold = Number.isFinite(trackIouNum) ? Math.max(0, Math.min(1, trackIouNum)) : 0.3;
+  const trackTtlNum = Number(v.trackTtlMs);
+  const trackTtlMs = Number.isFinite(trackTtlNum) ? Math.round(Math.max(100, Math.min(600000, trackTtlNum))) : 30000;
+  const cameraWidthNum = Number(v.cameraWidth);
+  const cameraWidth = Number.isFinite(cameraWidthNum) ? Math.round(Math.max(160, Math.min(8192, cameraWidthNum))) : 640;
+  const cameraHeightNum = Number(v.cameraHeight);
+  const cameraHeight = Number.isFinite(cameraHeightNum) ? Math.round(Math.max(120, Math.min(8192, cameraHeightNum))) : 480;
+  const focalNum = Number(v.focalLengthPx);
+  const focalLengthPx = Number.isFinite(focalNum) ? Math.max(0, Math.min(20000, focalNum)) : 0;
+  const activeModelId = v.activeModelId !== undefined && v.activeModelId !== null && Number.isFinite(Number(v.activeModelId)) ? Number(v.activeModelId) : null;
+  return {
+    endpoint: String(v.endpoint || '').trim().replace(/\/+$/, ''),
+    conf, labels, hfovDeg, trackIouThreshold, trackTtlMs,
+    cameraWidth, cameraHeight, focalLengthPx,
+    activeModelId,
+    activeModelName: String(v.activeModelName || ''),
+    activeModelVersion: String(v.activeModelVersion || ''),
+    modelPath: String(v.modelPath || ''),
+    classesFile: String(v.classesFile || ''),
+  };
+}
+
+route('GET', '/api/vision/settings', 'vision:read', async (req, res) => {
+  json(res, 200, { ok: true, settings: visionSettingsView(db.kvGet('vision', {})), health: await jobVision.health(db) });
+});
+
+route('POST', '/api/vision/settings', 'vision:read', async (req, res, params, session) => {
+  const b = await readBody(req);
+  const rawCur = db.kvGet('vision', {}) || {};
+  const cur = visionSettingsView(rawCur);
+  const endpoint = b.endpoint !== undefined ? String(b.endpoint || '').trim().replace(/\/+$/, '') : cur.endpoint;
+  if (endpoint && !/^https?:\/\//.test(endpoint)) { json(res, 400, { ok: false, error: 'endpoint 必须以 http(s):// 开头' }); return; }
+  let conf = cur.conf;
+  if (b.conf !== undefined) {
+    const n = Number(b.conf);
+    if (!Number.isFinite(n)) { json(res, 400, { ok: false, error: 'conf 必须为数字' }); return; }
+    conf = Math.max(0.05, Math.min(0.95, n));
+  }
+  let labels = cur.labels;
+  if (b.labels !== undefined) {
+    if (!Array.isArray(b.labels) || b.labels.some((x) => typeof x !== 'string')) {
+      json(res, 400, { ok: false, error: 'labels 必须为字符串数组' });
+      return;
+    }
+    const cleaned = [...new Set(b.labels.map((x) => x.trim()).filter(Boolean).map((x) => x.slice(0, 64)))];
+    if (cleaned.length > 64) { json(res, 400, { ok: false, error: 'labels 最多 64 个' }); return; }
+    labels = cleaned;
+  }
+  let hfovDeg = cur.hfovDeg;
+  if (b.hfovDeg !== undefined) {
+    const n = Number(b.hfovDeg);
+    if (!Number.isFinite(n) || n < 1 || n > 180) { json(res, 400, { ok: false, error: 'hfovDeg 必须为 1–180 的数字' }); return; }
+    hfovDeg = n;
+  }
+  let trackIouThreshold = cur.trackIouThreshold;
+  if (b.trackIouThreshold !== undefined) {
+    const n = Number(b.trackIouThreshold);
+    if (!Number.isFinite(n) || n < 0 || n > 1) { json(res, 400, { ok: false, error: 'trackIouThreshold 必须为 0–1 的数字' }); return; }
+    trackIouThreshold = n;
+  }
+  let trackTtlMs = cur.trackTtlMs;
+  if (b.trackTtlMs !== undefined) {
+    const n = Number(b.trackTtlMs);
+    if (!Number.isFinite(n) || n < 100 || n > 600000) { json(res, 400, { ok: false, error: 'trackTtlMs 必须为 100–600000 的毫秒数' }); return; }
+    trackTtlMs = Math.round(n);
+  }
+  let cameraWidth = cur.cameraWidth;
+  if (b.cameraWidth !== undefined) {
+    const n = Number(b.cameraWidth);
+    if (!Number.isFinite(n) || n < 160 || n > 8192) { json(res, 400, { ok: false, error: 'cameraWidth 必须为 160–8192 的数值' }); return; }
+    cameraWidth = Math.round(n);
+  }
+  let cameraHeight = cur.cameraHeight;
+  if (b.cameraHeight !== undefined) {
+    const n = Number(b.cameraHeight);
+    if (!Number.isFinite(n) || n < 120 || n > 8192) { json(res, 400, { ok: false, error: 'cameraHeight 必须为 120–8192 的数值' }); return; }
+    cameraHeight = Math.round(n);
+  }
+  let focalLengthPx = cur.focalLengthPx;
+  if (b.focalLengthPx !== undefined) {
+    const n = Number(b.focalLengthPx);
+    if (!Number.isFinite(n) || n < 0 || n > 20000) { json(res, 400, { ok: false, error: 'focalLengthPx 必须为 0–20000 的数值' }); return; }
+    focalLengthPx = Math.round(n * 100) / 100;
+  }
+  const settings = Object.assign({}, rawCur, {
+    endpoint, conf, labels, hfovDeg, trackIouThreshold, trackTtlMs,
+    cameraWidth, cameraHeight, focalLengthPx,
+  });
+  db.kvSet('vision', settings);
+  const ts = now();
+  const defaultRow = visionRegistry.ensureDefaultModel(db, settings);
+  const activeRow = settings.activeModelId ? db.get('SELECT * FROM vision_models WHERE id = ?', Number(settings.activeModelId)) : null;
+  const target = activeRow || defaultRow;
+  db.run('UPDATE vision_models SET status=?, updated_at=? WHERE id <> ?', 'disabled', ts, target.id);
+  db.run('UPDATE vision_models SET endpoint=?, status=?, updated_at=? WHERE id=?', endpoint, endpoint ? 'active' : 'disabled', ts, target.id);
+  audit(session, req, 'vision.settings', endpoint || 'disabled', {
+    conf: settings.conf, labels: settings.labels,
+    hfovDeg: settings.hfovDeg, trackIouThreshold: settings.trackIouThreshold, trackTtlMs: settings.trackTtlMs,
+    cameraWidth: settings.cameraWidth, cameraHeight: settings.cameraHeight, focalLengthPx: settings.focalLengthPx,
+    activeModelId: target.id,
+  });
+  json(res, 200, { ok: true, settings: visionSettingsView(settings), health: await jobVision.health(db) });
+});
+
+route('GET', '/api/vision/models', 'vision:read', async (req, res) => {
+  const settingsRaw = db.kvGet('vision', {});
+  const settings = visionSettingsView(settingsRaw);
+  visionRegistry.ensureDefaultModel(db, settings);
+  const models = db.all('SELECT * FROM vision_models ORDER BY id').map(visionRegistry.modelView);
+  const active = models.find((m) => settings.activeModelId && m.id === settings.activeModelId)
+    || models.find((m) => m.status === 'active') || null;
+  json(res, 200, {
+    ok: true, models, activeModel: active, activeModelId: active ? active.id : null,
+    endpoint: settings.endpoint || jobVision.endpoint(db), health: await jobVision.health(db),
+  });
+});
+
+route('POST', '/api/vision/models', 'vision:read', async (req, res, params, session) => {
+  const b = await readBody(req);
+  try {
+    const name = String(b.name || '').trim();
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(name)) { json(res, 400, { ok: false, code: 'invalid_name', error: 'name 必须为 1–64 位字母数字._-' }); return; }
+    if (db.get('SELECT id FROM vision_models WHERE name = ?', name)) { json(res, 409, { ok: false, code: 'model_exists', error: '模型名称已存在' }); return; }
+    const modelAbs = visionRegistry.resolveLocalFile(b.modelPath !== undefined ? b.modelPath : b.model_path, ['.onnx'], '模型');
+    const classesFileRaw = b.classesFile !== undefined ? b.classesFile : b.classes_file;
+    let classesAbs = '';
+    let classes = null;
+    if (classesFileRaw !== undefined && String(classesFileRaw || '').trim()) {
+      classesAbs = visionRegistry.resolveLocalFile(classesFileRaw, ['.json'], 'classes');
+      classes = visionRegistry.parseClassesFile(classesAbs);
+    } else if (b.classes !== undefined) {
+      classes = visionRegistry.normalizeClasses(b.classes);
+    } else {
+      json(res, 400, { ok: false, code: 'classes_required', error: '必须提供 classesFile 或 classes' });
+      return;
+    }
+    const settings = visionSettingsView(db.kvGet('vision', {}));
+    let endpoint = b.endpoint !== undefined ? String(b.endpoint || '').trim().replace(/\/+$/, '') : settings.endpoint;
+    if (endpoint && !/^https?:\/\//.test(endpoint)) { json(res, 400, { ok: false, code: 'invalid_endpoint', error: 'endpoint 必须以 http(s):// 开头' }); return; }
+    const ts = now();
+    const r = db.run(
+      'INSERT INTO vision_models (name,version,classes_json,endpoint,status,model_path,classes_file,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      name, String(b.version || '').slice(0, 32), toJson(classes), endpoint, 'disabled', modelAbs, classesAbs, ts, ts
+    );
+    const row = db.get('SELECT * FROM vision_models WHERE id = ?', Number(r.lastInsertRowid));
+    audit(session, req, 'vision.model.register', String(row.id), { name, version: row.version, modelPath: modelAbs, classesFile: classesAbs, classesCount: classes.length });
+    json(res, 200, { ok: true, model: visionRegistry.modelView(row) });
+  } catch (e) {
+    json(res, e.code === 'invalid_classes' || e.code === 'invalid_path' ? 400 : (e.code === 'file_not_found' || e.code === 'invalid_extension' ? 400 : 500), { ok: false, code: e.code || 'register_failed', error: e.message });
+  }
+});
+
+route('POST', '/api/vision/models/:id/activate', 'vision:read', async (req, res, params, session) => {
+  const row = db.get('SELECT * FROM vision_models WHERE id = ?', Number(params.id));
+  if (!row) { json(res, 404, { ok: false, code: 'model_not_found', error: '模型不存在' }); return; }
+  const settingsRaw = db.kvGet('vision', {}) || {};
+  const settings = visionSettingsView(settingsRaw);
+  const endpoint = String(row.endpoint || settings.endpoint || '').trim().replace(/\/+$/, '');
+  if (!endpoint) { json(res, 400, { ok: false, code: 'vision_endpoint_missing', error: '视觉服务 endpoint 未配置' }); return; }
+  let modelAbs = '';
+  let classesAbs = '';
+  let classes = [];
+  try {
+    const rawModel = row.model_path || (row.name === 'yolov8n' ? visionRegistry.DEFAULT_MODEL_PATH : '');
+    modelAbs = visionRegistry.resolveLocalFile(rawModel, ['.onnx'], '模型');
+    classes = visionRegistry.parseClassesJson(row.classes_json || '[]');
+    if (row.classes_file) {
+      classesAbs = visionRegistry.resolveLocalFile(row.classes_file, ['.json'], 'classes');
+      classes = visionRegistry.parseClassesFile(classesAbs);
+    }
+    if (!classes.length) throw Object.assign(new Error('模型 classes 为空'), { code: 'invalid_classes' });
+  } catch (e) {
+    audit(session, req, 'vision.model.activate', String(row.id), { ok: false, code: e.code || 'invalid_model', error: e.message });
+    json(res, 400, { ok: false, code: e.code || 'invalid_model', error: e.message });
+    return;
+  }
+  const payload = Object.assign({ modelPath: modelAbs }, classesAbs ? { classesFile: classesAbs, classes } : { classes });
+  let switchRes = null;
+  let switchData = null;
+  try {
+    const r = await fetch(`${endpoint}/model/switch`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(20000),
+    });
+    switchRes = r;
+    switchData = await r.json().catch(() => null);
+    if (!r.ok || !switchData || switchData.ok === false) {
+      const code = (switchData && switchData.code) || (r.ok ? 'model_switch_failed' : `vision_http_${r.status}`);
+      const error = (switchData && switchData.error) || `视觉服务切换失败 HTTP ${r.status}`;
+      audit(session, req, 'vision.model.activate', String(row.id), { ok: false, name: row.name, code, error, modelPath: modelAbs });
+      json(res, 400, { ok: false, code, error, rollback: true, serviceActive: switchData && switchData.active ? switchData.active : null });
+      return;
+    }
+  } catch (e) {
+    const code = e.name === 'AbortError' ? 'vision_switch_timeout' : 'vision_service_unreachable';
+    audit(session, req, 'vision.model.activate', String(row.id), { ok: false, name: row.name, code, error: e.message, modelPath: modelAbs });
+    json(res, 502, { ok: false, code, error: `视觉服务切换失败：${e.message}`, rollback: true });
+    return;
+  }
+  const ts = now();
+  const nextRaw = Object.assign({}, settingsRaw, {
+    endpoint,
+    activeModelId: row.id, activeModelName: row.name, activeModelVersion: row.version || '',
+    modelPath: modelAbs, classesFile: classesAbs,
+  });
+  db.kvSet('vision', nextRaw);
+  db.run('UPDATE vision_models SET status=?, updated_at=? WHERE id <> ?', 'disabled', ts, row.id);
+  db.run('UPDATE vision_models SET endpoint=?, status=?, updated_at=? WHERE id=?', endpoint, 'active', ts, row.id);
+  const updated = db.get('SELECT * FROM vision_models WHERE id = ?', row.id);
+  audit(session, req, 'vision.model.activate', String(row.id), {
+    ok: true, name: row.name, version: row.version || '', modelPath: modelAbs, classesFile: classesAbs,
+    classesCount: classes.length, classesSource: switchData.model && switchData.model.classesSource,
+    previous: switchData.previous || null, switchedAt: switchData.model && switchData.model.switchedAt,
+  });
+  json(res, 200, {
+    ok: true, model: visionRegistry.modelView(updated),
+    settings: visionSettingsView(nextRaw),
+    service: switchData.model || null,
+    health: await jobVision.health(db),
+  });
+});
+
+route('POST', '/api/vision/models/:id/disable', 'vision:read', async (req, res, params, session) => {
+  const idRaw = String(params.id || '');
+  if (!/^[1-9]\d*$/.test(idRaw)) { json(res, 400, { ok: false, code: 'invalid_model_id', error: '模型 id 必须为正整数' }); return; }
+  const row = db.get('SELECT * FROM vision_models WHERE id = ?', Number(idRaw));
+  if (!row) { json(res, 404, { ok: false, code: 'model_not_found', error: '模型不存在' }); return; }
+  if (row.name === 'yolov8n') {
+    audit(session, req, 'vision.model.disable', String(row.id), { ok: false, name: row.name, code: 'default_model_protected' });
+    json(res, 409, { ok: false, code: 'default_model_protected', error: '默认模型 yolov8n 不可停用' });
+    return;
+  }
+  const settings = visionSettingsView(db.kvGet('vision', {}));
+  if (row.status === 'active' || Number(settings.activeModelId) === row.id) {
+    audit(session, req, 'vision.model.disable', String(row.id), { ok: false, name: row.name, code: 'model_active' });
+    json(res, 409, { ok: false, code: 'model_active', error: '当前激活模型不可停用，请先切回默认模型或其他模型' });
+    return;
+  }
+  const changed = row.status !== 'disabled' || row.endpoint;
+  const ts = now();
+  db.run("UPDATE vision_models SET status='disabled', endpoint='', updated_at=? WHERE id=?", ts, row.id);
+  const updated = db.get('SELECT * FROM vision_models WHERE id = ?', row.id);
+  audit(session, req, 'vision.model.disable', String(row.id), { ok: true, name: row.name, version: row.version || '', modelPath: row.model_path || '', classesCount: visionRegistry.modelView(row).classesCount, changed: !!changed });
+  json(res, 200, { ok: true, changed: !!changed, model: visionRegistry.modelView(updated), fileKept: true });
+});
+
+route('DELETE', '/api/vision/models/:id', 'vision:read', async (req, res, params, session) => {
+  const idRaw = String(params.id || '');
+  if (!/^[1-9]\d*$/.test(idRaw)) { json(res, 400, { ok: false, code: 'invalid_model_id', error: '模型 id 必须为正整数' }); return; }
+  const row = db.get('SELECT * FROM vision_models WHERE id = ?', Number(idRaw));
+  if (!row) { json(res, 404, { ok: false, code: 'model_not_found', error: '模型不存在' }); return; }
+  if (row.name === 'yolov8n') {
+    audit(session, req, 'vision.model.delete', String(row.id), { ok: false, name: row.name, code: 'default_model_protected' });
+    json(res, 409, { ok: false, code: 'default_model_protected', error: '默认模型 yolov8n 不可删除' });
+    return;
+  }
+  const settings = visionSettingsView(db.kvGet('vision', {}));
+  if (row.status === 'active' || Number(settings.activeModelId) === row.id) {
+    audit(session, req, 'vision.model.delete', String(row.id), { ok: false, name: row.name, code: 'model_active' });
+    json(res, 409, { ok: false, code: 'model_active', error: '当前激活模型不可删除，请先切回默认模型或其他模型' });
+    return;
+  }
+  const deleted = db.run('DELETE FROM vision_models WHERE id = ?', row.id);
+  audit(session, req, 'vision.model.delete', String(row.id), {
+    ok: true, name: row.name, version: row.version || '', modelPath: row.model_path || '', classesFile: row.classes_file || '',
+    classesCount: visionRegistry.modelView(row).classesCount, fileKept: true,
+  });
+  json(res, 200, { ok: true, deleted: Number(deleted.changes), modelId: row.id, name: row.name, fileKept: true, modelPath: row.model_path || '' });
+});
+
+route('POST', '/api/vision/detect', 'vision:read', async (req, res, params, session) => {
+  const b = await readBody(req);
+  try {
+    const out = await jobVision.detect(db, { imageBase64: b.imageBase64, labels: b.labels, conf: b.conf });
+    audit(session, req, 'vision.detect', 'manual', { detections: (out.detections || []).length });
+    json(res, 200, Object.assign({ ok: true }, out));
+  } catch (e) {
+    json(res, 503, { ok: false, code: e.code || 'vision_unavailable', error: e.message });
+  }
 });
 
 /* ---------------- Face profiles ---------------- */
@@ -3533,6 +5096,7 @@ route('POST', '/api/faces', 'faces:write', async (req, res, params, session) => 
       body.consented ? 1 : 0, String(body.status || 'active'), String(body.notes || ''), now());
     audit(session, req, 'face.create', person, { consented: !!body.consented });
     await syncHub(session, req, 'face.create', person);
+    faceCache.invalidate();
     json(res, 200, { ok: true, id: Number(r.lastInsertRowid) });
   } catch {
     json(res, 409, { error: '当事人标识已存在' });
@@ -3551,6 +5115,7 @@ route('PATCH', '/api/faces/:id', 'faces:write', async (req, res, params, session
     body.notes !== undefined ? String(body.notes) : f.notes, f.id);
   audit(session, req, 'face.update', f.person_key, body);
   await syncHub(session, req, 'face.update', f.person_key);
+  faceCache.invalidate();
   json(res, 200, { ok: true });
 });
 
@@ -3560,6 +5125,7 @@ route('DELETE', '/api/faces/:id', 'faces:write', async (req, res, params, sessio
   db.run('DELETE FROM face_profiles WHERE id = ?', f.id);
   audit(session, req, 'face.delete', f.person_key, {});
   await syncHub(session, req, 'face.delete', f.person_key);
+  faceCache.invalidate();
   json(res, 200, { ok: true });
 });
 
@@ -3728,9 +5294,12 @@ route('GET', '/api/reviews/stats', 'reviews:read', async (req, res, params, sess
 /* ---------------- Communication ---------------- */
 
 function callRuleDto(r) {
+  const rawContacts = parseJson(r.emergency_contacts, []);
+  const normalized = telephonySvc.normalizeEmergencyContacts(Array.isArray(rawContacts) ? rawContacts : []);
+  const emergencyContacts = normalized.ok ? normalized.contacts : (Array.isArray(rawContacts) ? rawContacts : []);
   return {
     deviceId: r.device_id, deviceName: r.device_name || null,
-    emergencyContacts: parseJson(r.emergency_contacts, []),
+    emergencyContacts,
     whitelist: parseJson(r.whitelist, []), blacklist: parseJson(r.blacklist, []),
     autoAnswer: !!r.auto_answer, silenceMinutes: r.silence_minutes,
     silenceEnabled: !!r.silence_enabled, updatedAt: r.updated_at,
@@ -3744,6 +5313,9 @@ function callDto(c) {
     type: c.type, status: c.status, durationSec: c.duration_sec, mos: c.mos,
     packetLoss: c.packet_loss, jitterMs: c.jitter_ms,
     startedAt: c.started_at, endedAt: c.ended_at, source: c.source, callId: c.call_id, createdAt: c.created_at,
+    mode: c.mode || 'human', trigger: c.trigger || null, emergency: !!c.emergency,
+    summary: c.summary || '', aiSpoken: !!c.ai_spoken, alertId: c.alert_id || null,
+    contactPriority: c.contact_priority || 0,
   };
 }
 
@@ -3753,7 +5325,7 @@ route('GET', '/api/call-rules', 'calls:read', async (req, res, params, session) 
   const rows = deviceId
     ? db.all(`SELECT r.*, d.name AS device_name FROM call_rules r JOIN devices d ON d.id = r.device_id WHERE r.device_id = ?${scope}`, Number(deviceId))
     : db.all(`SELECT r.*, d.name AS device_name FROM call_rules r JOIN devices d ON d.id = r.device_id WHERE d.deleted = 0${scope}`);
-  json(res, 200, { rules: rows.map(callRuleDto), telephony: db.kvGet('telephony', { mode: 'none', gatewayUrl: '', token: '' }) });
+  json(res, 200, { rules: rows.map(callRuleDto), telephony: telephonySvc.safeSettings(), agentStatus: telephonySvc.getAgentStatus(), emergencySettings: telephonySvc.emergencySettings() });
 });
 
 route('POST', '/api/call-rules', 'calls:write', async (req, res, params, session) => {
@@ -3761,7 +5333,12 @@ route('POST', '/api/call-rules', 'calls:write', async (req, res, params, session
   const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(body.deviceId));
   if (!d || !canUseDevice(session.user, d)) { json(res, 404, { error: '设备不存在' }); return; }
   const cur = db.get('SELECT * FROM call_rules WHERE device_id = ?', d.id);
-  const contacts = Array.isArray(body.emergencyContacts) ? body.emergencyContacts : parseJson(cur && cur.emergency_contacts, []);
+  let contacts = parseJson(cur && cur.emergency_contacts, []);
+  if (body.emergencyContacts !== undefined) {
+    const norm = telephonySvc.normalizeEmergencyContacts(body.emergencyContacts);
+    if (!norm.ok) { json(res, norm.status || 400, { ok: false, code: norm.code, error: norm.error }); return; }
+    contacts = norm.contacts;
+  }
   const whitelist = Array.isArray(body.whitelist) ? body.whitelist : parseJson(cur && cur.whitelist, []);
   const blacklist = Array.isArray(body.blacklist) ? body.blacklist : parseJson(cur && cur.blacklist, []);
   db.run(`INSERT INTO call_rules (device_id, emergency_contacts, whitelist, blacklist, auto_answer, silence_minutes, silence_enabled, created_at, updated_at)
@@ -3773,6 +5350,99 @@ route('POST', '/api/call-rules', 'calls:write', async (req, res, params, session
     body.autoAnswer === false ? 0 : 1, clampInt(body.silenceMinutes, 0, 1440, 0),
     body.silenceEnabled ? 1 : 0, now(), now());
   audit(session, req, 'call.rules.update', d.sn, { contacts: contacts.length, whitelist: whitelist.length, blacklist: blacklist.length, silenceMinutes: body.silenceMinutes });
+  json(res, 200, { ok: true, emergencyContacts: contacts });
+});
+
+route('GET', '/api/calls/emergency-contacts', 'calls:read', async (req, res, params, session) => {
+  const deviceId = Number(req.query.get('deviceId') || 0);
+  if (!deviceId) { json(res, 400, { ok: false, code: 'device_required', error: 'deviceId 必填' }); return; }
+  const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', deviceId);
+  if (!d || !canUseDevice(session.user, d)) { json(res, 404, { ok: false, code: 'device_not_found', error: '设备不存在' }); return; }
+  const contacts = telephonySvc.emergencyContacts(deviceId, { enabledOnly: false });
+  json(res, 200, { ok: true, deviceId, contacts });
+});
+
+route('PUT', '/api/calls/emergency-contacts', 'calls:write', async (req, res, params, session) => {
+  const body = await readBody(req);
+  const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(body.deviceId));
+  if (!d || !canUseDevice(session.user, d)) { json(res, 404, { ok: false, code: 'device_not_found', error: '设备不存在' }); return; }
+  const out = telephonySvc.saveEmergencyContacts(d.id, body.contacts);
+  if (!out.ok) { json(res, out.status || 400, { ok: false, code: out.code, error: out.error }); return; }
+  audit(session, req, 'call.emergency_contacts.update', d.sn, {
+    count: out.contacts.length,
+    contacts: out.contacts.map((c) => ({ name: c.name, priority: c.priority, enabled: c.enabled })),
+  });
+  json(res, 200, { ok: true, deviceId: d.id, contacts: out.contacts });
+});
+
+route('GET', '/api/calls/emergency-settings', 'calls:read', async (req, res) => {
+  json(res, 200, { ok: true, settings: telephonySvc.emergencySettings(), defaults: telephonySvc.EMERGENCY_DEFAULTS });
+});
+
+route('PUT', '/api/calls/emergency-settings', 'calls:write', async (req, res, params, session) => {
+  const body = await readBody(req);
+  const patch = body && body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings) ? body.settings : body;
+  const before = telephonySvc.emergencySettings();
+  const out = telephonySvc.updateEmergencySettings(patch);
+  if (!out.ok) { json(res, out.status || 400, { ok: false, code: out.code, error: out.error }); return; }
+  audit(session, req, 'call.emergency_settings.update', 'call.emergency', { before, after: out.settings, changed: out.changed });
+  json(res, 200, { ok: true, settings: out.settings, changed: out.changed });
+});
+
+route('GET', '/api/call-contacts', 'calls:read', async (req, res, params, session) => {
+  const url = new URL(req.url, 'http://local');
+  const deviceId = Number(url.searchParams.get('deviceId') || 0);
+  if (deviceId) {
+    const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', deviceId);
+    if (!d || !canUseDevice(session.user, d)) { json(res, 404, { ok: false, error: '设备不存在' }); return; }
+    json(res, 200, { ok: true, contacts: telephonySvc.listContacts(deviceId) });
+    return;
+  }
+  const devices = db.all('SELECT * FROM devices WHERE deleted = 0').filter((d) => canUseDevice(session.user, d));
+  const contacts = devices.flatMap((d) => telephonySvc.listContacts(d.id).map((c) => ({ ...c, deviceName: d.name })));
+  json(res, 200, { ok: true, contacts });
+});
+
+route('POST', '/api/call-contacts', 'calls:write', async (req, res, params, session) => {
+  const body = await readBody(req);
+  const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(body.deviceId));
+  if (!d || !canUseDevice(session.user, d)) { json(res, 404, { ok: false, code: 'device_not_found', error: '设备不存在' }); return; }
+  const out = telephonySvc.createContact(d.id, body || {});
+  if (!out.ok) { json(res, out.status || 400, { ok: false, code: out.code, error: out.error }); return; }
+  audit(session, req, 'call.contact.create', d.sn, { id: out.contact.id, name: out.contact.name, number: out.contact.number, relation: out.contact.relation, enabled: out.contact.enabled });
+  json(res, 200, { ok: true, contact: out.contact });
+});
+
+route('POST', '/api/call-contacts/import', 'calls:write', async (req, res, params, session) => {
+  const body = await readBody(req);
+  const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(body.deviceId));
+  if (!d || !canUseDevice(session.user, d)) { json(res, 404, { ok: false, code: 'device_not_found', error: '设备不存在' }); return; }
+  const out = telephonySvc.importContactsFromRules(d.id);
+  if (!out.ok) { json(res, out.status || 400, { ok: false, code: out.code, error: out.error }); return; }
+  audit(session, req, 'call.contacts.import', d.sn, { imported: out.imported, skipped: out.skipped, total: out.total });
+  json(res, 200, { ok: true, imported: out.imported, skipped: out.skipped, total: out.total, contacts: out.contacts });
+});
+
+route('PATCH', '/api/call-contacts/:id', 'calls:write', async (req, res, params, session) => {
+  const row = db.get('SELECT * FROM call_contacts WHERE id = ?', Number(params.id));
+  if (!row) { json(res, 404, { ok: false, code: 'contact_not_found', error: '联系人不存在' }); return; }
+  const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', row.device_id);
+  if (!d || !canUseDevice(session.user, d)) { json(res, 404, { ok: false, code: 'contact_not_found', error: '联系人不存在' }); return; }
+  const body = await readBody(req);
+  const out = telephonySvc.updateContact(row.id, body || {});
+  if (!out.ok) { json(res, out.status || 400, { ok: false, code: out.code, error: out.error }); return; }
+  audit(session, req, 'call.contact.update', d.sn, { id: out.contact.id, name: out.contact.name, number: out.contact.number, relation: out.contact.relation, enabled: out.contact.enabled });
+  json(res, 200, { ok: true, contact: out.contact });
+});
+
+route('DELETE', '/api/call-contacts/:id', 'calls:write', async (req, res, params, session) => {
+  const row = db.get('SELECT * FROM call_contacts WHERE id = ?', Number(params.id));
+  if (!row) { json(res, 404, { ok: false, code: 'contact_not_found', error: '联系人不存在' }); return; }
+  const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', row.device_id);
+  if (!d || !canUseDevice(session.user, d)) { json(res, 404, { ok: false, code: 'contact_not_found', error: '联系人不存在' }); return; }
+  const out = telephonySvc.deleteContact(row.id);
+  if (!out.ok) { json(res, out.status || 400, { ok: false, code: out.code, error: out.error }); return; }
+  audit(session, req, 'call.contact.delete', d.sn, { id: row.id, name: row.name, number: row.number });
   json(res, 200, { ok: true });
 });
 
@@ -3812,6 +5482,52 @@ route('POST', '/api/calls', 'calls:write', async (req, res, params, session) => 
   json(res, 200, { ok: true, id: Number(r.lastInsertRowid) });
 });
 
+function agentAuthFail(res, auth) {
+  json(res, 401, { ok: false, error: 'unauthorized', code: (auth && auth.code) || 'unauthorized' });
+}
+
+function auditDetailText(v) {
+  if (v === undefined || v === null) return '';
+  return String(typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 300);
+}
+
+route('POST', '/api/telephony-agent/heartbeat', null, async (req, res) => {
+  const auth = telephonySvc.verifyAgent(req);
+  if (!auth.ok) { agentAuthFail(res, auth); return; }
+  const body = await readBody(req);
+  const out = telephonySvc.heartbeat(body || {});
+  if (!out.ok) { json(res, out.status || 400, { ok: false, code: out.code, error: out.error }); return; }
+  json(res, 200, { ok: true, serverTime: out.serverTime, pendingJobs: out.pendingJobs });
+});
+
+route('POST', '/api/telephony-agent/claim', null, async (req, res) => {
+  const auth = telephonySvc.verifyAgent(req);
+  if (!auth.ok) { agentAuthFail(res, auth); return; }
+  const body = await readBody(req);
+  const out = telephonySvc.claimJobs(body && body.agentId, body && body.limit === undefined ? 1 : body.limit);
+  if (!out.ok) { json(res, out.status || 400, { ok: false, code: out.code, error: out.error }); return; }
+  json(res, 200, { ok: true, jobs: out.jobs, ...(out.reclaimed ? { reclaimed: out.reclaimed } : {}) });
+});
+
+route('POST', '/api/telephony-agent/events', null, async (req, res) => {
+  const auth = telephonySvc.verifyAgent(req);
+  if (!auth.ok) { agentAuthFail(res, auth); return; }
+  const body = await readBody(req);
+  const out = telephonySvc.recordAgentEvent(body || {});
+  if (!out.ok) { json(res, out.status || 400, { ok: false, code: out.code, error: out.error }); return; }
+  audit(null, req, 'call.agent.event', out.callId, {
+    id: out.id, agentId: out.agentId, event: out.event, status: out.status,
+    durationSec: out.durationSec, mos: out.mos, packetLoss: out.packetLoss, jitterMs: out.jitterMs,
+    detail: auditDetailText(body && body.detail),
+  });
+  json(res, 200, { ok: true, callId: out.callId, id: out.id, event: out.event, status: out.status, durationSec: out.durationSec, mos: out.mos });
+});
+
+route('GET', '/api/calls/agent-status', 'calls:read', async (req, res) => {
+  const agent = telephonySvc.getAgentStatus();
+  json(res, 200, { ok: true, telephony: telephonySvc.safeSettings(), agent, pendingJobs: agent.pendingJobs });
+});
+
 route('POST', '/api/calls/dial', 'calls:dial', async (req, res, params, session) => {
   const body = await readBody(req);
   const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', Number(body.deviceId));
@@ -3819,25 +5535,48 @@ route('POST', '/api/calls/dial', 'calls:dial', async (req, res, params, session)
   const number = String(body.number || '').trim();
   if (!/^[0-9+\-\s]{3,24}$/.test(number)) { json(res, 400, { error: '号码格式不合法' }); return; }
   const type = body.type === 'voip' ? 'voip' : '4g';
-  const rule = db.get('SELECT * FROM call_rules WHERE device_id = ?', d.id);
-  const blacklist = parseJson(rule && rule.blacklist, []);
-  const whitelist = parseJson(rule && rule.whitelist, []);
-  const contacts = parseJson(rule && rule.emergency_contacts, []).map((c) => c.number).filter(Boolean);
-  if (blacklist.includes(number)) { json(res, 403, { error: '号码在黑名单中，已拒绝' }); return; }
-  const allowed = new Set([...whitelist, ...contacts]);
-  if (allowed.size && !allowed.has(number)) { json(res, 403, { error: '号码不在白名单/紧急联系人中，已拒绝' }); return; }
+  const policy = telephonySvc.callPolicy(d.id, number);
+  if (!policy.allowed) { json(res, 403, { error: policy.reason, code: policy.code }); return; }
   if (type === 'voip') {
     audit(session, req, 'call.dial.blocked', d.sn, { type, reason: 'voip_unavailable' });
     json(res, 501, { error: 'VoIP 媒体服务未接入', code: 'voip_unavailable', hint: '当前 M3 只做配置与记录；接入媒体服务后再开放 VoIP 拨号。' });
     return;
   }
-  const telephony = db.kvGet('telephony', { mode: 'none', gatewayUrl: '', token: '' });
-  if (!telephony || telephony.mode !== 'gateway' || !telephony.gatewayUrl) {
+  const telephony = telephonySvc.rawSettings();
+  if (!telephony || telephony.mode === 'none') {
     audit(session, req, 'call.dial.blocked', d.sn, { type, reason: 'telephony_unavailable' });
-    json(res, 501, { error: '4G 电话网关未配置', code: 'telephony_unavailable', hint: 'Alpha Mini SDK 未暴露电话栈；请在系统设置配置电话网关后重试。' });
+    json(res, 501, { error: '4G 电话网关未配置', code: 'telephony_unavailable', hint: '请在系统设置选择电话网关（gateway）或本地电话 Agent（agent）并配置后重试。' });
     return;
   }
-  const callId = `C-${Date.now().toString(36).toUpperCase()}`;
+  const callId = `C-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  if (telephony.mode === 'agent') {
+    const agent = telephonySvc.getAgentStatus();
+    const warning = !telephony.agentToken ? 'agent_token_missing' : (!agent.online ? 'telephony_agent_offline' : '');
+    const hint = warning === 'agent_token_missing'
+      ? '请先在通信与告警页面生成 Agent Token 并启动本地电话 Agent'
+      : (warning === 'telephony_agent_offline' ? '电话 Agent 当前离线，任务已入队，待 Agent 上线后自动领取执行' : '');
+    const r = db.run(
+      'INSERT INTO call_records (device_id, direction, peer_number, type, status, source, call_id, started_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      d.id, 'outbound', number, type, 'queued', 'agent', callId, now(), now()
+    );
+    const id = Number(r.lastInsertRowid);
+    const job = telephonySvc.enqueueJob({ callId, deviceId: d.id, action: 'dial', number });
+    audit(session, req, 'call.dial', d.sn, {
+      number, type, callId, mode: 'agent', queued: true, jobId: job.id,
+      agentOnline: agent.online, agentId: agent.agentId || '', warning: warning || '',
+    });
+    json(res, 200, {
+      ok: true, callId, id, mode: 'agent', queued: true, status: 'queued',
+      jobId: job.id, agentOnline: agent.online,
+      ...(warning ? { warning, hint } : {}),
+    });
+    return;
+  }
+  if (telephony.mode !== 'gateway' || !telephony.gatewayUrl) {
+    audit(session, req, 'call.dial.blocked', d.sn, { type, reason: 'telephony_unavailable' });
+    json(res, 501, { error: '4G 电话网关未配置', code: 'telephony_unavailable', hint: '请在系统设置选择电话网关（gateway）或本地电话 Agent（agent）并配置后重试。' });
+    return;
+  }
   try {
     const gw = await fetch(telephony.gatewayUrl, {
       method: 'POST',
@@ -3849,12 +5588,68 @@ route('POST', '/api/calls/dial', 'calls:dial', async (req, res, params, session)
     if (!gw.ok) throw new Error(`网关 HTTP ${gw.status}: ${text.slice(0, 160)}`);
     const r = db.run('INSERT INTO call_records (device_id, direction, peer_number, type, status, source, call_id, started_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
       d.id, 'outbound', number, type, 'dialing', 'gateway', callId, now(), now());
-    audit(session, req, 'call.dial', d.sn, { number, type, callId, gateway: telephony.gatewayUrl });
-    json(res, 200, { ok: true, callId, id: Number(r.lastInsertRowid), gateway: text.slice(0, 200) });
+    audit(session, req, 'call.dial', d.sn, { number, type, callId, mode: 'gateway', gateway: telephony.gatewayUrl });
+    json(res, 200, { ok: true, callId, id: Number(r.lastInsertRowid), mode: 'gateway', gateway: text.slice(0, 200) });
   } catch (e) {
     audit(session, req, 'call.dial.failed', d.sn, { number, type, error: e.message });
     json(res, 502, { error: `电话网关调用失败：${e.message}` });
   }
+});
+
+route('POST', '/api/calls/:id/hangup', 'calls:dial', async (req, res, params, session) => {
+  const call = telephonySvc.findCall(params.id);
+  if (!call) { json(res, 404, { ok: false, code: 'call_not_found', error: '通话记录不存在' }); return; }
+  if (call.device_id) {
+    const d = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', call.device_id);
+    if (d && !canUseDevice(session.user, d)) { json(res, 404, { ok: false, code: 'call_not_found', error: '通话记录不存在' }); return; }
+  }
+  const callId = call.call_id || String(call.id);
+  const telephony = telephonySvc.rawSettings();
+  if (['ended', 'failed', 'rejected', 'cancelled'].includes(String(call.status || ''))) {
+    audit(session, req, 'call.hangup', callId, { id: call.id, mode: telephony.mode, alreadyEnded: true, status: call.status });
+    json(res, 200, { ok: true, callId, id: call.id, mode: telephony.mode, queued: false, alreadyEnded: true, status: call.status });
+    return;
+  }
+  if (telephony.mode === 'agent') {
+    db.run("UPDATE call_records SET status='ending' WHERE id = ? AND status NOT IN ('ended','failed','rejected')", call.id);
+    const job = telephonySvc.enqueueJob({ callId, deviceId: call.device_id, action: 'hangup', number: call.peer_number || '' });
+    const agent = telephonySvc.getAgentStatus();
+    const warning = !telephony.agentToken ? 'agent_token_missing' : (!agent.online ? 'telephony_agent_offline' : '');
+    const hint = warning === 'agent_token_missing'
+      ? '请先生成 Agent Token 并启动本地电话 Agent'
+      : (warning === 'telephony_agent_offline' ? '电话 Agent 当前离线，挂断任务已入队，待 Agent 上线后执行' : '');
+    audit(session, req, 'call.hangup', callId, {
+      id: call.id, mode: 'agent', queued: true, jobId: job.id,
+      agentOnline: agent.online, warning: warning || '',
+    });
+    json(res, 200, {
+      ok: true, callId, id: call.id, mode: 'agent', queued: true, jobId: job.id,
+      status: 'ending', agentOnline: agent.online, ...(warning ? { warning, hint } : {}),
+    });
+    return;
+  }
+  if (telephony.mode === 'gateway') {
+    db.run("UPDATE call_records SET status='ended', ended_at=? WHERE id = ?", now(), call.id);
+    audit(session, req, 'call.hangup', callId, { id: call.id, mode: 'gateway', markedEnded: true });
+    json(res, 200, { ok: true, callId, id: call.id, mode: 'gateway', queued: false, status: 'ended', ended: true });
+    return;
+  }
+  audit(session, req, 'call.hangup.blocked', callId, { id: call.id, reason: 'telephony_unavailable' });
+  json(res, 501, { ok: false, error: '4G 电话网关未配置', code: 'telephony_unavailable', hint: '请先配置电话网关或本地电话 Agent。' });
+});
+
+route('POST', '/api/calls/:id/gateway-event', null, async (req, res, params) => {
+  const auth = telephonySvc.verifyGateway(req);
+  if (!auth.ok) { agentAuthFail(res, auth); return; }
+  const body = await readBody(req);
+  const out = telephonySvc.recordGatewayEvent(params.id, body || {});
+  if (!out.ok) { json(res, out.status || 400, { ok: false, code: out.code, error: out.error }); return; }
+  audit(null, req, 'call.gateway_event', out.callId, {
+    id: out.id, event: out.event, status: out.status,
+    durationSec: out.durationSec, mos: out.mos, packetLoss: out.packetLoss, jitterMs: out.jitterMs,
+    detail: auditDetailText(body && body.detail),
+  });
+  json(res, 200, { ok: true, callId: out.callId, id: out.id, event: out.event, status: out.status, durationSec: out.durationSec, mos: out.mos });
 });
 
 route('POST', '/api/calls/silence-check', 'calls:read', async (req, res, params, session) => {
@@ -4242,6 +6037,59 @@ route('GET', '/api/audit', 'audit:read', async (req, res) => {
   json(res, 200, { logs: db.all(sql, ...params).map((l) => ({ ...l, detail: parseJson(l.detail, {}) })) });
 });
 
+route('GET', '/api/audit/export', 'audit:read', async (req, res) => {
+  const actor = req.query.get('actor');
+  const action = req.query.get('action');
+  const from = Number(req.query.get('from') || 0);
+  const to = Number(req.query.get('to') || 0);
+  const args = [];
+  let sql = 'SELECT ts, actor_name, action, target, detail, ip, ua, app_user_id FROM audit_logs WHERE 1=1';
+  if (actor) { sql += ' AND (actor_name LIKE ? OR action LIKE ?)'; args.push(`%${actor}%`, `%${actor}%`); }
+  if (action) { sql += ' AND action LIKE ?'; args.push(`%${action}%`); }
+  if (from) { sql += ' AND ts >= ?'; args.push(from); }
+  if (to) { sql += ' AND ts <= ?'; args.push(to); }
+  sql += ' ORDER BY ts DESC LIMIT 10000';
+  const rows = db.all(sql, ...args);
+  const esc = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+  const lines = ['ts,time,actor,action,target,app_user_id,ip,detail'];
+  for (const row of rows) {
+    lines.push([
+      row.ts,
+      new Date(row.ts).toISOString(),
+      esc(row.actor_name),
+      esc(row.action),
+      esc(row.target),
+      row.app_user_id || '',
+      esc(row.ip),
+      esc(row.detail),
+    ].join(','));
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  res.writeHead(200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="audit-${stamp}.csv"`,
+    'Cache-Control': 'no-store',
+  });
+  res.end('\uFEFF' + lines.join('\n'));
+});
+
+route('GET', '/api/metrics', 'dashboard:read', async (req, res) => {
+  const since24h = now() - 24 * 3600 * 1000;
+  const counts = {
+    devices: Number(db.get('SELECT COUNT(*) AS c FROM devices WHERE deleted = 0').c) || 0,
+    devicesOnline: Number(db.get('SELECT COUNT(*) AS c FROM device_state WHERE online = 1').c) || 0,
+    appUsers: Number(db.get('SELECT COUNT(*) AS c FROM app_users WHERE status = ?', 'active').c) || 0,
+    people: Number(db.get('SELECT COUNT(*) AS c FROM people').c) || 0,
+    memoriesActive: Number(db.get('SELECT COUNT(*) AS c FROM memory_items WHERE valid_to IS NULL').c) || 0,
+    performancesRunning: Number(db.get("SELECT COUNT(*) AS c FROM performance_runs WHERE status = 'running'").c) || 0,
+    musicTracks: Number(db.get('SELECT COUNT(*) AS c FROM music_tracks').c) || 0,
+    audioAssets: Number(db.get('SELECT COUNT(*) AS c FROM audio_assets').c) || 0,
+    commands24h: Number(db.get("SELECT COUNT(*) AS c FROM audit_logs WHERE ts >= ? AND (action LIKE 'app.%' OR action LIKE 'device.%' OR action = 'agent.tool')", since24h).c) || 0,
+    errors24h: Number(db.get("SELECT COUNT(*) AS c FROM turns WHERE ts >= ? AND error <> ''", since24h).c) || 0,
+  };
+  json(res, 200, { ok: true, at: now(), counts, uptimeSec: Math.round(process.uptime()) });
+});
+
 route('GET', '/api/alerts', 'alerts:read', async (req, res, params, session) => {
   const status = req.query.get('status') || 'open';
   const scope = deviceOrgScopeSql(session.user, 'device_id');
@@ -4385,21 +6233,48 @@ route('POST', '/api/backups/restore', 'settings:write', async (req, res, params,
 route('GET', '/api/settings', 'settings:read', async (req, res) => {
   const r = await hub.request('/settings', { timeout: 4000 });
   const hubCfg = r.ok ? r.data : null;
-  const telephony = db.kvGet('telephony', { mode: 'none', gatewayUrl: '', token: '' });
+  const telephonySafe = telephonySvc.safeSettings();
+  const telephonyAgent = telephonySvc.getAgentStatus();
+  const motion = motionPolicy.settingsView(db, db.all('SELECT * FROM devices WHERE deleted = 0'));
   json(res, 200, {
     config: {
       hubUrl: config.get().hubUrl, port: config.get().port,
       mediaBase: config.get().mediaBase || (hubCfg && hubCfg.mediaBase) || '',
       robots: config.get().robots,
     },
-    telephony: { mode: telephony.mode || 'none', gatewayUrl: telephony.gatewayUrl || '', tokenSet: !!telephony.token },
+    telephony: telephonySafe,
+    telephonyAgent,
+    callEmergency: telephonySvc.emergencySettings(),
     alerts: { allowHosts: db.kvGet('alerts.allowHosts', ['127.0.0.1', 'localhost']) },
+    jobBudget: jobBudget.mergeBudgetConfig(db.kvGet('job.budget', {})),
+    motion,
+    allowChargingMotion: motion.allowChargingMotion,
     hub: hubCfg || { error: r.data && r.data.error },
   });
 });
 
-route('POST', '/api/settings', 'settings:write', async (req, res, params, session) => {
+async function saveSettings(req, res, params, session) {
   const body = await readBody(req);
+  let motionProvided = false;
+  let motionValue;
+  if (body && Object.prototype.hasOwnProperty.call(body, 'motion') && body.motion !== undefined) {
+    if (!body.motion || typeof body.motion !== 'object' || Array.isArray(body.motion)) {
+      json(res, 400, { ok: false, code: 'invalid_allow_charging_motion', error: 'motion 必须为对象，如 {"motion":{"allowChargingMotion":true}}' });
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(body.motion, 'allowChargingMotion')) {
+      motionProvided = true;
+      motionValue = body.motion.allowChargingMotion;
+    }
+  }
+  if (!motionProvided && body && Object.prototype.hasOwnProperty.call(body, 'allowChargingMotion')) {
+    motionProvided = true;
+    motionValue = body.allowChargingMotion;
+  }
+  if (motionProvided && typeof motionValue !== 'boolean') {
+    json(res, 400, { ok: false, code: 'invalid_allow_charging_motion', error: 'allowChargingMotion 必须为布尔值' });
+    return;
+  }
   if (body.mediaBase !== undefined || body.robots !== undefined) {
     config.update({ mediaBase: body.mediaBase, robots: body.robots });
   }
@@ -4411,25 +6286,70 @@ route('POST', '/api/settings', 'settings:write', async (req, res, params, sessio
   if (body.skills) hubPayload.skills = body.skills;
   if (body.cluster) hubPayload.cluster = body.cluster;
   if (body.telephony) {
-    const cur = db.kvGet('telephony', { mode: 'none', gatewayUrl: '', token: '' });
-    const token = body.telephony.token && !/^\*+/.test(String(body.telephony.token)) ? String(body.telephony.token) : cur.token || '';
-    db.kvSet('telephony', {
-      mode: body.telephony.mode === 'gateway' ? 'gateway' : 'none',
-      gatewayUrl: String(body.telephony.gatewayUrl || '').trim(),
-      token,
+    const tr = telephonySvc.updateSettings(body.telephony);
+    if (!tr.ok) {
+      json(res, 400, { ok: false, code: tr.code || 'invalid_telephony_settings', error: tr.error || '电话配置不合法' });
+      return;
+    }
+    audit(session, req, 'settings.telephony.update', 'telephony', {
+      mode: tr.safe.mode, gatewayUrl: tr.safe.gatewayUrl,
+      tokenSet: tr.safe.tokenSet, agentTokenSet: tr.safe.agentTokenSet,
+      ...tr.changed,
     });
   }
   if (body.alerts && Array.isArray(body.alerts.allowHosts)) {
     db.kvSet('alerts.allowHosts', body.alerts.allowHosts.map(String).map((x) => x.trim()).filter(Boolean));
   }
+  if (body.callEmergency !== undefined) {
+    const beforeEmergency = telephonySvc.emergencySettings();
+    const er = telephonySvc.updateEmergencySettings(body.callEmergency);
+    if (!er.ok) {
+      json(res, er.status || 400, { ok: false, code: er.code || 'invalid_emergency_settings', error: er.error || '紧急呼叫配置不合法' });
+      return;
+    }
+    audit(session, req, 'call.emergency_settings.update', 'call.emergency', { before: beforeEmergency, after: er.settings, changed: er.changed, source: 'settings' });
+  }
+  if (body.jobBudget !== undefined) {
+    try {
+      const raw = jobBudget.normalizeBudgetObject(body.jobBudget, { strict: true });
+      db.kvSet('job.budget', raw);
+    } catch (e) {
+      json(res, 400, { ok: false, code: e.code || 'invalid_budget', error: e.message });
+      return;
+    }
+  }
+  let reloads = null;
+  if (motionProvided) {
+    const before = motionPolicy.normalizeGlobal(db).allowChargingMotion;
+    motionPolicy.setGlobal(db, motionValue);
+    const after = motionPolicy.normalizeGlobal(db);
+    const devices = db.all('SELECT * FROM devices WHERE deleted = 0');
+    reloads = await reloadCompanionMotionConfig(devices, 'settings.motion');
+    audit(session, req, 'settings.motion.update', 'global', {
+      oldValue: before, newValue: motionValue, explicit: after.explicit, reloads,
+    });
+  }
   if (Object.keys(hubPayload).length) {
     const r = await hub.request('/settings', { method: 'POST', body: hubPayload, timeout: 15000 });
     audit(session, req, 'settings.update', 'hub', { ok: r.ok, parts: Object.keys(hubPayload) });
     if (!r.ok) { json(res, 502, r.data); return; }
+  } else if (motionProvided) {
+    audit(session, req, 'settings.update', 'console', { telephony: !!body.telephony, alerts: !!body.alerts, jobBudget: body.jobBudget !== undefined, motion: true });
   } else {
     audit(session, req, 'settings.update', 'console', { telephony: !!body.telephony, alerts: !!body.alerts });
   }
-  json(res, 200, { ok: true });
+  const motion = motionPolicy.settingsView(db, db.all('SELECT * FROM devices WHERE deleted = 0'));
+  json(res, 200, { ok: true, allowChargingMotion: motion.allowChargingMotion, motion, telephony: telephonySvc.safeSettings(), callEmergency: telephonySvc.emergencySettings(), ...(reloads ? { reloads } : {}) });
+}
+
+route('PUT', '/api/settings', 'settings:write', saveSettings);
+route('POST', '/api/settings', 'settings:write', saveSettings);
+
+route('POST', '/api/settings/telephony/agent-token', 'settings:write', async (req, res, params, session) => {
+  const before = telephonySvc.safeSettings();
+  const out = telephonySvc.generateAgentToken();
+  audit(session, req, 'settings.telephony.agent_token', 'agent', { rotated: !!before.agentTokenSet, agentTokenSet: true });
+  json(res, 200, { ok: true, agentToken: out.token, telephony: out.safe });
 });
 
 route('POST', '/api/settings/test', 'hub:test', async (req, res, params, session) => {
@@ -4451,6 +6371,82 @@ route('POST', '/api/internal/alert', null, async (req, res) => {
     deviceId: d ? d.id : null, message: body.message || '', payload: body.payload || {},
   });
   json(res, 200, { ok: true, deduped: result.deduped, alertId: result.alert && result.alert.id });
+});
+
+route('POST', '/api/internal/weather', null, async (req, res) => {
+  if (!safeEqual(req.headers['x-hub-token'] || '', config.get().hubToken)) { json(res, 401, { error: 'unauthorized' }); return; }
+  const body = await readBody(req);
+  const device = deviceBySn(String(body.sn || ''));
+  if (!device) { json(res, 404, { ok: false, code: 'device_not_found', error: '设备不存在' }); return; }
+  const date = body.date === 'tomorrow' ? 'tomorrow' : 'today';
+  const out = await weather.getForDevice(device, '', { date });
+  try {
+    db.audit({
+      actorName: 'hub-skill',
+      action: 'agent.tool',
+      target: device.sn,
+      detail: {
+        tool: 'get_weather', args: { date }, ok: !!out.ok,
+        code: out.code || '', error: out.error || '', stale: !!out.stale,
+        result: out.ok ? String(out.text || '').slice(0, 500) : '',
+      },
+    });
+  } catch { /* audit must not break weather */ }
+  json(res, 200, out);
+});
+
+route('POST', '/api/internal/vision/see', null, async (req, res) => {
+  if (!safeEqual(req.headers['x-hub-token'] || '', config.get().hubToken)) { json(res, 401, { ok: false, error: 'unauthorized' }); return; }
+  const body = await readBody(req, 4 * 1024 * 1024);
+  const device = deviceBySn(String(body.sn || '').trim());
+  if (!device) { json(res, 404, { ok: false, code: 'device_not_found', error: '设备不存在' }); return; }
+  const isFind = body.tool === 'find' || body.label !== undefined || body.target !== undefined;
+  const tool = isFind ? 'find' : 'see';
+  try {
+    const seeArgs = { labels: body.labels, conf: body.conf, max: body.max };
+    if (isFind) seeArgs.label = body.label !== undefined ? body.label : (body.target !== undefined ? body.target : (body.query !== undefined ? body.query : ''));
+    const out = await jobVision.seeForChat(device, seeArgs, {
+      dbi: db, sessionId: `chat:${device.id}`,
+      imageBase64: body.imageBase64 || '', imageSource: body.imageSource || '',
+    });
+    try {
+      db.audit({
+        actorName: 'hub-skill',
+        action: 'agent.tool',
+        target: device.sn,
+        detail: {
+          tool, args: { label: body.label || body.target || '', conf: out.model ? body.conf : undefined },
+          ok: true, frameSource: out.frameSource, detections: out.totalDetections,
+          labels: (out.detections || []).slice(0, 10).map((d) => d.label),
+          supported: out.supported, found: out.found,
+          model: out.model, classesSource: out.classesSource,
+          result: String(out.text || '').slice(0, 500),
+        },
+      });
+    } catch { /* audit must not break vision */ }
+    json(res, 200, out);
+  } catch (e) {
+    const code = e.code || 'vision_unavailable';
+    const status = e.status || (code === 'vision_privacy_mode' ? 403 : 503);
+    try {
+      db.audit({
+        actorName: 'hub-skill', action: 'agent.tool', target: device.sn,
+        detail: { tool, ok: false, code, error: String(e.message || '').slice(0, 300) },
+      });
+    } catch { /* ignore */ }
+    json(res, status, { ok: false, code, error: e.message || '视觉识别失败' });
+  }
+});
+
+route('POST', '/api/internal/events/trigger', null, async (req, res) => {
+  if (!safeEqual(req.headers['x-hub-token'] || '', config.get().hubToken)) { json(res, 401, { error: 'unauthorized' }); return; }
+  const body = await readBody(req);
+  const result = jobScheduler.triggerEvent({
+    eventCode: body.eventCode || body.event || body.code,
+    deviceId: body.deviceId, deviceSn: body.deviceSn,
+    payload: body.payload || {}, at: body.at, source: 'internal',
+  });
+  json(res, result.ok ? 200 : 400, result);
 });
 
 route('POST', '/api/internal/ingest', null, async (req, res) => {
@@ -4523,6 +6519,108 @@ route('POST', '/api/internal/ingest', null, async (req, res) => {
   json(res, 200, { ok: true, inserted });
 });
 
+route('POST', '/api/internal/robot-call', null, async (req, res) => {
+  if (!safeEqual(req.headers['x-hub-token'] || '', config.get().hubToken)) { json(res, 401, { error: 'unauthorized' }); return; }
+  const body = await readBody(req);
+  const sn = String(body.sn || '').trim();
+  const d = db.get('SELECT * FROM devices WHERE sn = ? AND deleted = 0', sn);
+  if (!d) { json(res, 404, { ok: false, code: 'device_not_found', error: '设备不存在' }); return; }
+  const target = telephonySvc.resolveCallTarget(d.id, { name: body.name, number: body.number });
+  if (!target.ok) {
+    json(res, target.status || 400, { ok: false, code: target.code, error: target.error, message: target.error, matches: target.matches || [] });
+    return;
+  }
+  const policy = telephonySvc.callPolicy(d.id, target.number);
+  if (!policy.allowed) {
+    audit(null, req, 'call.robot.blocked', d.sn, { name: target.name, number: target.number, code: policy.code, reason: policy.reason });
+    json(res, 403, { ok: false, code: policy.code, error: policy.reason, message: policy.reason, name: target.name, number: target.number });
+    return;
+  }
+  const displayName = target.name || target.number;
+  const message = `正在给${displayName}拨打…`;
+  const callId = `C-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  let native = null;
+  try {
+    native = await companionDirect.dial(d, { callId, number: target.number, name: target.name || '', deviceSn: d.sn, source: 'robot' }, 4000);
+  } catch (e) {
+    native = { ok: false, status: 503, data: { ok: false, code: 'companion_offline', error: e.message } };
+  }
+  const nativeOk = !!(native && native.ok && native.data && native.data.ok !== false);
+  if (nativeOk) {
+    const nativeCallId = String((native.data && (native.data.callId || native.data.call_id)) || callId).slice(0, 120);
+    const r = db.run(
+      'INSERT INTO call_records (device_id,direction,peer_number,peer_name,type,status,source,call_id,started_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      d.id, 'outbound', target.number, target.name || '', '4g', 'dialing', 'robot', nativeCallId, now(), now()
+    );
+    const id = Number(r.lastInsertRowid);
+    audit(null, req, 'call.robot.dial', d.sn, { mode: 'native', callId: nativeCallId, id, name: target.name, number: target.number, contactId: target.contactId || null });
+    const data = { mode: 'native', callId: nativeCallId, id, name: target.name, number: target.number, queued: false, message };
+    json(res, 200, { ok: true, ...data, data });
+    return;
+  }
+  const nativeCode = String((native && native.data && (native.data.code || native.data.error)) || (native && native.status === 404 ? 'native_unavailable' : 'native_failed')).slice(0, 120);
+  const telephony = telephonySvc.rawSettings();
+  if (telephony.mode === 'agent') {
+    const agent = telephonySvc.getAgentStatus();
+    const warning = !telephony.agentToken ? 'agent_token_missing' : (!agent.online ? 'telephony_agent_offline' : '');
+    const hint = warning === 'agent_token_missing'
+      ? '请先在通信与告警页面生成 Agent Token 并启动本地电话 Agent'
+      : (warning === 'telephony_agent_offline' ? '电话 Agent 当前离线，任务已入队，待 Agent 上线后自动领取执行' : '');
+    const r = db.run(
+      'INSERT INTO call_records (device_id,direction,peer_number,peer_name,type,status,source,call_id,started_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      d.id, 'outbound', target.number, target.name || '', '4g', 'queued', 'agent', callId, now(), now()
+    );
+    const id = Number(r.lastInsertRowid);
+    const job = telephonySvc.enqueueJob({ callId, deviceId: d.id, action: 'dial', number: target.number });
+    audit(null, req, 'call.robot.dial', d.sn, {
+      mode: 'agent', fallback: 'native', nativeStatus: (native && native.status) || 0, nativeCode,
+      callId, id, jobId: job.id, name: target.name, number: target.number, agentOnline: agent.online, warning,
+    });
+    const data = {
+      mode: 'agent', queued: true, status: 'queued', callId, id, jobId: job.id,
+      agentOnline: agent.online, name: target.name, number: target.number, message,
+      ...(warning ? { warning, hint } : {}),
+    };
+    json(res, 200, { ok: true, ...data, data });
+    return;
+  }
+  if (telephony.mode === 'gateway' && telephony.gatewayUrl) {
+    try {
+      const gw = await fetch(telephony.gatewayUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(telephony.token ? { Authorization: `Bearer ${telephony.token}` } : {}) },
+        body: JSON.stringify({ deviceSn: d.sn, number: target.number, type: '4g', callId }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const text = await gw.text().catch(() => '');
+      if (!gw.ok) throw new Error(`网关 HTTP ${gw.status}: ${text.slice(0, 120)}`);
+      const r = db.run(
+        'INSERT INTO call_records (device_id,direction,peer_number,peer_name,type,status,source,call_id,started_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        d.id, 'outbound', target.number, target.name || '', '4g', 'dialing', 'gateway', callId, now(), now()
+      );
+      const id = Number(r.lastInsertRowid);
+      audit(null, req, 'call.robot.dial', d.sn, {
+        mode: 'gateway', fallback: 'native', nativeCode, callId, id,
+        name: target.name, number: target.number, gateway: telephony.gatewayUrl,
+      });
+      const data = { mode: 'gateway', callId, id, queued: false, name: target.name, number: target.number, message, gateway: text.slice(0, 200) };
+      json(res, 200, { ok: true, ...data, data });
+      return;
+    } catch (e) {
+      audit(null, req, 'call.robot.failed', d.sn, { name: target.name, number: target.number, error: e.message, nativeCode });
+      json(res, 502, { ok: false, code: 'gateway_failed', error: `电话网关调用失败：${e.message}`, message: `给${displayName}拨打失败：电话网关不可用` });
+      return;
+    }
+  }
+  audit(null, req, 'call.robot.blocked', d.sn, { name: target.name, number: target.number, code: 'telephony_unavailable', nativeCode });
+  json(res, 501, {
+    ok: false, code: 'telephony_unavailable',
+    error: '机器人原生拨号不可用，且电话网关未配置',
+    message: '当前无法拨号：机器人原生电话未就绪，手机电话 Agent 也未启用。',
+    nativeCode,
+  });
+});
+
 require('./aicontrol-routes')({ route, json, readBody, audit, clampInt, aicontrol });
 
 /* ---------------- Dispatcher ---------------- */
@@ -4543,7 +6641,7 @@ function matchRoute(method, pathname) {
   return null;
 }
 
-const PUBLIC_ROUTES = new Set(['GET /api/health', 'POST /api/auth/login', 'POST /api/internal/ingest', 'POST /api/internal/alert', 'POST /api/internal/speak-token', 'POST /api/internal/speak-token/release', 'POST /api/internal/media/sync']);
+const PUBLIC_ROUTES = new Set(['GET /api/health', 'POST /api/auth/login', 'POST /api/internal/ingest', 'POST /api/internal/alert', 'POST /api/internal/weather', 'POST /api/internal/vision/see', 'POST /api/internal/events/trigger', 'POST /api/internal/robot-call', 'POST /api/internal/speak-token', 'POST /api/internal/speak-token/release', 'POST /api/internal/media/sync', 'POST /api/telephony-agent/heartbeat', 'POST /api/telephony-agent/claim', 'POST /api/telephony-agent/events']);
 
 async function handle(req, res, url) {
   const pathname = url.pathname;
@@ -4551,7 +6649,9 @@ async function handle(req, res, url) {
   const found = matchRoute(req.method, pathname);
   if (!found) { json(res, 404, { error: 'not found' }); return true; }
   const { route: r, params } = found;
-  const isPublic = PUBLIC_ROUTES.has(`${req.method} ${pathname}`) || (req.method === 'GET' && /^\/api\/media\/internal\/(music|audio)\/[^/]+$/.test(pathname));
+  const isPublic = PUBLIC_ROUTES.has(`${req.method} ${pathname}`)
+    || (req.method === 'GET' && /^\/api\/media\/internal\/(music|audio)\/[^/]+$/.test(pathname))
+    || (req.method === 'POST' && /^\/api\/calls\/[^/]+\/gateway-event$/.test(pathname));
   let session = null;
   if (!isPublic) {
     session = auth.currentSession(req);

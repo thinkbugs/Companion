@@ -4,22 +4,44 @@
   </view>
 
   <block wx:else>
-    <view class="card">
+    <view id="device-status" class="card device-card">
       <view class="between">
-        <view>
+        <view class="flex1">
           <view class="card-title">{{device.name}}</view>
-          <view class="card-sub">{{device.online ? '在线' : '离线'}} · {{device.battery === null ? '电量未知' : device.battery + '%'}}{{device.charging ? ' · 充电中' : ''}}</view>
+          <view class="card-sub mono">SN {{device.sn}} · {{device.firmware || '固件未知'}}</view>
         </view>
-        <view class="tag {{device.online ? 'tag-jade' : 'tag-danger'}}">{{device.online ? '在线' : '离线'}}</view>
+        <view class="row gap-8 device-actions">
+          <view class="tag {{device.online ? 'tag-jade' : 'tag-danger'}}">{{device.online ? '在线' : '离线'}}</view>
+          <text class="device-refresh" bindtap="refreshAll">刷新</text>
+        </view>
       </view>
+      <view class="device-grid">
+        <view class="device-cell"><view class="device-label">电量</view><view class="device-value">{{device.battery === null ? '未知' : device.battery + '%'}}</view></view>
+        <view class="device-cell"><view class="device-label">充电</view><view class="device-value">{{device.charging ? '充电中' : '未充电'}}</view></view>
+        <view class="device-cell"><view class="device-label">语音</view><view class="device-value">{{voiceStateText}}</view></view>
+        <view class="device-cell"><view class="device-label">动作</view><view class="device-value">{{motionStateText}}</view></view>
+        <view class="device-cell"><view class="device-label">隐私</view><view class="device-value">{{privacyText}}</view></view>
+        <view class="device-cell"><view class="device-label">灯光</view><view class="device-value">{{lightText}}{{lightControlPending ? ' · 控制待接入（设备忙碌）' : ''}}</view></view>
+        <view class="device-cell"><view class="device-label">网络 / 连接</view><view class="device-value">{{connectionText}}</view></view>
+        <view class="device-cell"><view class="device-label">最近心跳</view><view class="device-value">{{lastSeenText}}</view></view>
+      </view>
+      <view class="device-music" bindtap="goMusic">
+        <view><text class="device-label">音乐</text><text class="device-value"> {{musicText}}</text></view>
+        <text class="retry-link">音乐页 ›</text>
+      </view>
+      <view wx:if="{{canWifi}}" id="device-wifi-entry" class="device-music" bindtap="goWifi">
+        <view><text class="device-label">网络设置</text><text class="device-value"> WiFi 在线配置 / 无屏扫码配网</text></view>
+        <text class="retry-link">去设置 ›</text>
+      </view>
+      <view wx:if="{{deviceStatusError}}" class="device-error">{{deviceStatusError}} <text class="retry-link" bindtap="refreshDeviceStatus">重试</text></view>
     </view>
 
-    <view class="section card">
+    <view id="device-video" class="section card">
       <view class="between">
         <view class="card-title row gap-8"><image class="title-ico" src="/assets/icons/scan-face-jade.png"></image>设备画面</view>
-        <view class="tag {{frameError ? 'tag-copper' : 'tag-jade'}}">{{frameError ? '重连中' : '画面'}}</view>
+        <view class="tag {{videoOn ? (frameError ? 'tag-copper' : 'tag-jade') : 'tag-copper'}}">{{videoOn ? (frameError ? '画面异常' : '画面开启中') : '已关闭'}}</view>
       </view>
-      <view class="video-stage">
+      <view wx:if="{{videoOn}}" class="video-stage">
         <image wx:if="{{framePath}}" class="video-frame" src="{{framePath}}" mode="aspectFit" binderror="noop"></image>
         <view wx:else class="video-empty">
           <image class="video-empty-icon" src="/assets/icons/camera-white.png"></image>
@@ -27,10 +49,20 @@
           <view class="video-empty-sub">画面由服务站机器人实时提供，不会下发机器人令牌</view>
         </view>
       </view>
-      <view class="video-foot">
-        <text class="tiny muted">{{frameError || (frameUpdatedText ? '最近更新：' + frameUpdatedText : '等待画面')}}</text>
-        <text class="video-refresh" bindtap="refreshFrame">刷新画面</text>
+      <view wx:else class="video-stage video-off">
+        <image class="video-empty-icon" src="/assets/icons/camera-white.png"></image>
+        <view class="video-empty-title">画面未开启</view>
+        <view class="video-empty-sub">点击“查看画面”后才开始拉流，不会自动打开摄像头</view>
+        <button class="btn btn-primary btn-sm mt-12" bindtap="startVideo">查看画面</button>
       </view>
+      <view class="video-foot">
+        <text class="tiny muted">{{videoOn ? (frameError || (frameUpdatedText ? '最近更新：' + frameUpdatedText : '等待画面')) : '画面已关闭，不占用摄像头'}}</text>
+        <view wx:if="{{videoOn}}" class="row gap-12">
+          <text class="video-refresh" bindtap="refreshFrame">刷新画面</text>
+          <text class="video-close" bindtap="stopVideo">关闭画面</text>
+        </view>
+      </view>
+      <view class="tiny muted mt-8">默认关闭；开启后每 2.5 秒刷新，失败显示原因，可随时刷新或关闭。</view>
     </view>
 
     <view class="section card">
@@ -59,8 +91,33 @@
     </view>
 
     <view class="section card">
-      <view class="between"><view class="card-title row gap-8"><image class="title-ico" src="/assets/icons/volume-2-ink.png"></image>语音与音量</view><view class="tag tag-copper">{{volume}}%</view></view>
+      <view class="between"><view class="card-title">快捷控制</view><view class="tag tag-jade">真实设备</view></view>
+      <view class="shortcut-row">
+        <button class="shortcut-btn" data-action="cer_wave" bindtap="quickAction">挥手</button>
+        <button class="shortcut-btn" data-action="cer_salute" bindtap="quickAction">敬礼</button>
+        <button class="shortcut-btn" data-action="011" bindtap="quickAction">点头</button>
+      </view>
+      <view class="shortcut-line">
+        <view><text class="shortcut-label">灯光</text><text class="shortcut-pending">控制待接入（设备忙碌）</text></view>
+        <view class="shortcut-chips">
+          <view class="step-chip {{lightMode === 'normal' ? 'active' : ''}}" data-mode="normal" bindtap="setLight">正常</view>
+          <view class="step-chip {{lightMode === 'breath' ? 'active' : ''}}" data-mode="breath" bindtap="setLight">呼吸</view>
+          <view class="step-chip {{lightMode === 'off' ? 'active' : ''}}" data-mode="off" bindtap="setLight">关闭</view>
+        </view>
+      </view>
+      <view class="shortcut-line">
+        <view><view class="shortcut-label">本地隐私</view><view class="tiny muted">开启后停麦、停相机并显示标识</view></view>
+        <switch checked="{{privacyOn}}" color="#2f6b57" disabled="{{!!busy}}" bindchange="togglePrivacy" />
+      </view>
+      <button class="btn btn-danger btn-block mt-16" bindtap="stopAll">一键全停</button>
+      <view wx:if="{{controlNotice}}" class="control-notice">{{controlNotice}}</view>
+      <view wx:if="{{controlError}}" class="device-error">{{controlError}}</view>
+    </view>
+
+    <view class="section card">
+      <view class="between"><view class="card-title row gap-8"><image class="title-ico" src="/assets/icons/volume-2-ink.png"></image>语音与音量</view><view class="tag tag-copper">目标 {{volume}}%</view></view>
       <slider class="mt-16" min="0" max="100" step="5" value="{{volume}}" activeColor="#2f6b57" backgroundColor="#e3e8e2" block-size="22" bindchanging="onVolume" bindchange="commitVolume" />
+      <view class="tiny muted mt-8">当前语音状态：{{voiceStateText}} · 设备未回读实际音量，滑块为下发的目标值（0–100%）。</view>
       <view class="divider"></view>
       <view class="card-title row gap-8"><image class="title-ico" src="/assets/icons/mic-2-jade.png"></image>语音播报</view>
       <view class="row gap-12 mt-12">
@@ -75,6 +132,121 @@
       </view>
       <button class="btn btn-ghost btn-block mt-16" bindtap="stop">停止当前语音 / 动作</button>
       <view class="tiny muted mt-8">语音、播报、字幕与停止均由 Companion 本地通道执行。</view>
+    </view>
+
+    <view id="device-voice" class="section card">
+      <view class="between">
+        <view class="card-title row gap-8"><image class="title-ico" src="/assets/icons/mic-2-jade.png"></image>语音状态与静音</view>
+        <view class="row gap-12">
+          <view class="tag {{voiceError ? 'tag-copper' : (silenceOn || voicePaused ? 'tag-copper' : 'tag-jade')}}">{{voiceStatusText}}</view>
+          <text class="device-refresh" id="voice-refresh" bindtap="refreshVoice">刷新</text>
+        </view>
+      </view>
+      <view wx:if="{{voiceLoading}}" class="voice-loading">正在读取设备语音状态…</view>
+      <block wx:else>
+        <view class="voice-summary">
+          <view class="voice-state-main">
+            <view class="device-label">当前语音</view>
+            <view class="voice-state-value">{{voiceStatusText}}</view>
+          </view>
+          <view class="voice-flags">
+            <view class="voice-flag"><text class="voice-flag-k">静音</text><text class="voice-flag-v">{{silenceOn ? '已静音' : '未静音'}}</text></view>
+            <view class="voice-flag"><text class="voice-flag-k">隐私模式</text><text class="voice-flag-v">{{privacyText}}</text></view>
+            <view class="voice-flag"><text class="voice-flag-k">实时会话</text><text class="voice-flag-v">{{voiceRealtime === null ? '未知' : (voiceRealtime ? '进行中' : '未进行')}}</text></view>
+            <view class="voice-flag"><text class="voice-flag-k">唤醒</text><text class="voice-flag-v">{{voiceWake === null ? '未知' : (voiceWake ? '已启用' : '未启用')}}</text></view>
+          </view>
+        </view>
+        <view class="shortcut-line">
+          <view class="flex1">
+            <view class="shortcut-label">静音开关</view>
+            <view class="tiny muted">{{silenceOn ? '已静音：设备语音播报暂停' : '未静音：设备可正常播报'}}</view>
+          </view>
+          <switch id="voice-silence-switch" checked="{{silenceOn}}" color="#2f6b57" disabled="{{voiceBusy || !canOperateVoice || voiceLoading || voiceAvailable === false}}" bindchange="toggleSilence" />
+        </view>
+        <view wx:if="{{voiceBusy}}" class="voice-loading">正在切换静音状态…</view>
+        <view wx:if="{{!canOperateVoice}}" class="voice-readonly">{{voiceReadOnlyText}}</view>
+        <view wx:if="{{silenceNotice}}" class="control-notice">{{silenceNotice}}</view>
+        <view wx:if="{{silenceError}}" class="device-error">
+          {{silenceError}}
+          <text class="retry-link" id="silence-retry" bindtap="retrySilence">重试</text>
+        </view>
+        <view wx:if="{{voiceError}}" class="device-error">
+          {{voiceError}}
+          <text class="retry-link" id="voice-retry" bindtap="refreshVoice">重试</text>
+        </view>
+        <view class="tiny muted mt-8">{{voiceUpdatedText ? '最近更新：' + voiceUpdatedText + ' · ' : ''}}版本 {{voiceVersion || '未知'}}。静音仅调用 Companion 静音接口，不修改隐私模式；主人/家人可操作，其他关系只读。</view>
+      </block>
+    </view>
+
+    <view id="device-privacy-audit" class="section card">
+      <view class="between">
+        <view class="card-title row gap-8"><image class="title-ico" src="/assets/icons/shield-check-jade.png"></image>隐私审计</view>
+        <view class="row gap-12">
+          <view class="tag {{privacyForbidden ? 'tag-copper' : 'tag-jade'}}">{{privacyForbidden ? '只读 / 无权限' : '仅主人 · 家人'}}</view>
+          <text class="device-refresh" id="privacy-refresh" wx:if="{{!privacyForbidden}}" bindtap="refreshPrivacy">刷新</text>
+        </view>
+      </view>
+      <view class="tiny muted mt-8">来自设备 Companion 的隐私事件（开启/关闭隐私、拒绝取帧等），新事件在前；仅展示类型、路径、时间、会话等安全字段。</view>
+      <view wx:if="{{privacyLoading}}" class="voice-loading">正在加载隐私审计事件…</view>
+      <view wx:elif="{{privacyError}}" class="device-error privacy-error">
+        <view>{{privacyError}}</view>
+        <view wx:if="{{privacyForbidden}}" class="privacy-readonly">当前关系只读：仅主人或家人可查看隐私审计事件</view>
+        <view wx:else class="privacy-actions"><text class="retry-link" id="privacy-retry" bindtap="refreshPrivacy">重试</text></view>
+      </view>
+      <view wx:elif="{{privacyEvents.length === 0}}" class="voice-empty">
+        <view class="empty-title">暂无隐私审计事件</view>
+        <view class="empty-sub">开启/关闭隐私模式或拒绝取帧后，相关事件会记录在这里。</view>
+        <button class="btn btn-ghost btn-sm mt-12" bindtap="refreshPrivacy">刷新</button>
+      </view>
+      <block wx:else>
+        <view class="privacy-summary">共 {{privacyEventCount}} 条 · 更新于 {{privacyUpdatedText}}（最近在前）</view>
+        <view class="privacy-list">
+          <view wx:for="{{privacyEvents}}" wx:key="key" class="privacy-event">
+            <view class="between">
+              <view class="privacy-type">{{item.typeText}}</view>
+              <view class="privacy-time">{{item.tsText}}</view>
+            </view>
+            <view class="privacy-meta">路径：{{item.pathText}}<text wx:if="{{item.actionText}}"> · 动作：{{item.actionText}}</text><text wx:if="{{item.sourceText}}"> · 来源：{{item.sourceText}}</text></view>
+            <view class="privacy-meta">会话：{{item.sessionText}}</view>
+          </view>
+        </view>
+      </block>
+    </view>
+
+    <view id="device-ops" class="section card">
+      <view class="between"><view class="card-title">设备运维核查</view><view class="tag tag-jade">逐项</view></view>
+      <view class="ops-row">
+        <view class="flex1"><view class="ops-name">状态 / 电量 / 充电</view><view class="ops-sub">读取设备健康；失败显示原因与重试</view></view>
+        <view class="tag tag-jade">可用</view>
+      </view>
+      <view class="ops-row">
+        <view class="flex1"><view class="ops-name">网络 / 连接 / 心跳</view><view class="ops-sub">{{connectionText}} · 最近心跳 {{lastSeenText}}</view></view>
+        <view class="tag tag-jade">可用</view>
+      </view>
+      <view class="ops-row">
+        <view class="flex1"><view class="ops-name">摄像头画面</view><view class="ops-sub">默认关闭，手动开启，2.5 秒刷新，失败提示可重试/关闭</view></view>
+        <view class="tag tag-jade">可用</view>
+      </view>
+      <view class="ops-row">
+        <view class="flex1"><view class="ops-name">隐私模式</view><view class="ops-sub">停麦停相机；开启后取帧返回 403「隐私模式已开启，禁止取帧」，拒绝修改时显示权限错误并还原；隐私事件见上方“隐私审计”</view></view>
+        <view class="tag tag-jade">可用</view>
+      </view>
+      <view class="ops-row">
+        <view class="flex1"><view class="ops-name">音量调节</view><view class="ops-sub">滑块下发 0–100%；设备未回读，失败显示原因可重试</view></view>
+        <view class="tag tag-jade">可用</view>
+      </view>
+      <view class="ops-row">
+        <view class="flex1"><view class="ops-name">语音状态 / 静音（silence）</view><view class="ops-sub">GET voice 展示真实语音状态（{{voiceStatusText}}）；主人/家人可用静音开关调用 POST voice/silence，请求中禁用，失败持久提示可重试</view></view>
+        <view class="tag tag-jade">可用</view>
+      </view>
+      <view class="ops-row">
+        <view class="flex1"><view class="ops-name">停止 / 急停</view><view class="ops-sub">停止当前语音/动作、一键全停（语音/动作/音乐）</view></view>
+        <view class="tag tag-jade">可用</view>
+      </view>
+      <view class="ops-row">
+        <view class="flex1"><view class="ops-name">重启设备</view><view class="ops-sub">系统不允许小程序远程重启，不提供该操作，避免伪造成功</view><view class="ops-alt">替代：联系服务站或现场断电重启，并检查电源与网络连接。</view></view>
+        <view class="tag tag-copper">N/A</view>
+      </view>
     </view>
 
     <view class="footer-note">动作、表情、人脸与移动均由 Companion 本地通道执行；画面失败时如实提示，不伪造。</view>

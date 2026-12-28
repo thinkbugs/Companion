@@ -108,6 +108,7 @@ class OpenAiLlm {
                 if (tc.function.arguments) cur.arguments += tc.function.arguments;
               }
             }
+            yield { type: 'tool_delta' };
           }
         }
       }

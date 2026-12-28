@@ -70,6 +70,8 @@ public final class RealtimeClient {
     private volatile boolean uploadAllowed;
     private volatile boolean responseActive;
     private volatile long lastResponseAt;
+    private volatile long responseStartedAt;
+    private volatile long firstAudioMs = -1;
     private final java.util.ArrayDeque<byte[]> pendingUp = new java.util.ArrayDeque<byte[]>();
 
     public RealtimeClient(String url, Listener listener) {
@@ -336,7 +338,9 @@ public final class RealtimeClient {
         }
         if ("response.created".equals(type)) {
             responseActive = true;
-            lastResponseAt = System.currentTimeMillis();
+            responseStartedAt = System.currentTimeMillis();
+            firstAudioMs = -1;
+            lastResponseAt = responseStartedAt;
             return;
         }
         if ("response.done".equals(type) || "response.completed".equals(type)) {
@@ -352,7 +356,11 @@ public final class RealtimeClient {
             return;
         }
         if ("response.audio.delta".equals(type)) {
-            lastResponseAt = System.currentTimeMillis();
+            long now = System.currentTimeMillis();
+            if (firstAudioMs < 0 && responseStartedAt > 0) {
+                firstAudioMs = now - responseStartedAt;
+            }
+            lastResponseAt = now;
             play(ev.optString("delta"));
             return;
         }
@@ -469,7 +477,11 @@ public final class RealtimeClient {
     public String debugStats() {
         long age = lastUplinkAt == 0 ? -1 : (System.currentTimeMillis() - lastUplinkAt) / 1000;
         return "frames=" + uplinkFrames + " attempts=" + uplinkAttempts + " bytes=" + uplinkBytes
-                + " last=" + age + "s";
+                + " last=" + age + "s firstAudioMs=" + firstAudioMs;
+    }
+
+    public long firstAudioMs() {
+        return firstAudioMs;
     }
 
     /** Hold uplink until identity/instructions are pushed at session start. */

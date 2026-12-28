@@ -114,6 +114,17 @@ const groups = [
     ],
   },
   {
+    title: '岗位智能体',
+    items: [
+      { to: '/jobs', label: '岗位', icon: 'MagicStick', perm: 'jobs:read' },
+      { to: '/job-sessions', label: '岗位会话', icon: 'List', perm: 'jobs:read' },
+      { to: '/approvals', label: '审批中心', icon: 'Checked', perm: 'approvals:read' },
+      { to: '/shifts', label: '班次', icon: 'Calendar', perm: 'jobs:read' },
+      { to: '/zones', label: '区域与点位', icon: 'MapLocation', perm: 'jobs:read' },
+      { to: '/vision', label: '视觉服务', icon: 'View', perm: 'vision:read' },
+    ],
+  },
+  {
     title: '配置',
     items: [
       { to: '/scenes', label: '场景模板', icon: 'Grid', perm: 'scenes:read' },

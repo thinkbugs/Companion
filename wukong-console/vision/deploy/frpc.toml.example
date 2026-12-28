@@ -1,0 +1,11 @@
+serverAddr = "203.0.113.10"
+serverPort = 7000
+auth.method = "token"
+auth.token = "{{ .Envs.FRP_TOKEN }}"
+
+[[proxies]]
+name = "companion-8081"
+type = "tcp"
+localIP = "192.168.1.100"
+localPort = 8081
+remotePort = 8081

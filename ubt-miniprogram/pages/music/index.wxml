@@ -87,6 +87,9 @@
 
   <block wx:else>
     <view wx:if="{{syncNote}}" class="sync-note">{{syncNote}}</view>
+    <view wx:if="{{previewError}}" class="sync-note preview-error">
+      {{previewError}}<text wx:if="{{previewCanRetry}}" class="preview-retry" bindtap="retryPreview">重试</text>
+    </view>
     <scroll-view wx:if="{{categories.length}}" scroll-x class="chip-scroll">
       <view class="chip {{activeCategory === '' ? 'active' : ''}}" data-category="" bindtap="pickCategory">全部</view>
       <view wx:for="{{categories}}" wx:key="*this" class="chip {{activeCategory === item ? 'active' : ''}}" data-category="{{item}}" bindtap="pickCategory">{{item}}</view>
@@ -108,6 +111,9 @@
               <text wx:if="{{item.duration}}" class="track-tag soft">{{item.duration}}</text>
               <text wx:if="{{syncKnown}}" class="track-tag {{item.synced ? 'sync-ok' : 'sync-off'}}">{{item.synced ? '机器人可播' : '未同步'}}</text>
             </view>
+            <view wx:if="{{item.streamUrl}}" class="preview-link" data-item="{{item}}" bindtap="togglePreview">
+              {{previewLoading === item.id ? '加载中…' : (previewId === item.id ? '停止手机试听' : '手机试听')}}
+            </view>
           </view>
           <button class="play-btn {{robotPlayingFile === item.robotName ? 'stop' : ''}}" data-item="{{item}}" disabled="{{!item.synced}}" loading="{{robotPlayLoading === item.id}}" bindtap="playOnRobot">
             <text wx:if="{{!item.synced}}">未同步</text>
@@ -125,5 +131,5 @@
     </view>
   </block>
 
-  <view class="music-foot">只读曲库：不提供上传、编辑或删除；“机器人可播”按 Companion 音乐目录实时比对。手机试听需后台开放 App 音频流，当前请直接让机器人播放。</view>
+  <view class="music-foot">只读曲库：不提供上传、编辑或删除；“机器人可播”按 Companion 音乐目录实时比对。手机试听使用后台 5 分钟签名流，不可用时可直接让机器人播放。</view>
 </view>

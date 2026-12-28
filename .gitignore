@@ -51,4 +51,5 @@ Thumbs.db
 /ubt-companion/agent-hub/relay_client.json
 /ubt-companion/ubx/cloud_agent.json
 /ubt-companion/ubx/CLOUD_M0_TEST.md
+/ubt-companion/app/libs/zxing-core-3.5.3.jar
 /ubt-companion/ubx/*.log

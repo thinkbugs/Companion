@@ -43,6 +43,48 @@
       </view>
     </view>
 
+    <view wx:if="{{!editing && isStaff}}" class="section staff-console">
+      <view class="section-head"><view class="section-title">服务站顾问工作台</view><view class="section-more" bindtap="goStaff">进入服务台 ›</view></view>
+      <view class="card staff-overview">
+        <view class="between">
+          <view>
+            <view class="card-title">{{staff.orgName || '服务站'}}</view>
+            <view class="card-sub">顾问工作台 · 今日站内概览</view>
+          </view>
+          <view class="tag tag-copper">服务站顾问</view>
+        </view>
+        <view class="staff-grid" wx:if="{{staff}}">
+          <view class="staff-cell"><view class="staff-value">{{staff.onlineDevices}}/{{staff.totalDevices}}</view><view class="staff-label">在线设备</view></view>
+          <view class="staff-cell"><view class="staff-value">{{staff.waitingTickets}}</view><view class="staff-label">待服务</view></view>
+          <view class="staff-cell"><view class="staff-value">{{staff.openAlerts}}</view><view class="staff-label">待处理告警</view></view>
+          <view class="staff-cell"><view class="staff-value">{{staff.pendingHandoffs}}</view><view class="staff-label">转人工</view></view>
+        </view>
+        <view class="staff-links">
+          <view id="mine-jobs-quick" class="staff-link" bindtap="goJobs">岗位中心</view>
+          <view class="staff-link" bindtap="goApprovals">审批中心</view>
+          <view class="staff-link" bindtap="goSchedule">岗位排班</view>
+          <view class="staff-link" bindtap="goReports">执行记录</view>
+          <view class="staff-link" bindtap="goSkills">技能市场</view>
+          <view class="staff-link" bindtap="goStaff">服务台</view>
+        </view>
+        <button class="btn btn-primary btn-block mt-16" bindtap="goStaff">打开服务站顾问工作台</button>
+      </view>
+    </view>
+
+    <view wx:if="{{!editing}}" class="card profile-card mt-20">
+      <view class="between">
+        <view class="card-title">账号资料</view>
+        <view class="section-more" bindtap="toggleEdit">编辑</view>
+      </view>
+      <view class="profile-grid">
+        <view class="profile-cell"><view class="profile-label">角色</view><view class="profile-value">{{profileRole}}</view></view>
+        <view class="profile-cell"><view class="profile-label">所属机构</view><view class="profile-value">{{profileOrg}}</view></view>
+        <view class="profile-cell"><view class="profile-label">登录账号</view><view class="profile-value">{{profileLogin}}</view></view>
+        <view class="profile-cell"><view class="profile-label">城市</view><view class="profile-value">{{profileCity}}</view></view>
+      </view>
+      <view class="profile-foot">{{phoneText}} · 加入于 {{memberSinceText}}</view>
+    </view>
+
     <view wx:if="{{editing}}" class="card edit-card mt-20">
       <view class="edit-head">
         <view>
@@ -66,27 +108,7 @@
       <button class="btn btn-primary btn-block mt-20" bindtap="saveProfile">保存资料</button>
     </view>
 
-    <view wx:if="{{capabilities.isStaff && staff}}" class="section">
-      <view class="section-head"><view class="section-title">服务站工作台</view><view class="section-more" bindtap="goStaff">进入工作台 ›</view></view>
-      <view class="card staff-overview">
-        <view class="between">
-          <view>
-            <view class="card-title">{{staff.orgName}}</view>
-            <view class="card-sub">员工视角 · 今日站内运营</view>
-          </view>
-          <view class="tag tag-copper">员工</view>
-        </view>
-        <view class="staff-grid">
-          <view class="staff-cell"><view class="staff-value">{{staff.onlineDevices}}/{{staff.totalDevices}}</view><view class="staff-label">在线设备</view></view>
-          <view class="staff-cell"><view class="staff-value">{{staff.waitingTickets}}</view><view class="staff-label">待服务</view></view>
-          <view class="staff-cell"><view class="staff-value">{{staff.openAlerts}}</view><view class="staff-label">待处理告警</view></view>
-          <view class="staff-cell"><view class="staff-value">{{staff.pendingHandoffs}}</view><view class="staff-label">转人工</view></view>
-        </view>
-        <button class="btn btn-primary btn-block mt-16" bindtap="goStaff">打开工作台</button>
-      </view>
-    </view>
-
-    <view class="section">
+    <view wx:if="{{!isStaff}}" class="section">
       <view class="section-head"><view class="section-title">我的服务</view><view class="section-more" bindtap="goAppointment">全部预约 ›</view></view>
 
       <view wx:if="{{activeTicket}}" class="card service-live" bindtap="goTicket">
@@ -163,7 +185,7 @@
       </view>
     </view>
 
-    <view class="section">
+    <view wx:if="{{!isStaff}}" class="section">
       <view class="section-head"><view class="section-title">家庭与设备</view><view wx:if="{{capabilities.canInvite}}" class="section-more" bindtap="goMembers">管理家人 ›</view><view wx:elif="{{capabilities.canFamily}}" class="section-more" bindtap="goMessages">家人留言 ›</view></view>
       <view class="card">
         <view wx:if="{{current}}" class="list-item" bindtap="chooseDevice">
@@ -178,6 +200,15 @@
         <view wx:else class="list-item" bindtap="goBind">
           <view class="list-icon"><image class="ico-sm" src="/assets/icons/plus-jade.png"></image></view>
           <view class="flex1"><view class="list-title">还没有绑定设备</view><view class="list-sub">输入服务站提供的 6 位绑定码</view></view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view wx:if="{{relation === 'owner'}}" id="mine-wifi" class="list-item" bindtap="goWifi">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/wifi-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">网络设置</view>
+            <view class="list-sub">WiFi 在线配置与无屏扫码配网</view>
+          </view>
           <text class="chevron">›</text>
         </view>
 
@@ -236,6 +267,25 @@
     <view class="section">
       <view class="section-head"><view class="section-title">我的内容</view></view>
       <view class="card">
+        <view wx:if="{{isStaff}}" id="mine-jobs" class="list-item" bindtap="goJobs">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/clipboard-list-jade.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">岗位中心</view>
+            <view class="list-sub">{{jobsReady ? ('进行中 ' + jobActive + ' · 待审批 ' + jobPending) : '岗位启动、审批与执行记录'}}</view>
+          </view>
+          <view wx:if="{{jobPending}}" class="mini-count mini-count-danger">{{jobPending}}</view>
+          <text class="chevron">›</text>
+        </view>
+
+        <view wx:if="{{isStaff}}" id="mine-skills" class="list-item" bindtap="goSkills">
+          <view class="list-icon"><image class="ico-sm" src="/assets/icons/sparkles-copper.png"></image></view>
+          <view class="flex1">
+            <view class="list-title">技能市场</view>
+            <view class="list-sub">按设备安装、启停与评价技能</view>
+          </view>
+          <text class="chevron">›</text>
+        </view>
+
         <view id="mine-downloads" class="list-item" bindtap="goDownloads">
           <view class="list-icon"><image class="ico-sm" src="/assets/icons/drama-jade.png"></image></view>
           <view class="flex1">

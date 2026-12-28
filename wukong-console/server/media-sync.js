@@ -102,6 +102,25 @@ function verifyAudioFileSignature(id, exp, sig) {
   } catch { return false; }
 }
 
+function signAppMediaStreamUrl(type, id, ttlMs = 5 * 60 * 1000, baseOverride = '') {
+  const c = cfg();
+  const kind = type === 'audio' ? 'audio' : 'music';
+  const base = String(baseOverride || c.publicBase || 'https://yunbanzhang.tingxin.love').replace(/\/+$/, '');
+  const exp = Date.now() + Math.max(30000, Number(ttlMs) || 5 * 60 * 1000);
+  const sig = crypto.createHmac('sha256', streamSecret()).update(`media:${kind}:${id}:${exp}`).digest('hex');
+  return `${base}/api/app/v1/media/${kind}/${encodeURIComponent(id)}/stream?exp=${exp}&sig=${sig}`;
+}
+
+function verifyAppMediaStreamSignature(type, id, exp, sig) {
+  if (!exp || !sig) return false;
+  if (Number(exp) < Date.now()) return false;
+  const kind = type === 'audio' ? 'audio' : 'music';
+  const expected = crypto.createHmac('sha256', streamSecret()).update(`media:${kind}:${id}:${exp}`).digest('hex');
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(String(sig)));
+  } catch { return false; }
+}
+
 const MUSIC_INDEX_KEY = 'musicIndexState';
 const MUSIC_INDEX_MAX_BYTES = 64000;
 
@@ -398,6 +417,7 @@ function ensureSyncDir() {
 
 module.exports = {
   SYNC_DIR, cfg, signMusicFileUrl, verifyMusicFileSignature, signAudioFileUrl, verifyAudioFileSignature,
+  signAppMediaStreamUrl, verifyAppMediaStreamSignature,
   pushLocalFile, syncTrack, ensureSyncDir,
   pushMusicIndex, ensureMusicIndex, retryMusicIndex, getMusicIndexState, reconcileRobotFileNames,
 };

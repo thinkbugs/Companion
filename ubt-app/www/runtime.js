@@ -130,6 +130,7 @@
     view: 'div', text: 'span', image: 'img',
     'scroll-view': 'div', picker: 'div', switch: 'div', slider: 'div',
     input: 'input', textarea: 'textarea', button: 'button',
+    canvas: 'canvas',
   };
 
   var WXFILE = 'wxfile://';
@@ -142,8 +143,27 @@
     if (ext === 'm4a') return 'audio/mp4';
     if (ext === 'png') return 'image/png';
     if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+    if (ext === 'gif') return 'image/gif';
+    if (ext === 'webp') return 'image/webp';
+    if (ext === 'pdf') return 'application/pdf';
+    if (ext === 'mp4') return 'video/mp4';
     if (ext === 'json') return 'application/json';
+    if (ext === 'txt') return 'text/plain';
     return 'application/octet-stream';
+  }
+
+  function extOfBytes(buf) {
+    var u = new Uint8Array(buf);
+    var n = u.length;
+    if (n > 3 && u[0] === 0xFF && u[1] === 0xD8 && u[2] === 0xFF) return '.jpg';
+    if (n > 7 && u[0] === 0x89 && u[1] === 0x50 && u[2] === 0x4E && u[3] === 0x47) return '.png';
+    if (n > 3 && u[0] === 0x47 && u[1] === 0x49 && u[2] === 0x46) return '.gif';
+    if (n > 11 && u[0] === 0x52 && u[1] === 0x49 && u[2] === 0x46 && u[3] === 0x46 &&
+        u[8] === 0x57 && u[9] === 0x45 && u[10] === 0x42 && u[11] === 0x50) return '.webp';
+    if (n > 3 && u[0] === 0x25 && u[1] === 0x50 && u[2] === 0x44 && u[3] === 0x46) return '.pdf';
+    if (n > 3 && u[0] === 0x52 && u[1] === 0x49 && u[2] === 0x46 && u[3] === 0x46) return '.wav';
+    if (n > 3 && u[0] === 0x49 && u[1] === 0x44 && u[2] === 0x33) return '.mp3';
+    return '.bin';
   }
 
   function fileUrl(path) {
@@ -618,6 +638,43 @@
     });
   }
 
+  function imagePreview(opts) {
+    var urls = (opts.urls || []).map(function (u) { return fileUrl(u); }).filter(Boolean);
+    if (!urls.length) return;
+    var curUrl = fileUrl(opts.current);
+    var idx = urls.indexOf(curUrl);
+    if (idx < 0) idx = 0;
+    var el = document.createElement('div');
+    el.className = 'wx-preview';
+    el.innerHTML = '<div class="wx-preview-stage"><img class="wx-preview-img" alt=""></div>' +
+      '<div class="wx-preview-count"></div>' +
+      (urls.length > 1 ? '<button class="wx-preview-nav prev">‹</button><button class="wx-preview-nav next">›</button>' : '');
+    uiRoot().appendChild(el);
+    var img = el.querySelector('.wx-preview-img');
+    var count = el.querySelector('.wx-preview-count');
+    function render() {
+      img.src = urls[idx];
+      count.textContent = (idx + 1) + ' / ' + urls.length;
+    }
+    function close() { el.remove(); opts.complete && opts.complete({}); }
+    render();
+    el.addEventListener('click', function (e) {
+      var t = e.target;
+      if (t.classList && t.classList.contains('prev')) { idx = (idx - 1 + urls.length) % urls.length; render(); return; }
+      if (t.classList && t.classList.contains('next')) { idx = (idx + 1) % urls.length; render(); return; }
+      close();
+    });
+    var sx = 0;
+    el.addEventListener('touchstart', function (e) { sx = e.touches[0].clientX; }, { passive: true });
+    el.addEventListener('touchend', function (e) {
+      var dx = e.changedTouches[0].clientX - sx;
+      if (urls.length > 1 && Math.abs(dx) > 50) {
+        idx = (idx + (dx < 0 ? 1 : -1) + urls.length) % urls.length;
+        render();
+      }
+    }, { passive: true });
+  }
+
   function openPicker(el) {
     var cfg = el.__cfg || {};
     if (cfg.mode === 'date' || cfg.mode === 'time') { nativePicker(el, cfg); return; }
@@ -1049,6 +1106,17 @@
       };
     },
 
+    getWindowInfo: function () {
+      return {
+        pixelRatio: window.devicePixelRatio || 2,
+        windowWidth: window.innerWidth, windowHeight: window.innerHeight,
+        screenWidth: window.screen ? window.screen.width : window.innerWidth,
+        screenHeight: window.screen ? window.screen.height : window.innerHeight,
+        statusBarHeight: 24, screenTop: 0,
+        safeArea: { left: 0, top: 24, right: window.innerWidth, bottom: window.innerHeight, width: window.innerWidth, height: Math.max(0, window.innerHeight - 24) },
+      };
+    },
+
     getSetting: function (opts) {
       if (!NATIVE) { opts.success && opts.success({ authSetting: {} }); return; }
       var id = 'm' + (++cbSeq);
@@ -1075,6 +1143,35 @@
     getRecorderManager: function () { return recorderManager; },
     createInnerAudioContext: function () { return new InnerAudioContext(); },
 
+    previewImage: function (opts) { imagePreview(opts || {}); },
+
+    downloadFile: function (opts) {
+      opts = opts || {};
+      wx.request({
+        url: opts.url,
+        method: 'GET',
+        header: opts.header || {},
+        timeout: opts.timeout || 60000,
+        responseType: 'arraybuffer',
+        success: function (res) {
+          var data = res.data;
+          if (res.statusCode >= 200 && res.statusCode < 300 && data && data.byteLength) {
+            var path = WXFILE + 'tmp/dl-' + (++tmpSeq) + extOfBytes(data);
+            VFS[path] = { bytes: new Uint8Array(data) };
+            delete blobCache[path];
+            opts.success && opts.success({ statusCode: res.statusCode, tempFilePath: path });
+          } else {
+            opts.success && opts.success({ statusCode: res.statusCode, tempFilePath: '' });
+          }
+          opts.complete && opts.complete({});
+        },
+        fail: function (err) {
+          opts.fail && opts.fail({ errMsg: (err && err.errMsg) || 'downloadFile:fail' });
+          opts.complete && opts.complete({});
+        },
+      });
+    },
+
     shareFileMessage: function (opts) {
       var entry = VFS[opts.filePath];
       if (!entry || !NATIVE) { opts.fail && opts.fail({ errMsg: 'share:fail unsupported' }); return; }
@@ -1091,12 +1188,66 @@
     exitMiniProgram: function () { if (NATIVE) NATIVE.exitApp(); },
 
     createSelectorQuery: function () {
-      var q = [];
+      var ops = [];
+      function describe(el, op) {
+        if (!el) return null;
+        var f = op.fields || {};
+        var r = null;
+        function rect() { if (!r) r = el.getBoundingClientRect(); return r; }
+        if (op.rect) {
+          var b = rect();
+          return { id: el.id || '', dataset: el.__ds || {}, left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height };
+        }
+        if (op.scroll) {
+          return { scrollTop: el.scrollTop || 0, scrollLeft: el.scrollLeft || 0, scrollHeight: el.scrollHeight || 0, scrollWidth: el.scrollWidth || 0 };
+        }
+        var out = {};
+        if (f.id) out.id = el.id || '';
+        if (f.dataset) out.dataset = el.__ds || {};
+        if (f.node) out.node = el;
+        if (f.size) { var b2 = rect(); out.width = b2.width; out.height = b2.height; }
+        if (f.rect) { var b3 = rect(); out.left = b3.left; out.right = b3.right; out.top = b3.top; out.bottom = b3.bottom; out.width = b3.width; out.height = b3.height; }
+        if (f.scrollOffset) { out.scrollTop = el.scrollTop || 0; out.scrollLeft = el.scrollLeft || 0; out.scrollHeight = el.scrollHeight || 0; out.scrollWidth = el.scrollWidth || 0; }
+        if (f.properties) out.properties = el.__p || {};
+        if (f.context) { try { out.context = el.getContext ? el.getContext('2d') : null; } catch (e) { out.context = null; } }
+        if (f.computedStyle && Array.isArray(f.computedStyle)) {
+          try {
+            var cs = getComputedStyle(el); out.computedStyle = {};
+            f.computedStyle.forEach(function (k) { out.computedStyle[k] = cs.getPropertyValue(k) || cs[k]; });
+          } catch (e) { out.computedStyle = {}; }
+        }
+        return out;
+      }
       var api = {
-        select: function (sel) { q.push(sel); return api; },
-        selectAll: function (sel) { q.push(sel); return api; },
-        boundingClientRect: function (cb) { cb && cb(q.length && document.querySelector(q[0]) ? document.querySelector(q[0]).getBoundingClientRect() : null); return api; },
-        exec: function (cb) { cb && cb([]); },
+        in: function () { return api; },
+        select: function (sel) { ops.push({ all: false, sel: sel, fields: null, rect: false, scroll: false, cb: null }); return api; },
+        selectAll: function (sel) { ops.push({ all: true, sel: sel, fields: null, rect: false, scroll: false, cb: null }); return api; },
+        selectViewport: function () { ops.push({ all: false, viewport: true, fields: null, rect: false, scroll: false, cb: null }); return api; },
+        fields: function (f, cb) { var op = ops[ops.length - 1]; if (op) { op.fields = f || {}; if (cb) op.cb = cb; } return api; },
+        boundingClientRect: function (cb) { var op = ops[ops.length - 1]; if (op) { op.rect = true; if (cb) op.cb = cb; } return api; },
+        scrollOffset: function (cb) { var op = ops[ops.length - 1]; if (op) { op.scroll = true; if (cb) op.cb = cb; } return api; },
+        exec: function (cb) {
+          var page = currentPage();
+          var root = (page && page.__root) || document;
+          var res = ops.map(function (op) {
+            if (op.viewport) {
+              if (op.rect) return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight, width: window.innerWidth, height: window.innerHeight };
+              return { scrollTop: window.scrollY || 0, scrollLeft: window.scrollX || 0, scrollHeight: document.documentElement.scrollHeight, scrollWidth: document.documentElement.scrollWidth };
+            }
+            var nodes = [];
+            try {
+              if (op.all) nodes = Array.prototype.slice.call(root.querySelectorAll(op.sel));
+              else { var one = root.querySelector(op.sel); nodes = one ? [one] : []; }
+            } catch (e) { nodes = []; }
+            var items = nodes.map(function (el) { return describe(el, op); });
+            if (op.all) return items;
+            return items.length ? items[0] : null;
+          });
+          for (var i = 0; i < ops.length; i++) {
+            if (ops[i].cb) { try { ops[i].cb(res[i]); } catch (e) {} }
+          }
+          cb && cb(res);
+        },
       };
       return api;
     },
@@ -1273,6 +1424,7 @@
     page.route = route;
     page.options = query || {};
     page.data = deepClone(cfg.data || {});
+    if (route === 'pages/mine/index' && page.data.version) page.data.version = VERSION;
     page.__def = def;
     page.__cfg = def.cfg || {};
     page.__mounted = false;

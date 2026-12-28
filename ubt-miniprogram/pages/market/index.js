@@ -155,7 +155,7 @@ Page({
     const p = this.data.selected;
     const d = this.data.device;
     if (!p || !d || this.data.claiming) return;
-    if (!this.data.canClaim) { wx.showToast({ title: '仅设备主人或服务站员工可领取', icon: 'none' }); return; }
+    if (!this.data.canClaim) { wx.showToast({ title: '仅设备主人或服务站顾问可领取', icon: 'none' }); return; }
     if (p.claimed) { this.goShows(); return; }
     if (p.expired) { wx.showToast({ title: '该授权已到期，请联系服务站', icon: 'none' }); return; }
     this.setData({ claiming: true });

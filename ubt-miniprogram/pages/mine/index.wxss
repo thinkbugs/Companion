@@ -1,4 +1,10 @@
 .music-entry-icon { background: linear-gradient(145deg, #2f6b57, #1b3e31); }
+.profile-card { border-color: rgba(47, 107, 87, 0.14); }
+.profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10rpx; margin-top: 18rpx; }
+.profile-cell { padding: 12rpx 14rpx; border-radius: 14rpx; background: #f6f8f3; }
+.profile-label { font-size: 19rpx; color: #8b9890; }
+.profile-value { margin-top: 3rpx; font-size: 23rpx; font-weight: 620; color: #24483c; word-break: break-all; }
+.profile-foot { margin-top: 14rpx; font-size: 20rpx; color: #8b9890; }
 
 .mine-hero {
   position: relative;
@@ -132,6 +138,33 @@
   background: #eef2ee; color: #5d6d64; font-size: 20rpx;
   display: flex; align-items: center; justify-content: center;
 }
+.mini-count-danger { background: #f8e7e4; color: #a8423a; }
+
+.jobs-quick {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 22rpx 24rpx;
+}
+.jobs-quick-icon {
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 18rpx;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #e3efe9;
+}
+.staff-links {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 12rpx; margin-top: 18rpx;
+}
+.staff-link {
+  padding: 16rpx 8rpx; border-radius: 14rpx; text-align: center;
+  font-size: 22rpx; font-weight: 600; color: #24483c;
+  background: #f4f7f3; border: 1rpx solid rgba(47, 107, 87, 0.12);
+}
+.staff-link:active { background: #e3efe9; }
 .setting-row { padding: 8rpx 0 4rpx; }
 .advanced-panel {
   margin-top: 16rpx; padding: 20rpx; border-radius: 18rpx; background: #f7f5ee;

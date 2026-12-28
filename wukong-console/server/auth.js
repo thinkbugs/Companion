@@ -27,7 +27,7 @@ const ROLES = {
       'faces:read', 'faces:write', 'handoffs:read', 'handoffs:write',
       'leads:read', 'leads:write', 'reviews:read', 'reviews:write',
       'calls:read', 'calls:write', 'orgs:read', 'orgs:write',
-      'users:read', 'users:write', 'audit:read', 'content:read', 'content:write', 'content:review',
+      'users:read', 'users:write', 'audit:read', 'content:read', 'content:write', 'content:review', 'jobs:read', 'jobs:write', 'jobs:run', 'approvals:read', 'approvals:write', 'vision:read', 'shifts:write',
     ],
   },
   ops_admin: {
@@ -44,7 +44,7 @@ const ROLES = {
       'apikeys:read', 'apikeys:write',
       'media:read', 'media:write',
       'actions:read', 'actions:write', 'faces:read', 'faces:write', 'handoffs:read', 'handoffs:write',
-      'leads:read', 'leads:write', 'reviews:read', 'calls:read', 'calls:write', 'calls:dial', 'orgs:read', 'content:read', 'content:write',
+      'leads:read', 'leads:write', 'reviews:read', 'calls:read', 'calls:write', 'calls:dial', 'orgs:read', 'content:read', 'content:write', 'jobs:read', 'jobs:write', 'jobs:run', 'approvals:read', 'approvals:write', 'vision:read', 'shifts:write',
     ],
   },
   city_manager: {
@@ -58,7 +58,7 @@ const ROLES = {
       'skills:read', 'workflows:read', 'orchestrations:read', 'orchestrations:write',
       'media:read', 'actions:read', 'faces:read', 'faces:write', 'handoffs:read', 'handoffs:write',
       'leads:read', 'leads:write', 'reviews:read', 'reviews:write',
-      'calls:read', 'calls:write', 'orgs:read', 'users:read', 'users:write', 'content:read',
+      'calls:read', 'calls:write', 'orgs:read', 'users:read', 'users:write', 'content:read', 'jobs:read', 'jobs:run', 'approvals:read', 'approvals:write', 'vision:read',
     ],
   },
   kb_editor: {
@@ -83,6 +83,7 @@ const ROLES = {
       'skills:read', 'workflows:read', 'orchestrations:read', 'media:read', 'actions:read',
       'faces:read', 'faces:write', 'handoffs:read', 'handoffs:write',
       'leads:read', 'leads:write', 'reviews:read', 'calls:read', 'orgs:read', 'users:read', 'content:read',
+      'jobs:read', 'jobs:run', 'approvals:read', 'approvals:write', 'vision:read',
     ],
   },
   advisor: {

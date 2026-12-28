@@ -55,7 +55,7 @@
               <view class="person-name">{{item.name}}</view>
               <view class="person-relation">{{item.relation}}</view>
             </view>
-            <view class="person-meta">首次对话 {{item.firstTalkText}} · {{item.memoryCount}} 条记忆</view>
+            <view class="person-meta">{{item.timeText}} · {{item.memoryCount}} 条记忆</view>
             <view class="person-state {{item.memoryEnabled ? 'on' : 'off'}}">{{item.memoryEnabled ? '记忆已授权' : '记忆已关闭'}}</view>
           </view>
           <view class="person-side" catchtap="noop">

@@ -32,12 +32,19 @@ function normalizePerson(p) {
   const count = p.memory_count !== undefined ? p.memory_count
     : p.memoryCount !== undefined ? p.memoryCount : (Array.isArray(p.memories) ? p.memories.length : 0);
   const enabled = p.memory_enabled !== undefined ? p.memory_enabled : p.memoryEnabled;
+  const firstTalk = whenText(p.first_talk_at || p.firstTalkAt || p.first_chat_at || p.first_seen_at || p.firstSeenAt);
+  const lastSeen = whenText(p.last_seen_at || p.lastSeenAt || p.updated_at || p.updatedAt);
+  const timeText = firstTalk !== '暂无记录'
+    ? `首次对话 ${firstTalk}`
+    : (lastSeen !== '暂无记录' ? `最近识别 ${lastSeen}` : '暂无对话记录');
+  const id = String(p.id !== undefined ? p.id : (p.person_id || p.personId));
   return {
-    id: String(p.id !== undefined ? p.id : (p.person_id || p.personId)),
+    id,
     name: p.name || p.display_name || p.displayName || '未命名人物',
     initial: (p.name || p.display_name || p.displayName || '人').slice(0, 1),
     relation: relationText(p.relation || p.relationship),
-    firstTalkText: whenText(p.first_talk_at || p.firstTalkAt || p.first_chat_at || p.first_seen_at || p.firstSeenAt || p.created_at),
+    firstTalkText: firstTalk,
+    timeText,
     memoryCount: Number(count) || 0,
     memoryEnabled: enabled !== false,
   };

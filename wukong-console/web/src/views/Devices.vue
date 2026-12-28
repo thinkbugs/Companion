@@ -81,6 +81,13 @@
             <span style="font-size: 12px">{{ row.battery === null || row.battery === undefined ? '未知' : row.battery + '%' }}{{ row.charging ? ' · 充电' : '' }}</span>
           </template>
         </el-table-column>
+        <el-table-column label="语音 / 动作" width="150">
+          <template #default="{ row }">
+            <el-tag v-if="row.voicePaused !== null && row.voicePaused !== undefined" size="small" :type="row.voicePaused ? 'warning' : 'success'" effect="plain">{{ row.voicePaused ? '语音暂停' : '语音就绪' }}</el-tag>
+            <el-tag v-if="row.motionAllowed !== null && row.motionAllowed !== undefined" size="small" :type="row.motionAllowed ? 'success' : 'warning'" effect="plain" style="margin-left: 4px">{{ row.motionAllowed ? '动作允许' : '动作禁用' }}</el-tag>
+            <span v-if="(row.voicePaused === null || row.voicePaused === undefined) && (row.motionAllowed === null || row.motionAllowed === undefined)" class="muted" style="font-size: 12px">未探测</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="firmware" label="固件" min-width="170" show-overflow-tooltip />
         <el-table-column label="机构" width="150"><template #default="{ row }">{{ row.orgName || '-' }}</template></el-table-column>
         <el-table-column label="设备组" min-width="140">
@@ -117,7 +124,7 @@
         <el-form-item label="SN（必填）"><el-input v-model="form.sn" placeholder="EAA008UBT..." /></el-form-item>
         <el-form-item label="MAC 地址"><el-input v-model="form.mac" placeholder="AA:BB:CC:DD:EE:FF" /></el-form-item>
         <el-form-item label="资产编号"><el-input v-model="form.assetNo" placeholder="可选" /></el-form-item>
-        <el-form-item label="名称"><el-input v-model="form.name" placeholder="示例机器人" /></el-form-item>
+        <el-form-item label="名称"><el-input v-model="form.name" placeholder="云班长01" /></el-form-item>
         <el-form-item label="IP 地址"><el-input v-model="form.ip" placeholder="192.168.1.100" /></el-form-item>
         <el-form-item label="SDK 端口"><el-input-number v-model="form.sdkPort" :min="1" :max="65535" /></el-form-item>
         <el-form-item label="分组"><el-input v-model="form.group" placeholder="大厅 / 家庭" /></el-form-item>

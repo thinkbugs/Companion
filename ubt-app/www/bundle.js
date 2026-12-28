@@ -1,4 +1,4 @@
-window.__APP_CFG={"pages":["pages/home/index","pages/chat/index","pages/control/index","pages/shows/index","pages/market/index","pages/ticket/index","pages/messages/index","pages/voice/index","pages/rituals/index","pages/appointment/index","pages/mine/index","pages/account/index","pages/login/index","pages/bind/index","pages/reminders/index","pages/faces/index","pages/members/index","pages/staff/index","pages/favorites/index","pages/guide/index","pages/about/index","pages/feedback/index","pages/contact/index","pages/people/index","pages/people/detail/index","pages/music/index"],"window":{"navigationBarBackgroundColor":"#12241f","navigationBarTextStyle":"white","navigationBarTitleText":"云班长","backgroundColor":"#f4f0e6","backgroundTextStyle":"dark","enablePullDownRefresh":false},"tabBar":{"color":"#6b7a73","selectedColor":"#2f6b57","backgroundColor":"#ffffff","borderStyle":"white","list":[{"pagePath":"pages/home/index","text":"首页","iconPath":"assets/icons/home-muted.png","selectedIconPath":"assets/icons/home-jade.png"},{"pagePath":"pages/chat/index","text":"对话","iconPath":"assets/icons/message-circle-muted.png","selectedIconPath":"assets/icons/message-circle-jade.png"},{"pagePath":"pages/control/index","text":"遥控","iconPath":"assets/icons/gamepad-2-muted.png","selectedIconPath":"assets/icons/gamepad-2-jade.png"},{"pagePath":"pages/shows/index","text":"表演","iconPath":"assets/icons/drama-muted.png","selectedIconPath":"assets/icons/drama-jade.png"},{"pagePath":"pages/mine/index","text":"我的","iconPath":"assets/icons/user-round-muted.png","selectedIconPath":"assets/icons/user-round-jade.png"}]},"version":"0.20.0"};
+window.__APP_CFG={"pages":["pages/home/index","pages/chat/index","pages/control/index","pages/shows/index","pages/market/index","pages/ticket/index","pages/messages/index","pages/voice/index","pages/rituals/index","pages/appointment/index","pages/mine/index","pages/forbidden/index","pages/account/index","pages/login/index","pages/bind/index","pages/reminders/index","pages/faces/index","pages/members/index","pages/staff/index","pages/wifi/index","pages/favorites/index","pages/guide/index","pages/about/index","pages/feedback/index","pages/contact/index","pages/people/index","pages/people/detail/index","pages/music/index","pages/jobs/index","pages/jobs/detail/index","pages/jobs/session/index","pages/jobs/approvals/index","pages/jobs/reports/index","pages/jobs/schedule/index","pages/skills/market/index"],"window":{"navigationBarBackgroundColor":"#12241f","navigationBarTextStyle":"white","navigationBarTitleText":"云班长","backgroundColor":"#f4f0e6","backgroundTextStyle":"dark","enablePullDownRefresh":false},"tabBar":{"color":"#6b7a73","selectedColor":"#2f6b57","backgroundColor":"#ffffff","borderStyle":"white","list":[{"pagePath":"pages/home/index","text":"首页","iconPath":"assets/icons/home-muted.png","selectedIconPath":"assets/icons/home-jade.png"},{"pagePath":"pages/chat/index","text":"对话","iconPath":"assets/icons/message-circle-muted.png","selectedIconPath":"assets/icons/message-circle-jade.png"},{"pagePath":"pages/control/index","text":"遥控","iconPath":"assets/icons/gamepad-2-muted.png","selectedIconPath":"assets/icons/gamepad-2-jade.png"},{"pagePath":"pages/shows/index","text":"表演","iconPath":"assets/icons/drama-muted.png","selectedIconPath":"assets/icons/drama-jade.png"},{"pagePath":"pages/mine/index","text":"我的","iconPath":"assets/icons/user-round-muted.png","selectedIconPath":"assets/icons/user-round-jade.png"}]},"version":"0.23.0"};
 window.__MODS={};
 window.__PAGES={};
 var __def=function(id,fn){window.__MODS[id]=fn;};
@@ -94,7 +94,9 @@ function request(path, options) {
       success(res) {
         const data = res.data || {};
         if (res.statusCode === 401) {
-          if (!opts.noAuthRedirect) {
+          const sessionInvalid = data.code === 'app_session_invalid'
+            || (!data.code && /登录已过期|未登录/.test(String(data.error || '')));
+          if (!opts.noAuthRedirect && sessionInvalid) {
             clearSession();
             const pages = getCurrentPages();
             const route = pages.length ? pages[pages.length - 1].route : '';
@@ -116,7 +118,14 @@ function request(path, options) {
           resolve(data);
           return;
         }
-        reject({ status: res.statusCode, message: data.detail || data.error || ('请求失败 HTTP ' + res.statusCode), data });
+        reject({
+          status: res.statusCode,
+          code: data.code || '',
+          message: data.detail || data.error || data.message || data.hint || ('请求失败 HTTP ' + res.statusCode),
+          hint: data.hint || '',
+          retryable: !!data.retryable,
+          data,
+        });
       },
       fail(err) {
         reject({ status: 0, message: (err && err.errMsg) || '网络不可达', error: err });
@@ -175,7 +184,14 @@ function logout() {
 }
 
 function me() { return request('/api/app/v1/me'); }
-function overview(deviceId) { return request('/api/app/v1/me/overview' + (deviceId ? '?deviceId=' + deviceId : '')); }
+function overview(deviceId) {
+  const qs = [];
+  if (deviceId) qs.push('deviceId=' + deviceId);
+  qs.push('_t=' + Date.now());
+  return request('/api/app/v1/me/overview?' + qs.join('&'), {
+    header: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+  });
+}
 function updateMe(data) { return request('/api/app/v1/me', { method: 'PATCH', data }); }
 function devices() { return request('/api/app/v1/devices'); }
 function device(id) { return request('/api/app/v1/devices/' + id); }
@@ -215,6 +231,17 @@ function forgetFace(id, faceId) { return request('/api/app/v1/devices/' + id + '
 
 function sensor(id) { return request('/api/app/v1/devices/' + id + '/sensor'); }
 
+function arrayBufferText(buf) {
+  try {
+    const bytes = new Uint8Array(buf);
+    let str = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      str += '%' + ('00' + bytes[i].toString(16)).slice(-2);
+    }
+    return decodeURIComponent(str);
+  } catch (e) { return ''; }
+}
+
 function visionSnapshot(id, timeout) {
   return new Promise((resolve, reject) => {
     const token = getToken();
@@ -226,7 +253,17 @@ function visionSnapshot(id, timeout) {
       header: token ? { Authorization: 'Bearer ' + token } : {},
       success(res) {
         if (res.statusCode === 200 && res.data && res.data.byteLength) { resolve(res.data); return; }
-        reject({ status: res.statusCode, message: res.statusCode === 429 ? '画面刷新太频繁' : '读取设备画面失败' });
+        let detail = '';
+        if (res.data && res.data.byteLength) {
+          try {
+            const body = JSON.parse(arrayBufferText(res.data) || '{}');
+            detail = body.error || body.message || '';
+          } catch (e) { detail = ''; }
+        }
+        reject({
+          status: res.statusCode,
+          message: res.statusCode === 429 ? '画面刷新太频繁' : (detail || ('读取设备画面失败（HTTP ' + res.statusCode + '）')),
+        });
       },
       fail(err) { reject({ status: 0, message: (err && err.errMsg) || '画面不可达' }); },
     });
@@ -241,6 +278,7 @@ function unbindMe(id) { return request('/api/app/v1/devices/' + id + '/members/m
 function alerts() { return request('/api/app/v1/alerts'); }
 function handoffs() { return request('/api/app/v1/handoffs'); }
 function staffOverview() { return request('/api/app/v1/staff/overview'); }
+function staffHome() { return request('/api/app/v1/staff/home', { timeout: 15000 }); }
 function runStaffSchedule(id) { return request('/api/app/v1/staff/schedules/' + id + '/run', { method: 'POST', timeout: 20000 }); }
 function resolveStaffHandoff(id) { return request('/api/app/v1/staff/handoffs/' + id + '/resolve', { method: 'POST' }); }
 function resolveStaffAlert(id) { return request('/api/app/v1/staff/alerts/' + id + '/resolve', { method: 'POST' }); }
@@ -248,9 +286,16 @@ function memories() { return request('/api/app/v1/memories'); }
 function deleteMemory(id) { return request('/api/app/v1/memories/' + id, { method: 'DELETE' }); }
 function people() { return request('/openapi/v1/people', { noAuthRedirect: true, appTokenHeader: true }); }
 function personMemory(id) { return request('/openapi/v1/people/' + encodeURIComponent(id) + '/memory', { noAuthRedirect: true, appTokenHeader: true }); }
-function updatePersonMemory(personId, memoryId, content) {
+function addPersonMemory(id, content, type) {
+  return request('/openapi/v1/people/' + encodeURIComponent(id) + '/memory', {
+    method: 'POST', data: { content, type: type || 'fact' }, noAuthRedirect: true, appTokenHeader: true,
+  });
+}
+function updatePersonMemory(personId, memoryId, content, type) {
+  const data = { content };
+  if (type) data.type = type;
   return request('/openapi/v1/people/' + encodeURIComponent(personId) + '/memory/' + encodeURIComponent(memoryId), {
-    method: 'PATCH', data: { content }, noAuthRedirect: true, appTokenHeader: true,
+    method: 'PATCH', data, noAuthRedirect: true, appTokenHeader: true,
   });
 }
 function deletePersonMemory(personId, memoryId) {
@@ -274,6 +319,17 @@ function stopDeviceMusic(id) {
     method: 'POST', noAuthRedirect: true, appTokenHeader: true,
   });
 }
+function openDevices() {
+  return request('/openapi/v1/devices', { noAuthRedirect: true, appTokenHeader: true });
+}
+function openDeviceStatus(id) {
+  return request('/openapi/v1/devices/' + encodeURIComponent(id) + '/status', { noAuthRedirect: true, appTokenHeader: true, timeout: 12000 });
+}
+function openDeviceCommand(id, body, timeout) {
+  return request('/openapi/v1/devices/' + encodeURIComponent(id) + '/command', {
+    method: 'POST', data: body, noAuthRedirect: true, appTokenHeader: true, timeout: timeout || 20000,
+  });
+}
 function media() { return request('/api/app/v1/media'); }
 function favorites(kind) { return request('/api/app/v1/favorites' + (kind ? '?kind=' + encodeURIComponent(kind) : '')); }
 function addFavorite(kind, refId, label) { return request('/api/app/v1/favorites', { method: 'POST', data: { kind, refId, label } }); }
@@ -282,6 +338,27 @@ function removeFavorite(id) { return request('/api/app/v1/favorites/' + id, { me
 function remoteMove(deviceId, dir, step) { return request('/api/app/v1/devices/' + deviceId + '/remote/move', { method: 'POST', data: { dir, step }, timeout: 12000 }); }
 function remoteStop(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/remote/stop', { method: 'POST', timeout: 12000 }); }
 function remoteStatus(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/remote/status', { timeout: 8000 }); }
+function wifiStatus(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/wifi/status', { timeout: 12000 }); }
+function wifiScan(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/wifi/scan', { method: 'POST', timeout: 20000 }); }
+function wifiConnect(deviceId, data) {
+  return request('/api/app/v1/devices/' + deviceId + '/wifi/connect', {
+    method: 'POST', data: data || {}, timeout: 30000,
+  });
+}
+function wifiForget(deviceId, data) {
+  return request('/api/app/v1/devices/' + deviceId + '/wifi/forget', {
+    method: 'POST', data: data || {}, timeout: 15000,
+  });
+}
+function deviceVoice(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/voice', { timeout: 8000 }); }
+function deviceVoiceSilence(deviceId, on) {
+  return request('/api/app/v1/devices/' + deviceId + '/voice/silence', {
+    method: 'POST', data: { on: !!on }, timeout: 15000,
+  });
+}
+function devicePrivacyEvents(deviceId, limit) {
+  return request('/api/app/v1/devices/' + deviceId + '/privacy/events?limit=' + encodeURIComponent(limit || 50), { timeout: 10000 });
+}
 
 function performances(deviceId) { return request('/api/app/v1/performances?deviceId=' + deviceId); }
 function previewPerformance(deviceId, code) { return request('/api/app/v1/devices/' + deviceId + '/performances/' + code + '/preview', { method: 'POST', timeout: 20000 }); }
@@ -307,6 +384,17 @@ function staffJourney(days) { return request('/api/app/v1/staff/journey?days=' +
 
 
 function familyMessages(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/messages'); }
+function notifications(limit, unread) {
+  const qs = ['limit=' + encodeURIComponent(limit || 50)];
+  if (unread) qs.push('unread=1');
+  return request('/api/app/v1/notifications?' + qs.join('&'), { timeout: 12000 });
+}
+function readNotification(id) {
+  return request('/api/app/v1/notifications/' + encodeURIComponent(id) + '/read', { method: 'POST', timeout: 12000 });
+}
+function readAllNotifications() {
+  return request('/api/app/v1/notifications/read-all', { method: 'POST', timeout: 12000 });
+}
 function sendFamilyMessage(deviceId, data) { return request('/api/app/v1/devices/' + deviceId + '/messages', { method: 'POST', data, timeout: 90000 }); }
 function playFamilyMessage(deviceId, messageId) { return request('/api/app/v1/devices/' + deviceId + '/messages/' + messageId + '/play', { method: 'POST', timeout: 90000 }); }
 function rituals(deviceId) { return request('/api/app/v1/devices/' + deviceId + '/rituals'); }
@@ -335,6 +423,86 @@ function marketPackage(id, deviceId) { return request('/api/app/v1/market/packag
 function claimMarketPackage(id, deviceId) { return request('/api/app/v1/market/packages/' + id + '/claim', { method: 'POST', data: { deviceId }, timeout: 20000 }); }
 function marketClaimed(deviceId) { return request('/api/app/v1/market/claimed?deviceId=' + (deviceId || 0)); }
 
+function isDevelopEnv() {
+  try {
+    const info = wx.getAccountInfoSync();
+    return info && info.miniProgram && info.miniProgram.envVersion === 'develop';
+  } catch (e) {
+    return false;
+  }
+}
+function jobs() {
+  if (isDevelopEnv()) {
+    return request('/api/app/v1/jobs?develop=1', { header: { 'x-job-develop': '1' } });
+  }
+  return request('/api/app/v1/jobs');
+}
+function startJob(code, deviceId, params) {
+  return request('/api/app/v1/jobs/' + encodeURIComponent(code) + '/start', {
+    method: 'POST', data: { deviceId, params: params || {} }, timeout: 30000,
+  });
+}
+function jobSessions(query) {
+  const q = [];
+  const p = query || {};
+  if (p.deviceId) q.push('deviceId=' + p.deviceId);
+  if (p.status) q.push('status=' + encodeURIComponent(p.status));
+  if (p.limit) q.push('limit=' + p.limit);
+  return request('/api/app/v1/job-sessions' + (q.length ? '?' + q.join('&') : ''));
+}
+function jobSession(id) { return request('/api/app/v1/job-sessions/' + encodeURIComponent(id)); }
+function jobSessionAction(id, action) {
+  return request('/api/app/v1/job-sessions/' + encodeURIComponent(id) + '/' + action, { method: 'POST', timeout: 15000 });
+}
+function jobEvents(id, since) {
+  return request('/api/app/v1/job-sessions/' + encodeURIComponent(id) + '/events?since=' + (since || 0), { timeout: 12000 });
+}
+function jobArtifacts(id) { return request('/api/app/v1/job-sessions/' + encodeURIComponent(id) + '/artifacts'); }
+function downloadJobArtifact(id, timeout) {
+  return new Promise((resolve, reject) => {
+    const token = getToken();
+    wx.downloadFile({
+      url: getBase() + '/api/app/v1/job-artifacts/' + encodeURIComponent(id) + '/raw',
+      timeout: timeout || 15000,
+      header: token ? { Authorization: 'Bearer ' + token, 'x-app-token': token } : {},
+      success(res) {
+        if (res.statusCode === 200 && res.tempFilePath) { resolve(res.tempFilePath); return; }
+        reject({
+          status: res.statusCode,
+          message: res.statusCode === 404 ? '证据文件不存在或已清理' : ('证据下载失败（HTTP ' + res.statusCode + '）'),
+        });
+      },
+      fail(err) { reject({ status: 0, message: (err && err.errMsg) || '证据下载失败' }); },
+    });
+  });
+}
+function jobApprovals(status) {
+  return request('/api/app/v1/job-approvals?status=' + encodeURIComponent(status || 'pending'));
+}
+function decideApproval(id, decision, note) {
+  return request('/api/app/v1/job-approvals/' + encodeURIComponent(id) + '/decide', {
+    method: 'POST', data: { decision, note: note || '' }, timeout: 15000,
+  });
+}
+function jobShifts() { return request('/api/app/v1/job-shifts'); }
+function createJobShift(data) { return request('/api/app/v1/job-shifts', { method: 'POST', data }); }
+function updateJobShift(id, data) {
+  return request('/api/app/v1/job-shifts/' + encodeURIComponent(id), { method: 'PATCH', data });
+}
+
+function skillMarketCatalog(deviceId) {
+  return request('/api/app/v1/skill-market/catalog?deviceId=' + encodeURIComponent(deviceId), { timeout: 15000 });
+}
+function skillMarketAction(deviceId, skillKey, action) {
+  return request('/api/app/v1/skill-market/devices/' + encodeURIComponent(deviceId) + '/skills/' + encodeURIComponent(skillKey) + '/' + encodeURIComponent(action), { method: 'POST', timeout: 20000 });
+}
+function rateSkill(deviceId, skillKey, rating, comment) {
+  return request('/api/app/v1/skill-market/devices/' + encodeURIComponent(deviceId) + '/skills/' + encodeURIComponent(skillKey) + '/rating', { method: 'POST', data: { rating, comment: comment || '' }, timeout: 15000 });
+}
+function skillMarketVersions(deviceId, skillKey) {
+  return request('/api/app/v1/skill-market/catalog/' + encodeURIComponent(skillKey) + '/versions?deviceId=' + encodeURIComponent(deviceId), { timeout: 15000 });
+}
+
 function familyVoice() { return request('/api/app/v1/family-voice'); }
 function enrollFamilyVoice(data) { return request('/api/app/v1/family-voice', { method: 'POST', data, timeout: 60000 }); }
 function previewFamilyVoice(text) { return request('/api/app/v1/family-voice/preview', { method: 'POST', data: { text }, timeout: 120000 }); }
@@ -348,10 +516,592 @@ module.exports = {
   actions, expressions, reminders, addReminder, deleteReminder,
   faces, registerFace, forgetFace, sensor, visionSnapshot,
   members, createMemberCode, removeMember, unbindMe,
-  alerts, handoffs, staffOverview, runStaffSchedule, resolveStaffHandoff, resolveStaffAlert, memories, deleteMemory,
-  people, personMemory, updatePersonMemory, deletePersonMemory, exportPersonMemory, togglePersonMemory,
-  media, deviceMusic, stopDeviceMusic, favorites, addFavorite, removeFavorite, remoteMove, remoteStop, remoteStatus,
-  performances, previewPerformance, startPerformance, performanceRun, activePerformance, stopPerformance, downloadPerformance, removePerformanceDownload, marketPackages, marketPackage, claimMarketPackage, marketClaimed, requestHandoff, appointmentSlots, createAppointment, myAppointments, cancelAppointment, checkinAppointment, staffAppointments, staffAppointmentAction, staffWindows, anniversaries, createAnniversary, deleteAnniversary, toggleAnniversary, familyMessages, sendFamilyMessage, playFamilyMessage, rituals, createRitual, deleteRitual, toggleRitual, takeTicket, currentTicket, cancelTicket, submitReview, myReview, staffTickets, callTicket, ticketAction, staffReviews, staffJourney, familyVoice, enrollFamilyVoice, previewFamilyVoice, deleteFamilyVoice,
+  alerts, handoffs, staffOverview, staffHome, runStaffSchedule, resolveStaffHandoff, resolveStaffAlert, memories, deleteMemory,
+  people, personMemory, addPersonMemory, updatePersonMemory, deletePersonMemory, exportPersonMemory, togglePersonMemory,
+  media, deviceMusic, stopDeviceMusic, openDevices, openDeviceStatus, openDeviceCommand,
+  favorites, addFavorite, removeFavorite, remoteMove, remoteStop, remoteStatus, wifiStatus, wifiScan, wifiConnect, wifiForget, deviceVoice, deviceVoiceSilence, devicePrivacyEvents,
+  performances, previewPerformance, startPerformance, performanceRun, activePerformance, stopPerformance, downloadPerformance, removePerformanceDownload, marketPackages, marketPackage, claimMarketPackage, marketClaimed, requestHandoff, appointmentSlots, createAppointment, myAppointments, cancelAppointment, checkinAppointment, staffAppointments, staffAppointmentAction, staffWindows, anniversaries, createAnniversary, deleteAnniversary, toggleAnniversary, familyMessages, sendFamilyMessage, playFamilyMessage, notifications, readNotification, readAllNotifications, rituals, createRitual, deleteRitual, toggleRitual, takeTicket, currentTicket, cancelTicket, submitReview, myReview, staffTickets, callTicket, ticketAction, staffReviews, staffJourney, familyVoice, enrollFamilyVoice, previewFamilyVoice, deleteFamilyVoice, skillMarketCatalog, skillMarketAction, rateSkill, skillMarketVersions,
+  jobs, startJob, jobSessions, jobSession, jobSessionAction, jobEvents, jobArtifacts, downloadJobArtifact, jobApprovals, decideApproval, jobShifts, createJobShift, updateJobShift,
+};
+
+});
+__def("utils/jobs-mock.js",function(module,exports,require){
+// 仅 develop 环境、且岗位接口 404/0/503 时使用的演示数据。
+// 页面必须展示“演示数据”标记；不得当作真实执行结果。
+
+const SESSIONS_KEY = 'jobDemoSessions';
+const APPROVALS_KEY = 'jobDemoApprovals';
+const SHIFTS_KEY = 'jobDemoShifts';
+
+function read(key, fallback) {
+  try {
+    const v = wx.getStorageSync(key);
+    return v || fallback;
+  } catch (e) { return fallback; }
+}
+function write(key, value) {
+  try { wx.setStorageSync(key, value); } catch (e) { /* ignore */ }
+}
+function now() { return Date.now(); }
+
+const JOB = {
+  code: 'receptionist',
+  name: '前台接待员',
+  role: 'receptionist',
+  description: '迎宾、识别来访者、询问来意、引导与记录，高风险动作可审批。',
+  status: 'published',
+  currentVersion: 1,
+  paramSchema: [
+    { name: 'area', label: '接待区域', type: 'select', options: ['前厅', '入口'], default: '前厅', required: true },
+    { name: 'greetStyle', label: '问候风格', type: 'select', options: ['标准', '简洁'], default: '标准' },
+    { name: 'notifyStaff', label: '需要通知值班人员', type: 'boolean', default: true, description: '通知他人前会先发起审批' },
+  ],
+};
+
+function jobs() { return [Object.assign({}, JOB)]; }
+
+function sessionsRaw() { return read(SESSIONS_KEY, []); }
+
+function seedCompleted(deviceId) {
+  const list = sessionsRaw();
+  if (list.some((s) => s.id === 'demo_seed_done')) return;
+  const ended = now() - 2 * 3600 * 1000;
+  list.push({
+    id: 'demo_seed_done', jobCode: JOB.code, jobName: JOB.name, deviceId,
+    goal: '接待来访老兵并引导至前台', params: { area: '前厅' },
+    status: 'completed', startedAt: ended - 6 * 60 * 1000, endedAt: ended, demo: true,
+  });
+  write(SESSIONS_KEY, list);
+}
+
+function start(code, deviceId, params) {
+  const all = sessionsRaw();
+  const rec = {
+    id: 'demo_' + now().toString(36),
+    jobCode: code || JOB.code,
+    jobName: JOB.name,
+    deviceId,
+    goal: '接待来访客人',
+    params: params || {},
+    status: 'running',
+    startedAt: now(),
+    endedAt: null,
+    pausedAt: null,
+    resumeCount: 0,
+    demo: true,
+  };
+  all.unshift(rec);
+  write(SESSIONS_KEY, all);
+  return rec;
+}
+
+function find(id) {
+  return sessionsRaw().find((s) => s.id === id) || null;
+}
+
+function elapsed(rec) {
+  const end = rec.pausedAt || rec.endedAt || now();
+  return Math.max(0, end - rec.startedAt);
+}
+
+const APPROVAL_AT = 13000;
+const DONE_AT = 42000;
+
+function approvalFor(rec) {
+  const decided = read(APPROVALS_KEY, {});
+  const state = decided[rec.id] || null;
+  const requestedAt = rec.startedAt + APPROVAL_AT;
+  if (now() < requestedAt && !state) return null;
+  const base = {
+    id: 'demo_ap_' + rec.id,
+    sessionId: rec.id,
+    riskLevel: 'high',
+    title: '跨区域引导需要审批',
+    detail: '访客请求前往档案室，已超出“前厅”区域，需要人工确认。',
+    requestedAt,
+    expiresAt: requestedAt + 60000,
+  };
+  if (state) {
+    return Object.assign(base, {
+      status: state.decision === 'rejected' ? 'rejected' : 'approved',
+      decidedAt: state.decidedAt,
+      decidedBy: 'app:demo',
+      decisionNote: state.note || '',
+    });
+  }
+  if (now() > base.expiresAt) return Object.assign(base, { status: 'expired', decidedBy: 'auto:timeout' });
+  return Object.assign(base, { status: 'pending' });
+}
+
+function decorate(rec) {
+  if (!rec) return null;
+  const ap = rec.status === 'completed' ? null : approvalFor(rec);
+  let status = rec.status;
+  if (rec.status === 'running') {
+    const t = elapsed(rec);
+    if (t >= DONE_AT) status = 'completed';
+    else if (ap && ap.status === 'pending') status = 'waiting_approval';
+  }
+  const end = rec.endedAt || (status === 'completed' ? rec.startedAt + DONE_AT : null);
+  return Object.assign({}, rec, {
+    status,
+    endedAt: end,
+    elapsedMs: status === 'completed' ? DONE_AT : elapsed(rec),
+    approval: ap,
+  });
+}
+
+function session(id) { return decorate(find(id)); }
+
+function listSessions(query) {
+  const p = query || {};
+  const out = sessionsRaw().map(decorate)
+    .filter((s) => !p.deviceId || Number(s.deviceId) === Number(p.deviceId))
+    .filter((s) => !p.status || s.status === p.status)
+    .sort((a, b) => b.startedAt - a.startedAt);
+  return p.limit ? out.slice(0, p.limit) : out;
+}
+
+const STEPS = [
+  { seq: 1, at: 800, kind: 'act', title: '迎宾问候', status: 'done' },
+  { seq: 2, at: 5000, kind: 'observe', title: '识别来访者', status: 'done' },
+  { seq: 3, at: 9000, kind: 'act', title: '询问来意', status: 'done' },
+  { seq: 4, at: 13000, kind: 'approval', title: '跨区域引导审批', status: 'pending' },
+  { seq: 5, at: 22000, kind: 'act', title: '引导至前厅', status: 'pending' },
+  { seq: 6, at: 34000, kind: 'verify', title: '确认送达并记录', status: 'pending' },
+  { seq: 7, at: 40000, kind: 'note', title: '送别并归档', status: 'pending' },
+];
+
+const TOOLS = [
+  { seq: 10, at: 1200, tool: 'say', args: { text: '您好，欢迎来到服务站。' }, status: 'done', latencyMs: 860 },
+  { seq: 11, at: 5200, tool: 'who_is_there', args: {}, status: 'done', latencyMs: 420 },
+  { seq: 12, at: 5600, tool: 'see', args: { labels: ['person'] }, status: 'done', latencyMs: 310 },
+  { seq: 13, at: 9200, tool: 'ask', args: { question: '请问您来办理什么业务？', timeoutMs: 8000 }, status: 'done', latencyMs: 5400 },
+  { seq: 14, at: 13500, tool: 'notify', args: { channel: 'staff', text: '有访客请求进入档案室' }, status: 'pending', riskLevel: 'high' },
+];
+
+function eventsSince(id, since) {
+  const rec = find(id);
+  if (!rec) return [];
+  const d = decorate(rec);
+  let t = d.status === 'completed' ? DONE_AT : d.elapsedMs;
+  if (d.status === 'waiting_approval') t = Math.min(t, APPROVAL_AT + 500);
+  const events = [];
+  let seq = 1;
+  events.push({ seq: seq++, type: 'status', payload: { status: 'created', title: '会话已创建' }, at: 0 });
+  const starts = {};
+  STEPS.forEach((s) => { starts[s.seq] = s.at; });
+  STEPS.forEach((s) => {
+    if (t < s.at) return;
+    const nextAt = s.seq < STEPS.length ? starts[s.seq + 1] : Infinity;
+    const status = d.status === 'completed' || t >= nextAt ? 'done' : 'running';
+    events.push({ seq: seq++, type: 'step', payload: { seq: s.seq, kind: s.kind, title: s.title, status }, at: s.at });
+  });
+  TOOLS.forEach((tool) => {
+    if (t < tool.at) return;
+    if (tool.tool === 'notify' && d.status !== 'completed'
+      && (!d.approval || d.approval.status !== 'approved')) return;
+    events.push({
+      seq: seq++,
+      type: 'tool',
+      payload: { tool: tool.tool, args: tool.args, status: tool.status, latencyMs: tool.latencyMs, riskLevel: tool.riskLevel || 'low' },
+      at: tool.at,
+    });
+  });
+  if (d.approval && t >= APPROVAL_AT - 1000) {
+    events.push({
+      seq: seq++,
+      type: 'approval',
+      payload: {
+        id: d.approval.id, approvalId: d.approval.id, title: d.approval.title,
+        detail: d.approval.detail, status: d.approval.status,
+        riskLevel: d.approval.riskLevel, sessionId: d.approval.sessionId,
+      },
+      at: APPROVAL_AT,
+    });
+  }
+  if (d.status === 'completed') {
+    events.push({ seq: seq++, type: 'status', payload: { status: 'completed', title: '接待完成，已归档' }, at: DONE_AT });
+  }
+  if (d.status === 'paused') {
+    events.push({ seq: seq++, type: 'status', payload: { status: 'paused', title: '已暂停' }, at: d.elapsedMs });
+  }
+  if (d.status === 'aborted') {
+    events.push({ seq: seq++, type: 'status', payload: { status: 'aborted', title: '会话已停止' }, at: d.elapsedMs });
+  }
+  return events
+    .filter((e) => e.seq > Number(since || 0))
+    .map((e) => Object.assign({}, e, {
+      sessionId: id,
+      createdAt: rec.startedAt + e.at,
+      payloadJson: e.payload,
+    }));
+}
+
+function action(id, name) {
+  const all = sessionsRaw();
+  const rec = all.find((s) => s.id === id);
+  if (!rec) throw { status: 404, message: '演示会话不存在' };
+  if (name === 'pause') {
+    if (rec.status !== 'running') return decorate(rec);
+    rec.status = 'paused';
+    rec.pausedAt = now();
+  } else if (name === 'resume') {
+    if (rec.status !== 'paused') return decorate(rec);
+    const pausedMs = now() - (rec.pausedAt || now());
+    rec.startedAt += pausedMs;
+    rec.status = 'running';
+    rec.pausedAt = null;
+    rec.resumeCount = (rec.resumeCount || 0) + 1;
+  } else if (name === 'cancel') {
+    rec.status = 'aborted';
+    rec.endedAt = now();
+    rec.pausedAt = null;
+  } else {
+    throw { status: 400, message: '不支持的演示操作' };
+  }
+  write(SESSIONS_KEY, all);
+  return decorate(rec);
+}
+
+function approvals(status) {
+  const wanted = status || 'pending';
+  let out = collectApprovals(wanted);
+  if (wanted === 'pending' && !out.length) {
+    const all = sessionsRaw();
+    if (!all.some((s) => s.id === 'demo_seed_pending')) {
+      all.unshift({
+        id: 'demo_seed_pending', jobCode: JOB.code, jobName: JOB.name, deviceId: 0,
+        goal: '接待访客并确认是否能进入档案室', params: { area: '前厅' },
+        status: 'running', startedAt: now() - 16000, endedAt: null, pausedAt: null, demo: true,
+      });
+      write(SESSIONS_KEY, all);
+      out = collectApprovals(wanted);
+    }
+  }
+  return out;
+}
+
+function collectApprovals(wanted) {
+  return sessionsRaw()
+    .map(decorate)
+    .filter((s) => s.approval && s.approval.status === wanted)
+    .map((s) => Object.assign({}, s.approval, { jobName: s.jobName, deviceId: s.deviceId }));
+}
+
+function decide(id, decision, note) {
+  const sessionId = String(id).replace(/^demo_ap_/, '');
+  const all = sessionsRaw();
+  const rec = all.find((s) => s.id === sessionId);
+  if (!rec) throw { status: 404, message: '演示审批不存在' };
+  const decided = read(APPROVALS_KEY, {});
+  decided[sessionId] = { decision, note: note || '', decidedAt: now() };
+  write(APPROVALS_KEY, decided);
+  return { id, status: decision === 'rejected' ? 'rejected' : 'approved' };
+}
+
+function shifts(deviceId) {
+  let list = read(SHIFTS_KEY, null);
+  if (!list) {
+    list = [
+      { id: 'demo_shift_1', name: '早班接待', jobCode: JOB.code, jobName: JOB.name, deviceId: deviceId || 0, time: '09:00', days: '每天', enabled: true },
+      { id: 'demo_shift_2', name: '午间值守', jobCode: JOB.code, jobName: JOB.name, deviceId: deviceId || 0, time: '12:30', days: '工作日', enabled: false },
+    ];
+    write(SHIFTS_KEY, list);
+  }
+  return list;
+}
+
+function createShift(data) {
+  const list = shifts(data.deviceId);
+  const rec = Object.assign({ id: 'demo_shift_' + now().toString(36), enabled: true }, data);
+  list.push(rec);
+  write(SHIFTS_KEY, list);
+  return rec;
+}
+
+function toggleShift(id, enabled) {
+  const list = shifts();
+  const rec = list.find((s) => s.id === id);
+  if (!rec) throw { status: 404, message: '演示班次不存在' };
+  rec.enabled = !!enabled;
+  write(SHIFTS_KEY, list);
+  return rec;
+}
+
+module.exports = {
+  jobs, start, session, listSessions, eventsSince, action, approvals, decide,
+  shifts, createShift, toggleShift, seedCompleted,
+};
+
+});
+__def("utils/jobs-util.js",function(module,exports,require){
+const util = require('./util');
+
+function isDevelop() {
+  try {
+    const info = wx.getAccountInfoSync();
+    return info && info.miniProgram && info.miniProgram.envVersion === 'develop';
+  } catch (e) {
+    return false;
+  }
+}
+
+function listOf(res, key) {
+  if (Array.isArray(res)) return res;
+  if (!res || typeof res !== 'object') return [];
+  if (Array.isArray(res[key])) return res[key];
+  if (Array.isArray(res.data)) return res.data;
+  if (Array.isArray(res.items)) return res.items;
+  if (res.data && Array.isArray(res.data[key])) return res.data[key];
+  return [];
+}
+
+function objOf(res, key) {
+  if (!res || typeof res !== 'object') return null;
+  if (res[key] && typeof res[key] === 'object') return res[key];
+  if (res.data && res.data[key] && typeof res.data[key] === 'object') return res.data[key];
+  if (res.data && typeof res.data === 'object' && !Array.isArray(res.data)) return res.data;
+  return res;
+}
+
+const ROLE = { receptionist: '前台接待', guide: '引导', inspector: '巡检', companion: '陪伴', meeting: '会议' };
+const STATUS = {
+  created: '已创建', planning: '规划中', running: '执行中', waiting_approval: '待审批',
+  paused: '已暂停', completed: '已完成', failed: '失败', aborted: '已停止',
+};
+const STEP_KIND = { plan: '计划', act: '行动', observe: '观察', verify: '核验', approval: '审批', note: '记录' };
+const EVENT_TYPE = { status: '状态', step: '步骤', tool: '工具', observation: '观察', approval: '审批', artifact: '证据', error: '错误' };
+
+function statusText(s) { return STATUS[s] || s || '未知'; }
+function statusTone(s) {
+  if (s === 'running') return 'jade';
+  if (s === 'waiting_approval') return 'copper';
+  if (s === 'failed' || s === 'aborted') return 'danger';
+  return '';
+}
+function roleText(r) { return ROLE[r] || r || '岗位'; }
+function stepKindText(k) { return STEP_KIND[k] || k || '步骤'; }
+
+function riskText(r) {
+  return { low: '低风险', medium: '中风险', high: '高风险', critical: '极高风险' }[r] || r || '未知风险';
+}
+
+function durationText(ms) {
+  const n = Number(ms) || 0;
+  if (n < 60000) return Math.max(1, Math.round(n / 1000)) + ' 秒';
+  const m = Math.floor(n / 60000);
+  const s = Math.round((n % 60000) / 1000);
+  return m + ' 分' + (s ? ' ' + s + ' 秒' : '');
+}
+
+function timeText(ts) {
+  if (!ts) return '—';
+  const n = typeof ts === 'number' || /^\d+$/.test(String(ts)) ? Number(ts) : Date.parse(ts);
+  if (!n || Number.isNaN(n)) return '—';
+  return util.fmtDate(n);
+}
+
+function normalizeJob(j) {
+  if (!j) return null;
+  const code = j.code || j.jobCode || j.job_code || '';
+  let cfg = j.config;
+  if (typeof cfg === 'string') cfg = safeParse(cfg);
+  let params = j.paramSchema || j.param_schema || j.paramsSchema || (cfg && (cfg.params || cfg.paramSchema));
+  if (typeof params === 'string') params = safeParse(params);
+  if (typeof params === 'string') params = null;
+  return {
+    code,
+    id: j.id,
+    name: j.name || j.title || code || '未命名岗位',
+    role: j.role || '',
+    roleText: roleText(j.role),
+    description: j.description || (j.config && j.config.description) || '',
+    status: j.status || 'published',
+    version: j.version || j.currentVersion || j.current_version || 1,
+    paramSchema: normalizeSchema(params, { includeInternal: isDevelop() }),
+  };
+}
+
+const INTERNAL_FIELDS = { mock: 1 };
+function isInternalField(f) {
+  return f.internal === true || f.internal === 1 || INTERNAL_FIELDS[f.name] === 1;
+}
+
+function normalizeSchema(schema, opts) {
+  const includeInternal = !!(opts && opts.includeInternal);
+  let fields = [];
+  if (Array.isArray(schema)) {
+    fields = schema.map((f) => normalizeField(f));
+  } else if (schema && schema.type === 'object' && schema.properties) {
+    fields = Object.keys(schema.properties).map((name) => {
+      const p = schema.properties[name] || {};
+      return normalizeField(Object.assign({ name }, p, {
+        required: Array.isArray(schema.required) && schema.required.indexOf(name) >= 0,
+      }));
+    });
+  } else if (schema && typeof schema === 'object') {
+    fields = Object.keys(schema).map((name) => normalizeField(Object.assign({ name }, schema[name] || {})));
+  }
+  return fields
+    .filter((f) => f.name)
+    .filter((f) => includeInternal || !isInternalField(f));
+}
+
+const FIELD_LABELS = { mock: '使用模拟数据（仅演示）', area: '接待区域' };
+
+function normalizeField(f) {
+  const type = f.type || 'text';
+  let options = f.options || f.enum || [];
+  if (Array.isArray(options)) options = options.map((o) => (typeof o === 'object' ? (o.label || o.value) : o));
+  else options = [];
+  const label = f.label || f.title || FIELD_LABELS[f.name] || f.name;
+  return {
+    name: f.name,
+    label,
+    type: ['number', 'boolean', 'select', 'textarea'].indexOf(type) >= 0 ? type : 'text',
+    options,
+    required: !!f.required,
+    default: f.default !== undefined ? f.default : f.value,
+    placeholder: f.placeholder || '',
+    description: f.description || '',
+    internal: f.internal === true || f.internal === 1,
+  };
+}
+
+function normalizeSession(s) {
+  if (!s) return null;
+  const status = s.status || 'created';
+  const steps = listOf(s.steps, 'steps').map((st) => ({
+    id: st.id,
+    seq: Number(st.seq) || 0,
+    kind: st.kind || 'act',
+    kindText: stepKindText(st.kind),
+    title: st.title || ('步骤 ' + (st.seq || '')),
+    status: st.status || 'pending',
+    error: st.error || '',
+  }));
+  let approval = s.approval || null;
+  if (!approval && Array.isArray(s.approvals)) {
+    approval = s.approvals.find((a) => a && a.status === 'pending') || s.approvals[0] || null;
+  }
+  return {
+    id: String(s.id || s.sessionId || s.session_id || ''),
+    jobId: s.jobId || s.job_id || 0,
+    jobVersion: s.jobVersion || s.job_version || 0,
+    jobCode: s.jobCode || s.job_code || '',
+    jobName: s.jobName || s.job_name || s.jobTitle || (s.job && s.job.name) || '岗位会话',
+    deviceId: s.deviceId || s.device_id || 0,
+    deviceName: s.deviceName || s.device_name || '',
+    status,
+    statusText: statusText(status),
+    tone: statusTone(status),
+    goal: s.goal || '',
+    params: s.params || s.params_json || s.paramsJson || {},
+    startedAt: s.startedAt || s.started_at || s.createdAt || s.created_at || 0,
+    endedAt: s.endedAt || s.ended_at || 0,
+    error: s.error || '',
+    steps,
+    stepCount: steps.length,
+    approvalId: s.approvalId || s.approval_id || (approval && approval.id) || '',
+    approval,
+  };
+}
+
+function normalizeEvent(e) {
+  const payload = e.payload || e.payload_json || e.payloadJson || {};
+  const parsed = typeof payload === 'string' ? safeParse(payload) : payload;
+  return {
+    id: e.id,
+    seq: Number(e.seq) || 0,
+    type: e.type || '',
+    payload: parsed || {},
+    createdAt: e.createdAt || e.created_at || 0,
+  };
+}
+
+function safeParse(text) {
+  try { return JSON.parse(text); } catch (e) { return {}; }
+}
+
+function normalizeApproval(a) {
+  if (!a) return null;
+  const status = a.status || 'pending';
+  const expiresAt = a.expiresAt || a.expires_at || 0;
+  const riskLevel = a.riskLevel || a.risk_level || '';
+  return {
+    id: String(a.id || a.approvalId || a.approval_id || ''),
+    sessionId: String(a.sessionId || a.session_id || ''),
+    riskLevel,
+    riskText: riskLevel ? riskText(riskLevel) : '',
+    title: a.title || '待审批动作',
+    detail: a.detail || '',
+    status,
+    requestedAt: a.requestedAt || a.requested_at || 0,
+    expiresAt,
+    decidedAt: a.decidedAt || a.decided_at || 0,
+    decidedBy: a.decidedBy || a.decided_by || '',
+    decisionNote: a.decisionNote || a.decision_note || '',
+    jobName: a.jobName || a.job_name || '',
+    deviceName: a.deviceName || a.device_name || '',
+  };
+}
+
+function cronText(cron) {
+  const raw = String(cron || '').trim();
+  if (!raw) return '';
+  const parts = raw.split(/\s+/);
+  if (parts.length < 5) return raw;
+  const pad = (v) => (String(v).length < 2 ? '0' + v : String(v));
+  const minute = parts[0];
+  const hour = parts[1];
+  const dow = parts[4];
+  const time = /^\d+$/.test(minute) && /^\d+$/.test(hour) ? pad(hour) + ':' + pad(minute) : raw;
+  let days = '';
+  if (dow === '*') days = '每天';
+  else if (dow === '1-5') days = '工作日';
+  else if (dow === '0,6' || dow === '6,0') days = '周末';
+  else if (/^[0-6]$/.test(dow)) days = '周' + ['日', '一', '二', '三', '四', '五', '六'][Number(dow)];
+  return (days ? days + ' ' : '') + time;
+}
+
+function shiftTimeText(ts) {
+  const n = Number(ts);
+  if (!n || Number.isNaN(n)) return '';
+  const d = new Date(n);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (v) => (v < 10 ? '0' + v : '' + v);
+  return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function normalizeShift(s) {
+  if (!s) return null;
+  return {
+    id: String(s.id || ''),
+    name: s.name || '未命名班次',
+    jobId: s.jobId || s.job_id || 0,
+    jobCode: s.jobCode || s.job_code || '',
+    jobName: s.jobName || s.job_name || '',
+    deviceId: s.deviceId || s.device_id || 0,
+    cron: s.cron || '',
+    time: s.time || '',
+    days: s.days || '',
+    enabled: s.enabled !== false && s.enabled !== 0,
+    nextRunAt: s.nextRunAt || s.next_run_at || 0,
+    lastRunAt: s.lastRunAt || s.last_run_at || 0,
+  };
+}
+
+function parseSessionId(res) {
+  if (!res) return '';
+  const s = res.session || res.data || res;
+  return String((s && (s.id || s.sessionId || s.session_id)) || res.sessionId || res.session_id || '');
+}
+
+module.exports = {
+  isDevelop, listOf, objOf, statusText, statusTone, roleText, stepKindText, riskText,
+  durationText, timeText, cronText, shiftTimeText, normalizeJob, normalizeSchema, normalizeSession, normalizeEvent,
+  normalizeApproval, normalizeShift, parseSessionId, EVENT_TYPE,
 };
 
 });
@@ -442,6 +1192,719 @@ function exportPayload(personId) {
 module.exports = { list, get, listMemories, update, remove, toggle, exportPayload };
 
 });
+__def("utils/qrcode.js",function(module,exports,require){
+'use strict';
+
+// 轻量 QR Code 编码器（字节模式，ECC M，版本 1–15），纯本地运行，不依赖网络。
+
+const TOTAL_CODEWORDS = [0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346, 404, 466, 532, 581, 655];
+const BLOCKS_M = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 8, 9, 9, 10, 10];
+const EC_TOTAL_M = [0, 10, 16, 26, 36, 48, 64, 72, 88, 110, 130, 150, 176, 198, 216, 240];
+const MAX_VERSION = 15;
+
+const GF_EXP = new Uint8Array(512);
+const GF_LOG = new Uint8Array(256);
+(function initGF() {
+  let x = 1;
+  for (let i = 0; i < 255; i += 1) {
+    GF_EXP[i] = x;
+    GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i += 1) GF_EXP[i] = GF_EXP[i - 255];
+}());
+function gfMul(a, b) {
+  if (!a || !b) return 0;
+  return GF_EXP[GF_LOG[a] + GF_LOG[b]];
+}
+function polyMul(p1, p2) {
+  const out = new Uint8Array(p1.length + p2.length - 1);
+  for (let i = 0; i < p1.length; i += 1) {
+    for (let j = 0; j < p2.length; j += 1) out[i + j] ^= gfMul(p1[i], p2[j]);
+  }
+  return out;
+}
+function rsGenerator(degree) {
+  let poly = new Uint8Array([1]);
+  for (let i = 0; i < degree; i += 1) poly = polyMul(poly, new Uint8Array([1, GF_EXP[i]]));
+  return poly;
+}
+function rsEncode(data, ecCount) {
+  const gen = rsGenerator(ecCount);
+  const res = new Uint8Array(data.length + ecCount);
+  res.set(data);
+  for (let i = 0; i < data.length; i += 1) {
+    const factor = res[i];
+    if (!factor) continue;
+    for (let j = 0; j < gen.length; j += 1) res[i + j] ^= gfMul(gen[j], factor);
+  }
+  return res.slice(data.length);
+}
+
+function utf8Bytes(str) {
+  const out = [];
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i += 1) {
+    let code = s.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < s.length) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        code = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
+        i += 1;
+      }
+    }
+    if (code < 0x80) out.push(code);
+    else if (code < 0x800) out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    else if (code < 0x10000) out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    else out.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+  }
+  return out;
+}
+
+function chooseVersion(byteLen) {
+  for (let v = 1; v <= MAX_VERSION; v += 1) {
+    const total = TOTAL_CODEWORDS[v];
+    const ecTotal = EC_TOTAL_M[v];
+    const dataBits = (total - ecTotal) * 8;
+    const ccBits = v < 10 ? 8 : 16;
+    const need = 4 + ccBits + byteLen * 8;
+    if (byteLen < (1 << ccBits) && need <= dataBits) return v;
+  }
+  return 0;
+}
+
+function createBuffer() {
+  const bytes = [];
+  let length = 0;
+  function putBit(bit) {
+    const idx = length >> 3;
+    if (bytes.length <= idx) bytes.push(0);
+    if (bit) bytes[idx] |= 0x80 >> (length & 7);
+    length += 1;
+  }
+  function put(num, len) {
+    for (let i = 0; i < len; i += 1) putBit(((num >>> (len - i - 1)) & 1) === 1);
+  }
+  return { bytes, put, get length() { return length; } };
+}
+
+function makeDataCodewords(bytes, version) {
+  const total = TOTAL_CODEWORDS[version];
+  const blocks = BLOCKS_M[version];
+  const ecTotal = EC_TOTAL_M[version];
+  const ecPer = ecTotal / blocks;
+  const dataTotal = total - ecTotal;
+  const dataBits = dataTotal * 8;
+  const buf = createBuffer();
+  buf.put(4, 4); // byte mode
+  buf.put(bytes.length, version < 10 ? 8 : 16);
+  for (let i = 0; i < bytes.length; i += 1) buf.put(bytes[i], 8);
+  if (buf.length + 4 <= dataBits) buf.put(0, 4);
+  while (buf.length % 8 !== 0) buf.put(0, 1);
+  const remaining = (dataBits - buf.length) / 8;
+  for (let i = 0; i < remaining; i += 1) buf.put(i % 2 ? 0x11 : 0xec, 8);
+  const data = new Uint8Array(buf.bytes.slice(0, dataTotal));
+  const group2 = total % blocks;
+  const group1 = blocks - group2;
+  const totalInGroup1 = Math.floor(total / blocks);
+  const dataInGroup1 = Math.floor(dataTotal / blocks);
+  const dataInGroup2 = dataInGroup1 + 1;
+  const ecCount = totalInGroup1 - dataInGroup1;
+  const dc = [];
+  const ec = [];
+  let offset = 0;
+  let maxSize = 0;
+  for (let b = 0; b < blocks; b += 1) {
+    const size = b < group1 ? dataInGroup1 : dataInGroup2;
+    const block = data.slice(offset, offset + size);
+    dc.push(block);
+    ec.push(rsEncode(block, ecCount));
+    offset += size;
+    if (size > maxSize) maxSize = size;
+  }
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (let i = 0; i < maxSize; i += 1) {
+    for (let b = 0; b < blocks; b += 1) {
+      if (i < dc[b].length) out[pos++] = dc[b][i];
+    }
+  }
+  for (let i = 0; i < ecCount; i += 1) {
+    for (let b = 0; b < blocks; b += 1) out[pos++] = ec[b][i];
+  }
+  return out;
+}
+
+function bchDigit(data) {
+  let d = 0;
+  let n = data;
+  while (n !== 0) { d += 1; n >>>= 1; }
+  return d;
+}
+function formatBits(mask) {
+  const G15 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | 1;
+  const G15_MASK = (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1);
+  const data = mask; // ECC M bit = 0
+  let d = data << 10;
+  while (bchDigit(d) - bchDigit(G15) >= 0) d ^= G15 << (bchDigit(d) - bchDigit(G15));
+  return ((data << 10) | d) ^ G15_MASK;
+}
+function versionBits(version) {
+  const G18 = (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | 1;
+  let d = version << 12;
+  while (bchDigit(d) - bchDigit(G18) >= 0) d ^= G18 << (bchDigit(d) - bchDigit(G18));
+  return (version << 12) | d;
+}
+
+function alignmentPositions(version) {
+  if (version === 1) return [];
+  const size = version * 4 + 17;
+  const count = Math.floor(version / 7) + 2;
+  const intervals = size === 145 ? 26 : Math.ceil((size - 13) / (2 * count - 2)) * 2;
+  const pos = [size - 7];
+  for (let i = 1; i < count - 1; i += 1) pos[i] = pos[i - 1] - intervals;
+  pos.push(6);
+  return pos.reverse();
+}
+
+function applyPenalty(matrix, size) {
+  let penalty = 0;
+  let dark = 0;
+  for (let r = 0; r < size; r += 1) {
+    let runRow = 1;
+    let runCol = 1;
+    for (let c = 0; c < size; c += 1) {
+      const v = matrix[r * size + c];
+      if (v) dark += 1;
+      if (c > 0) {
+        if (matrix[r * size + c] === matrix[r * size + c - 1]) runRow += 1;
+        else { if (runRow >= 5) penalty += 3 + (runRow - 5); runRow = 1; }
+        if (matrix[c * size + r] === matrix[(c - 1) * size + r]) runCol += 1;
+        else { if (runCol >= 5) penalty += 3 + (runCol - 5); runCol = 1; }
+      }
+    }
+    if (runRow >= 5) penalty += 3 + (runRow - 5);
+    if (runCol >= 5) penalty += 3 + (runCol - 5);
+  }
+  for (let r = 0; r < size - 1; r += 1) {
+    for (let c = 0; c < size - 1; c += 1) {
+      const a = matrix[r * size + c] + matrix[r * size + c + 1] + matrix[(r + 1) * size + c] + matrix[(r + 1) * size + c + 1];
+      if (a === 0 || a === 4) penalty += 3;
+    }
+  }
+  for (let r = 0; r < size; r += 1) {
+    let bitsRow = 0;
+    let bitsCol = 0;
+    for (let c = 0; c < size; c += 1) {
+      bitsRow = ((bitsRow << 1) & 0x7ff) | matrix[r * size + c];
+      bitsCol = ((bitsCol << 1) & 0x7ff) | matrix[c * size + r];
+      if (c >= 10 && (bitsRow === 0x5d0 || bitsRow === 0x05d)) penalty += 40;
+      if (c >= 10 && (bitsCol === 0x5d0 || bitsCol === 0x05d)) penalty += 40;
+    }
+  }
+  const ratio = Math.floor(Math.abs((dark * 100 / (size * size)) - 50) / 5);
+  penalty += ratio * 10;
+  return penalty;
+}
+
+function maskBit(pattern, r, c) {
+  switch (pattern) {
+    case 0: return (r + c) % 2 === 0;
+    case 1: return r % 2 === 0;
+    case 2: return c % 3 === 0;
+    case 3: return (r + c) % 3 === 0;
+    case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+    case 5: return ((r * c) % 2) + ((r * c) % 3) === 0;
+    case 6: return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0;
+    case 7: return (((r * c) % 3) + ((r + c) % 2)) % 2 === 0;
+    default: return false;
+  }
+}
+
+function encode(text) {
+  const bytes = utf8Bytes(text);
+  if (!bytes.length) throw new Error('二维码内容不能为空');
+  const version = chooseVersion(bytes.length);
+  if (!version) throw new Error('内容过长，无法生成二维码（请缩短名称或密码）');
+  const size = version * 4 + 17;
+  const data = makeDataCodewords(bytes, version);
+  const matrix = new Uint8Array(size * size);
+  const reserved = new Uint8Array(size * size);
+  const set = (r, c, v, res) => {
+    if (r < 0 || c < 0 || r >= size || c >= size) return;
+    matrix[r * size + c] = v ? 1 : 0;
+    if (res) reserved[r * size + c] = 1;
+  };
+  function setupFinder(row, col) {
+    for (let r = -1; r <= 7; r += 1) {
+      for (let c = -1; c <= 7; c += 1) {
+        if (row + r < 0 || col + c < 0 || row + r >= size || col + c >= size) continue;
+        const inPattern = (r >= 0 && r <= 6 && (c === 0 || c === 6))
+          || (c >= 0 && c <= 6 && (r === 0 || r === 6))
+          || (r >= 2 && r <= 4 && c >= 2 && c <= 4);
+        set(row + r, col + c, inPattern, true);
+      }
+    }
+  }
+  setupFinder(0, 0);
+  setupFinder(0, size - 7);
+  setupFinder(size - 7, 0);
+  for (let i = 8; i < size - 8; i += 1) {
+    const v = i % 2 === 0;
+    set(i, 6, v, true);
+    set(6, i, v, true);
+  }
+  const pos = alignmentPositions(version);
+  const last = pos.length - 1;
+  for (let i = 0; i < pos.length; i += 1) {
+    for (let j = 0; j < pos.length; j += 1) {
+      if ((i === 0 && j === 0) || (i === 0 && j === last) || (i === last && j === 0)) continue;
+      const row = pos[i];
+      const col = pos[j];
+      for (let r = -2; r <= 2; r += 1) {
+        for (let c = -2; c <= 2; c += 1) {
+          const dark = r === -2 || r === 2 || c === -2 || c === 2 || (r === 0 && c === 0);
+          set(row + r, col + c, dark, true);
+        }
+      }
+    }
+  }
+  function setupFormat(mask) {
+    const bits = formatBits(mask);
+    for (let i = 0; i < 15; i += 1) {
+      const mod = ((bits >> i) & 1) === 1;
+      if (i < 6) set(i, 8, mod, true);
+      else if (i < 8) set(i + 1, 8, mod, true);
+      else set(size - 15 + i, 8, mod, true);
+      if (i < 8) set(8, size - i - 1, mod, true);
+      else if (i < 9) set(8, 15 - i, mod, true);
+      else set(8, 15 - i - 1, mod, true);
+    }
+    set(size - 8, 8, true, true);
+  }
+  setupFormat(0);
+  if (version >= 7) {
+    const bits = versionBits(version);
+    for (let i = 0; i < 18; i += 1) {
+      const row = Math.floor(i / 3);
+      const col = (i % 3) + size - 11;
+      const mod = ((bits >> i) & 1) === 1;
+      set(row, col, mod, true);
+      set(col, row, mod, true);
+    }
+  }
+  let inc = -1;
+  let row = size - 1;
+  let bitIndex = 7;
+  let byteIndex = 0;
+  for (let col = size - 1; col > 0; col -= 2) {
+    if (col === 6) col -= 1;
+    for (;;) {
+      for (let c = 0; c < 2; c += 1) {
+        const cc = col - c;
+        if (!reserved[row * size + cc]) {
+          let dark = false;
+          if (byteIndex < data.length) dark = ((data[byteIndex] >>> bitIndex) & 1) === 1;
+          matrix[row * size + cc] = dark ? 1 : 0;
+          bitIndex -= 1;
+          if (bitIndex === -1) { byteIndex += 1; bitIndex = 7; }
+        }
+      }
+      row += inc;
+      if (row < 0 || row >= size) { row -= inc; inc = -inc; break; }
+    }
+  }
+  function applyMask(pattern) {
+    for (let r = 0; r < size; r += 1) {
+      for (let c = 0; c < size; c += 1) {
+        if (!reserved[r * size + c] && maskBit(pattern, r, c)) matrix[r * size + c] ^= 1;
+      }
+    }
+  }
+  let bestMask = 0;
+  let bestPenalty = Infinity;
+  for (let p = 0; p < 8; p += 1) {
+    setupFormat(p);
+    applyMask(p);
+    const score = applyPenalty(matrix, size);
+    applyMask(p);
+    if (score < bestPenalty) { bestPenalty = score; bestMask = p; }
+  }
+  applyMask(bestMask);
+  setupFormat(bestMask);
+  const modules = [];
+  for (let r = 0; r < size; r += 1) {
+    const line = [];
+    for (let c = 0; c < size; c += 1) line.push(matrix[r * size + c] ? 1 : 0);
+    modules.push(line);
+  }
+  return { version, size, mask: bestMask, modules };
+}
+
+module.exports = { encode, utf8Bytes };
+
+});
+__def("utils/role.js",function(module,exports,require){
+const STAFF_ROLE = 'staff';
+
+function isStaffUser(user) {
+  return !!(user && user.role === STAFF_ROLE);
+}
+
+function isStaffCapabilities(capabilities) {
+  return !!(capabilities && capabilities.isStaff === true);
+}
+
+function isStaff(user, capabilities) {
+  return isStaffUser(user) || isStaffCapabilities(capabilities);
+}
+
+function cachedUser() {
+  try {
+    return wx.getStorageSync('appUser') || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function currentUser() {
+  try {
+    const app = getApp();
+    if (app && app.globalData && app.globalData.user) return app.globalData.user;
+  } catch (e) { /* ignore */ }
+  return cachedUser();
+}
+
+function isStaffNow() {
+  return isStaffUser(currentUser());
+}
+
+function guardStaffPage(page) {
+  if (isStaffNow()) return true;
+  if (page && typeof page.setData === 'function') {
+    try { page.setData({ forbidden: true, loading: false }); } catch (e) { /* ignore */ }
+  }
+  return false;
+}
+
+module.exports = {
+  STAFF_ROLE,
+  isStaffUser,
+  isStaffCapabilities,
+  isStaff,
+  cachedUser,
+  currentUser,
+  isStaffNow,
+  guardStaffPage,
+};
+
+});
+__def("utils/staff-home.js",function(module,exports,require){
+const util = require('./util');
+const jutil = require('./jobs-util');
+
+const TICKET_STATUS = {
+  waiting: { text: '排队中', tone: 'copper' },
+  called: { text: '已叫号', tone: 'jade' },
+  serving: { text: '办理中', tone: 'jade' },
+  done: { text: '已完成', tone: 'jade' },
+  missed: { text: '已过号', tone: 'muted' },
+  cancelled: { text: '已取消', tone: 'muted' },
+};
+const APPT_STATUS = {
+  booked: '待确认', confirmed: '已确认', checked_in: '已签到',
+  completed: '已完成', cancelled: '已取消', missed: '已过号',
+};
+const SESSION_TONE = {
+  created: 'jade', planning: 'jade', running: 'jade',
+  waiting_approval: 'copper', paused: 'copper', failed: 'danger', cancelled: 'muted',
+};
+
+function arr(v) { return Array.isArray(v) ? v : []; }
+function numOrNull(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function pickNum() {
+  for (let i = 0; i < arguments.length; i += 1) {
+    const n = numOrNull(arguments[i]);
+    if (n !== null) return n;
+  }
+  return null;
+}
+function textOf(v) { return v === undefined || v === null ? '' : String(v); }
+function relativeText(ts) {
+  if (!ts) return '—';
+  try { return util.relative(ts) || util.fmtDate(ts) || '—'; } catch (e) { return '—'; }
+}
+function maskReviewText(input) {
+  let s = textOf(input).replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  s = s.replace(/1[3-9]\d{9}/g, (m) => m.slice(0, 3) + '****' + m.slice(-4));
+  s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[邮箱]');
+  if (s.length > 60) s = s.slice(0, 60) + '…';
+  return s;
+}
+function dash(v) { return v === null || v === undefined ? '—' : String(v); }
+
+function normalizeDevice(d) {
+  const online = d.online === true;
+  const battery = (d.battery === undefined || d.battery === null) ? null : Number(d.battery);
+  return {
+    id: Number(d.id) || 0,
+    name: d.name || ('设备 ' + (d.id || '')),
+    sn: d.sn || '',
+    online,
+    onlineText: online ? (d.companionOnline === false ? '在线 · 伴侣离线' : '在线') : '离线',
+    battery,
+    batteryText: battery === null || Number.isNaN(battery) ? '电量未知' : battery + '%',
+    charging: d.charging === true,
+    personaName: (d.persona && d.persona.name) || d.personaName || '',
+    dutyText: '待命',
+    dutyTone: 'copper',
+    activeCount: 0,
+  };
+}
+
+function normalizeSession(s, devices) {
+  const norm = jutil.normalizeSession(s) || {};
+  const raw = s || {};
+  const dev = devices.find((d) => Number(d.id) === Number(norm.deviceId || raw.deviceId));
+  let done = pickNum(raw.doneSteps, raw.completedSteps, raw.doneCount);
+  let total = pickNum(raw.totalSteps, raw.stepCount);
+  if (total !== null && raw.currentStep !== undefined && raw.currentStep !== null && done === null) {
+    done = pickNum(raw.currentStep);
+  }
+  if (total === null && Array.isArray(norm.steps) && norm.steps.length) {
+    total = norm.steps.length;
+    done = norm.steps.filter((st) => ['done', 'completed', 'success'].indexOf(st.status) >= 0).length;
+  }
+  const progressText = total === null
+    ? (norm.stepCount ? `${(norm.steps || []).filter((st) => ['done', 'completed', 'success'].indexOf(st.status) >= 0).length}/${norm.stepCount}` : '—')
+    : `${dash(done === null ? 0 : done)}/${total}`;
+  const status = norm.status || raw.status || 'created';
+  const statusText = (raw.statusText || norm.statusText || status);
+  return {
+    id: String(norm.id || raw.id || ''),
+    jobName: raw.jobName || norm.jobName || '岗位会话',
+    deviceId: norm.deviceId || raw.deviceId || 0,
+    deviceName: raw.deviceName || norm.deviceName || (dev ? dev.name : '未指定设备'),
+    status,
+    statusText,
+    statusTone: raw.statusTone || SESSION_TONE[status] || 'jade',
+    progressText,
+    startedAt: norm.startedAt || raw.startedAt || 0,
+  };
+}
+
+function normalizeApproval(a, devices) {
+  const norm = jutil.normalizeApproval(a) || {};
+  const raw = a || {};
+  const dev = devices.find((d) => Number(d.id) === Number(raw.deviceId));
+  const risk = norm.riskLevel || raw.riskLevel || '';
+  return {
+    id: String(norm.id || raw.id || ''),
+    sessionId: String(norm.sessionId || raw.sessionId || ''),
+    title: norm.title || raw.title || '待审批动作',
+    detail: norm.detail || raw.detail || '',
+    riskText: norm.riskText || raw.riskText || '',
+    riskTone: (risk === 'high' || risk === 'critical') ? 'danger' : 'copper',
+    jobName: norm.jobName || raw.jobName || '',
+    deviceName: norm.deviceName || raw.deviceName || (dev ? dev.name : ''),
+    requestedText: relativeText(norm.requestedAt || raw.requestedAt || raw.createdAt),
+  };
+}
+
+function normalizeTicket(t) {
+  const raw = t || {};
+  const status = raw.status || 'waiting';
+  const meta = TICKET_STATUS[status] || { text: status, tone: 'muted' };
+  let positionText = '';
+  if (status === 'waiting') {
+    const pos = Number(raw.position) || 0;
+    positionText = pos > 0 ? `前面 ${Math.max(0, pos - 1)} 位` : '等待叫号';
+  } else if (status === 'called') {
+    positionText = raw.counter ? `请到 ${raw.counter}` : '已叫号';
+  } else if (status === 'serving') {
+    positionText = raw.counter ? `${raw.counter} 办理中` : '办理中';
+  }
+  return {
+    id: raw.id || 0,
+    ticketNo: raw.ticketNo || raw.ticket_no || '',
+    serviceLabel: raw.serviceLabel || '',
+    personName: textOf(raw.personName).slice(0, 20),
+    deviceName: raw.deviceName || '',
+    status,
+    statusText: meta.text,
+    statusTone: meta.tone,
+    positionText,
+  };
+}
+
+function normalizeAlert(a) {
+  const raw = a || {};
+  const sev = raw.severity || 'medium';
+  return {
+    id: raw.id || 0,
+    message: raw.message || '设备告警',
+    severityLabel: { low: '提示', medium: '关注', high: '重要', critical: '紧急' }[sev] || sev,
+    severityTone: (sev === 'high' || sev === 'critical') ? 'danger' : (sev === 'medium' ? 'copper' : 'muted'),
+    deviceName: raw.deviceName || '',
+    timeText: relativeText(raw.createdAt),
+  };
+}
+
+function normalizeHandoff(h) {
+  const raw = h || {};
+  return {
+    id: raw.id || 0,
+    reason: raw.reason || '需要人工协助',
+    deviceName: raw.deviceName || '',
+    ticket: raw.ticket || '',
+    timeText: relativeText(raw.createdAt),
+  };
+}
+
+function normalizeAppointment(a) {
+  const raw = a || {};
+  return {
+    id: raw.id || 0,
+    slot: raw.slot || raw.startTime || '—',
+    name: textOf(raw.name || raw.personName).slice(0, 20),
+    serviceLabel: raw.serviceLabel || '',
+    statusText: APPT_STATUS[raw.status] || raw.status || '—',
+    deviceName: raw.deviceName || '',
+  };
+}
+
+function normalizeSchedule(s) {
+  const raw = s || {};
+  return {
+    id: raw.id || 0,
+    timeOfDay: raw.timeOfDay || raw.timeText || '—',
+    programName: raw.programName || raw.name || '节目',
+    deviceName: raw.deviceName || '',
+    statusText: raw.statusText || '待执行',
+    lastStatus: raw.lastStatus || '',
+  };
+}
+
+function normalizeReview(r) {
+  const raw = r || {};
+  const rating = Math.max(0, Math.min(5, Number(raw.rating) || 0));
+  return {
+    id: raw.id || 0,
+    rating,
+    stars: '★'.repeat(rating) + '☆'.repeat(5 - rating),
+    comment: maskReviewText(raw.comment) || '未填写文字评价',
+    timeText: relativeText(raw.createdAt),
+  };
+}
+
+function normalizeStaffHome(payload) {
+  const p = payload || {};
+  const lists = p.lists || {};
+  const pickList = (name) => arr(lists[name] !== undefined ? lists[name] : p[name]);
+  const k = p.kpis || {};
+  const rawDevices = arr(p.devices);
+  const devices = rawDevices.map(normalizeDevice);
+  const rawSessions = pickList('activeSessions');
+  const sessionsFull = rawSessions.map((s) => normalizeSession(s, devices)).filter(Boolean);
+  const rawApprovals = pickList('pendingApprovals');
+  const approvalsFull = rawApprovals.map((a) => normalizeApproval(a, devices)).filter(Boolean);
+  const rawTickets = pickList('tickets').map(normalizeTicket).filter((t) => ['waiting', 'called', 'serving'].indexOf(t.status) >= 0);
+  const rawAlerts = pickList('alerts');
+  const alertsFull = rawAlerts.map(normalizeAlert).filter(Boolean);
+  const rawHandoffs = pickList('handoffs');
+  const handoffsFull = rawHandoffs.map(normalizeHandoff).filter(Boolean);
+  const rawAppointments = pickList('todayAppointments');
+  const appointmentsFull = rawAppointments.map(normalizeAppointment).filter(Boolean);
+  const rawSchedules = pickList('todaySchedules');
+  const schedulesFull = rawSchedules.map(normalizeSchedule).filter(Boolean);
+  const rawReviews = pickList('recentReviews');
+  const reviewCards = rawReviews.map(normalizeReview).filter(Boolean);
+  const reviewSummaryRaw = p.reviewSummary || p.reviews || {};
+  const reviewCount = pickNum(reviewSummaryRaw.count, reviewSummaryRaw.total, k.reviewCount, rawReviews.length) || 0;
+  const reviewAvg = pickNum(reviewSummaryRaw.avg, reviewSummaryRaw.average, k.avgRating);
+  const reviewAvgText = reviewCount && reviewAvg !== null ? (reviewAvg + ' 分') : (reviewCount ? '—' : '暂无评分');
+
+  devices.forEach((dev) => {
+    const activeCount = sessionsFull.filter((s) => Number(s.deviceId) === Number(dev.id)).length;
+    dev.activeCount = activeCount;
+    if (!dev.online) {
+      dev.dutyText = '离线';
+      dev.dutyTone = 'danger';
+    } else if (activeCount > 0) {
+      dev.dutyText = '在岗';
+      dev.dutyTone = 'jade';
+    } else {
+      dev.dutyText = '待命';
+      dev.dutyTone = 'copper';
+    }
+  });
+
+  const statsRaw = p.stats || {};
+  const svcTickets = (p.service && p.service.tickets) || {};
+  const onlineDevices = pickNum(k.onlineDevices, k.online, statsRaw.online, devices.filter((d) => d.online).length);
+  const totalDevices = pickNum(k.totalDevices, k.devicesTotal, k.devices, devices.length);
+  const waitingTickets = pickNum(k.waitingTickets, k.waiting, svcTickets.waiting, rawTickets.filter((t) => (t.status || '') === 'waiting').length);
+  const servingTickets = pickNum(k.servingTickets, k.serving, svcTickets.serving, rawTickets.filter((t) => (t.status || '') === 'serving').length);
+  const todayAppointmentsCount = pickNum(k.todayAppointments, rawAppointments.length);
+  const pendingApprovalsCount = pickNum(k.pendingApprovals, rawApprovals.length);
+  const openAlerts = pickNum(k.openAlerts, statsRaw.openAlerts, rawAlerts.length);
+  const pendingHandoffs = pickNum(k.pendingHandoffs, statsRaw.pendingHandoffs, rawHandoffs.length);
+  const todayTurns = pickNum(k.todayTurns, statsRaw.todayTurns);
+  const completedToday = pickNum(k.completedToday, k.todayCompleted, svcTickets.done, p.journey && p.journey.funnel ? p.journey.funnel.completed : null);
+  const staffStats = {
+    online: onlineDevices,
+    totalDevices,
+    waitingTickets,
+    servingTickets,
+    todayAppointments: todayAppointmentsCount,
+    pendingApprovals: pendingApprovalsCount,
+    openAlerts,
+    pendingHandoffs,
+    todayTurns,
+    completedToday,
+  };
+  const kpis = [
+    { key: 'online', label: '在线设备', value: dash(onlineDevices) + '/' + dash(totalDevices), sub: '在线 / 本站' },
+    { key: 'waiting', label: '待取号/排队', value: dash(waitingTickets), sub: '等待叫号' },
+    { key: 'serving', label: '进行中服务', value: dash(servingTickets), sub: '办理中' },
+    { key: 'appointments', label: '今日预约', value: dash(todayAppointmentsCount), sub: '已预约' },
+    { key: 'approvals', label: '待审批', value: dash(pendingApprovalsCount), sub: '待处理' },
+    { key: 'alerts', label: '待处理告警', value: dash(openAlerts), sub: '需关注' },
+    { key: 'handoffs', label: '转人工', value: dash(pendingHandoffs), sub: '待跟进' },
+    { key: 'turns', label: '今日对话/办结', value: dash(todayTurns) + '/' + dash(completedToday), sub: '对话 / 办结' },
+  ];
+
+  return {
+    orgName: (p.org && (p.org.name || p.org.orgName)) || p.orgName || (p.staff && p.staff.orgName) || '',
+    devices,
+    activeSessions: sessionsFull.slice(0, 4),
+    pendingApprovals: approvalsFull.slice(0, 4),
+    tickets: rawTickets.slice(0, 5),
+    alerts: alertsFull.slice(0, 3),
+    handoffs: handoffsFull.slice(0, 3),
+    todayAppointments: appointmentsFull.slice(0, 4),
+    todaySchedules: schedulesFull.slice(0, 6),
+    recentReviews: reviewCards.slice(0, 3),
+    reviewSummary: { count: reviewCount, avg: reviewAvg, avgText: reviewAvgText },
+    kpis,
+    stats: staffStats,
+  };
+}
+
+module.exports = {
+  normalizeStaffHome,
+  maskReviewText,
+  TICKET_STATUS,
+  APPT_STATUS,
+};
+
+});
 __def("utils/util.js",function(module,exports,require){
 function pad(n) { return n < 10 ? '0' + n : '' + n; }
 
@@ -496,9 +1959,50 @@ module.exports = {
 };
 
 });
+__def("utils/wifi-qr.js",function(module,exports,require){
+'use strict';
+
+function escapeWifiText(input) {
+  return String(input === undefined || input === null ? '' : input).replace(/["\\;,:]/g, (ch) => '\\' + ch);
+}
+
+function qrSecurityType(security) {
+  const s = String(security || '').trim().toLowerCase();
+  if (['nopass', 'none', 'open', '开放', '无密码'].indexOf(s) >= 0) return 'nopass';
+  if (s === 'wep') return 'WEP';
+  return 'WPA';
+}
+
+function buildWifiQrPayload(opts) {
+  const o = opts || {};
+  const ssid = String(o.ssid === undefined || o.ssid === null ? '' : o.ssid);
+  if (!ssid) throw new Error('请输入 WiFi 名称（SSID）');
+  const type = qrSecurityType(o.security);
+  const password = o.password === undefined || o.password === null ? '' : String(o.password);
+  let out = 'WIFI:T:' + type + ';S:' + escapeWifiText(ssid) + ';';
+  if (type !== 'nopass') out += 'P:' + escapeWifiText(password) + ';';
+  out += 'H:' + (o.hidden ? 'true' : 'false') + ';;';
+  return out;
+}
+
+module.exports = { escapeWifiText, qrSecurityType, buildWifiQrPayload };
+
+});
 __def("pages/home/index.js",function(module,exports,require){
 const api = require('../../utils/api');
 const util = require('../../utils/util');
+const role = require('../../utils/role');
+const jutil = require('../../utils/jobs-util');
+const staffHomeUtil = require('../../utils/staff-home');
+
+function two(n) { return String(n).padStart(2, '0'); }
+function clockText() {
+  const d = new Date();
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+function dateKey(d) {
+  return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+}
 
 const ICON = {
   迎宾接待: 'medal', 分流引导: 'map-pin', 政策服务: 'clipboard-list', 招聘就业: 'graduation-cap',
@@ -534,7 +2038,35 @@ Page({
     isStaff: false,
     staff: null,
     schedules: [],
+    staffHomeLoading: false,
+    staffHomeError: '',
+    staffHomeSource: '',
+    staffHomeUpdatedText: '',
+    staffOrgName: '',
+    staffDevices: [],
+    staffSelectedDeviceId: 0,
+    staffCurrentDevice: null,
+    staffKpis: [],
+    staffStats: {},
+    staffSessions: [],
+    staffApprovals: [],
+    staffTickets: [],
+    staffAlerts: [],
+    staffHandoffs: [],
+    staffAppointments: [],
+    staffSchedules: [],
+    staffReviewSummary: { count: 0, avgText: '暂无评分' },
+    staffRecentReviews: [],
+    skeletonKpis: [1, 2, 3, 4, 5, 6, 7, 8],
+    unreadNotifications: 0,
+    staffRunBusy: 0,
+    staffActionError: '',
+    staffActionNotice: '',
+    staffRetryRunId: 0,
     expiresText: '',
+    activeJobs: 0,
+    pendingApprovals: 0,
+    jobsReady: false,
     quick: [
       { key: 'hello', label: '打个招呼', icon: 'hand', tone: '' },
       { key: 'salute', label: '敬礼', icon: 'medal', tone: 'copper' },
@@ -557,6 +2089,12 @@ Page({
   },
   onPullDownRefresh() {
     this.refresh().then(() => wx.stopPullDownRefresh());
+  },
+  onHide() {
+    this.stopStaffTimer();
+  },
+  onUnload() {
+    this.stopStaffTimer();
   },
   greetingOf(hour) {
     if (hour < 6) return '夜深了';
@@ -583,9 +2121,11 @@ Page({
       app.setDevices(me.devices || []);
       const devices = me.devices || [];
       let current = devices.find((d) => d.id === app.globalData.deviceId) || devices[0] || null;
-      const mode = me.user.role === 'staff' ? 'staff' : ((current && current.relation) || 'owner');
+      const isStaff = role.isStaff(me.user);
+      const mode = isStaff ? 'staff' : ((current && current.relation) || 'owner');
       const hour = new Date().getHours();
       const ritual = this.ritualForHour(hour);
+      try { wx.setNavigationBarTitle({ title: isStaff ? '服务站顾问工作台' : '云班长' }); } catch (e) { /* ignore */ }
       this.setData({
         user: me.user,
         devices,
@@ -595,7 +2135,7 @@ Page({
         greeting: this.greetingOf(hour),
         dateText: this.dateText(),
         relationText: current ? util.relationLabel(current.relation) : '',
-        isStaff: me.user.role === 'staff',
+        isStaff,
         loading: false,
         alert: null,
         lastTurn: null,
@@ -610,14 +2150,44 @@ Page({
         health: [],
         staff: null,
         schedules: [],
+        staffHomeLoading: isStaff,
+        staffHomeError: '',
+        staffHomeSource: '',
+        staffHomeUpdatedText: '',
+        staffOrgName: '',
+        staffDevices: [],
+        staffSelectedDeviceId: 0,
+        staffCurrentDevice: null,
+        staffKpis: [],
+        staffStats: {},
+        staffSessions: [],
+        staffApprovals: [],
+        staffTickets: [],
+        staffAlerts: [],
+        staffHandoffs: [],
+        staffAppointments: [],
+        staffSchedules: [],
+        staffReviewSummary: { count: 0, avgText: '暂无评分' },
+        staffRecentReviews: [],
+        unreadNotifications: 0,
+        staffRunBusy: 0,
+        staffActionError: '',
+        staffActionNotice: '',
+        staffRetryRunId: 0,
         expiresText: '',
+        activeJobs: 0,
+        pendingApprovals: 0,
+        jobsReady: false,
       });
-      if (current) {
+      this.loadUnreadNotifications();
+      if (isStaff) {
+        this.stopStaffTimer();
+        await this.loadStaffHome(false);
+      } else if (current) {
         app.setDevice(current.id);
         await this.loadDevice(current, mode, ritual);
         await this.loadPrograms(current, ritual, mode);
       }
-      if (me.user.role === 'staff') await this.loadStaff();
     } catch (e) {
       this.setData({ loading: false });
       util.toastError(e);
@@ -694,11 +2264,242 @@ Page({
       reason: (p.eligibility && p.eligibility.reason) || '',
     });
   },
-  async loadStaff() {
+  async loadUnreadNotifications() {
     try {
-      const s = await api.staffOverview();
-      this.setData({ staff: s, schedules: s.schedules || [] });
-    } catch (e) { /* ignore */ }
+      const res = await api.notifications(1, true);
+      const unread = Number(res && res.unreadCount);
+      this.setData({ unreadNotifications: Number.isFinite(unread) ? unread : 0 });
+    } catch (e) { /* 通知角标不阻塞首页 */ }
+  },
+  stopStaffTimer() {
+    if (this.staffTimer) {
+      clearInterval(this.staffTimer);
+      this.staffTimer = null;
+    }
+  },
+  startStaffTimer() {
+    this.stopStaffTimer();
+    this.staffTimer = setInterval(() => {
+      if (this.data.mode === 'staff' && !this.data.staffHomeLoading && !this.data.staffRunBusy) {
+        this.loadStaffHome(true);
+      }
+    }, 15000);
+  },
+  async fetchStaffHomePayload() {
+    try {
+      const res = await api.staffHome();
+      if (res && res.ok !== false) return { payload: res.home || res, source: 'staff/home' };
+      throw { status: 500, message: (res && res.error) || 'staff/home 返回异常' };
+    } catch (e) {
+      const status = Number(e && e.status) || 0;
+      if ([404, 405, 501].indexOf(status) < 0) throw e;
+    }
+    const today = dateKey(new Date());
+    const [ovR, apR, rvR, jobsR, sessR, apprR] = await Promise.allSettled([
+      api.staffOverview(),
+      api.staffAppointments(today),
+      api.staffReviews(0, 7),
+      api.jobs(),
+      api.jobSessions({ limit: 20 }),
+      api.jobApprovals('pending'),
+    ]);
+    if (ovR.status !== 'fulfilled') throw ovR.reason || { message: '工作台数据加载失败' };
+    const ov = ovR.value || {};
+    const devices = ov.devices || [];
+    const appointments = apR.status === 'fulfilled' ? ((apR.value && apR.value.appointments) || []) : [];
+    const reviews = rvR.status === 'fulfilled' ? (rvR.value || {}) : {};
+    const jobs = jobsR.status === 'fulfilled'
+      ? jutil.listOf(jobsR.value, 'jobs').map(jutil.normalizeJob).filter(Boolean)
+      : [];
+    const jobById = {};
+    jobs.forEach((j) => { if (j.id) jobById[j.id] = j; });
+    const deviceNameOf = (id) => {
+      const d = devices.find((x) => Number(x.id) === Number(id));
+      return d ? (d.name || ('设备 ' + d.id)) : '';
+    };
+    const ACTIVE = ['created', 'planning', 'running', 'waiting_approval', 'paused'];
+    let sessions = sessR.status === 'fulfilled'
+      ? jutil.listOf(sessR.value, 'sessions').map(jutil.normalizeSession).filter(Boolean)
+      : [];
+    sessions = sessions.filter((s) => ACTIVE.indexOf(s.status) >= 0).map((s) => {
+      const job = jobById[s.jobId];
+      return Object.assign({}, s, {
+        jobName: (job && job.name) || s.jobName || '岗位会话',
+        deviceName: s.deviceName || deviceNameOf(s.deviceId),
+      });
+    });
+    const sessById = {};
+    sessions.forEach((s) => { sessById[s.id] = s; });
+    let approvals = apprR.status === 'fulfilled'
+      ? jutil.listOf(apprR.value, 'approvals').map(jutil.normalizeApproval).filter(Boolean)
+      : [];
+    approvals = approvals.map((a) => {
+      const s = sessById[a.sessionId];
+      return Object.assign({}, a, {
+        jobName: a.jobName || (s && s.jobName) || '',
+        deviceName: a.deviceName || (s && s.deviceName) || '',
+      });
+    });
+    const svcTickets = ov.service && ov.service.tickets ? ov.service.tickets : {};
+    const stats = ov.stats || {};
+    const payload = {
+      org: ov.org || null,
+      devices,
+      kpis: {
+        onlineDevices: stats.online,
+        totalDevices: devices.length,
+        waitingTickets: svcTickets.waiting,
+        servingTickets: svcTickets.serving,
+        todayAppointments: appointments.length,
+        pendingApprovals: approvals.length,
+        openAlerts: stats.openAlerts,
+        pendingHandoffs: stats.pendingHandoffs,
+        todayTurns: stats.todayTurns,
+        completedToday: svcTickets.done,
+      },
+      todaySchedules: ov.schedules || [],
+      activeSessions: sessions,
+      pendingApprovals: approvals,
+      tickets: ov.tickets || [],
+      alerts: ov.alerts || [],
+      handoffs: ov.handoffs || [],
+      todayAppointments: appointments,
+      recentReviews: reviews.recent || [],
+      reviewSummary: { count: reviews.count, avg: reviews.avg },
+      stats,
+      service: ov.service || null,
+    };
+    return { payload, source: 'fallback' };
+  },
+  async loadStaffHome(silent) {
+    if (!silent) this.setData({ staffHomeLoading: true, staffHomeError: '' });
+    try {
+      const out = await this.fetchStaffHomePayload();
+      const model = staffHomeUtil.normalizeStaffHome(out.payload);
+      const prevSelected = Number(this.data.staffSelectedDeviceId) || 0;
+      let selected = model.devices.find((d) => Number(d.id) === prevSelected);
+      if (!selected) {
+        let appId = 0;
+        try { appId = Number(getApp().globalData.deviceId) || 0; } catch (e) { appId = 0; }
+        selected = model.devices.find((d) => Number(d.id) === appId) || model.devices[0] || null;
+      }
+      const selectedId = selected ? selected.id : 0;
+      if (selectedId) {
+        try { getApp().setDevice(selectedId); } catch (e) { /* ignore */ }
+      }
+      const orgName = model.orgName || '服务站';
+      this.setData({
+        staffHomeLoading: false,
+        staffHomeError: '',
+        staffHomeSource: out.source,
+        staffHomeUpdatedText: clockText(),
+        staffOrgName: orgName,
+        staff: { org: { name: orgName }, orgName, stats: model.stats, devices: model.devices },
+        schedules: model.todaySchedules,
+        staffDevices: model.devices,
+        staffSelectedDeviceId: selectedId,
+        staffCurrentDevice: selected,
+        staffKpis: model.kpis,
+        staffStats: model.stats,
+        staffSessions: model.activeSessions,
+        staffApprovals: model.pendingApprovals,
+        staffTickets: model.tickets,
+        staffAlerts: model.alerts,
+        staffHandoffs: model.handoffs,
+        staffAppointments: model.todayAppointments,
+        staffSchedules: model.todaySchedules,
+        staffReviewSummary: model.reviewSummary,
+        staffRecentReviews: model.recentReviews,
+        staffActionError: silent ? this.data.staffActionError : '',
+      });
+      this.startStaffTimer();
+    } catch (e) {
+      const code = (e && (e.code || (e.data && e.data.code))) || '';
+      const msg = ((e && (e.message || e.error)) || '顾问工作台数据加载失败') + (code ? ' [' + code + ']' : '');
+      if (silent) {
+        this.setData({ staffActionError: '工作台刷新失败：' + msg });
+      } else {
+        this.setData({ staffHomeLoading: false, staffHomeError: msg });
+      }
+    }
+  },
+  refreshStaffHome() {
+    if (this.data.staffHomeLoading) return;
+    this.loadStaffHome(false);
+  },
+  retryStaffHome() {
+    if (this.data.staffHomeLoading) return;
+    this.loadStaffHome(false);
+  },
+  selectStaffHeroDevice(e) {
+    const id = Number(e.currentTarget.dataset.id);
+    const dev = (this.data.staffDevices || []).find((d) => Number(d.id) === id);
+    if (!dev) return;
+    try { getApp().setDevice(id); } catch (err) { /* ignore */ }
+    this.setData({ staffSelectedDeviceId: id, staffCurrentDevice: dev });
+  },
+  controlStaffDevice(e) {
+    const id = Number(e.currentTarget.dataset.id);
+    if (id) { try { getApp().setDevice(id); } catch (err) { /* ignore */ } }
+    wx.switchTab({ url: '/pages/control/index' });
+  },
+  openStaffSession(e) {
+    const id = e.currentTarget.dataset.id;
+    if (!id) { this.goJobs(); return; }
+    wx.navigateTo({ url: '/pages/jobs/session/index?id=' + encodeURIComponent(id) });
+  },
+  runStaffProgram(e) {
+    const id = Number(e.currentTarget.dataset.id) || 0;
+    if (!id || this.data.staffRunBusy) return;
+    wx.showModal({
+      title: '立即开演',
+      content: '确认让该节目立即开演？电量或空间不满足时会如实返回未开演。',
+      confirmText: '开演',
+      success: (r) => { if (r.confirm) this.doRunStaffProgram(id); },
+    });
+  },
+  async doRunStaffProgram(id) {
+    if (!id || this.data.staffRunBusy) return;
+    this.setData({ staffRunBusy: id, staffActionError: '', staffActionNotice: '', staffRetryRunId: 0 });
+    try {
+      const out = await api.runStaffSchedule(id);
+      if (!out || out.ok === false || out.blocked) {
+        throw { message: (out && (out.reason || out.error)) || '设备当前不满足开演条件' };
+      }
+      this.setData({ staffRunBusy: 0, staffActionNotice: '已提交开演' });
+      wx.showToast({ title: '已开演', icon: 'success' });
+      await this.loadStaffHome(true);
+    } catch (e) {
+      const code = (e && (e.code || (e.data && e.data.code))) || '';
+      const msg = ((e && (e.message || e.error)) || '开演失败') + (code ? ' [' + code + ']' : '');
+      this.setData({ staffRunBusy: 0, staffActionError: msg + '（可重试）', staffRetryRunId: id });
+      util.toastError({ message: msg });
+    }
+  },
+  retryStaffAction() {
+    if (this.data.staffRetryRunId) { this.doRunStaffProgram(this.data.staffRetryRunId); return; }
+    this.dismissStaffAction();
+    this.loadStaffHome(false);
+  },
+  dismissStaffAction() {
+    this.setData({ staffActionError: '', staffActionNotice: '', staffRetryRunId: 0 });
+  },
+  countOf(value) {
+    if (Array.isArray(value)) return value.length;
+    return Number(value) || 0;
+  },
+  async loadJobOverview(deviceId) {
+    try {
+      const ov = await api.overview(deviceId || 0);
+      const ready = ov.activeJobs !== undefined || ov.pendingApprovals !== undefined
+        || (ov.data && (ov.data.activeJobs !== undefined || ov.data.pendingApprovals !== undefined));
+      const src = ov.data && ov.data.activeJobs !== undefined ? ov.data : ov;
+      this.setData({
+        jobsReady: !!ready,
+        activeJobs: this.countOf(src.activeJobs),
+        pendingApprovals: this.countOf(src.pendingApprovals),
+      });
+    } catch (e) { /* 岗位数量只做展示，失败不打断首页 */ }
   },
   selectDevice(e) {
     const id = Number(e.currentTarget.dataset.id);
@@ -815,6 +2616,11 @@ Page({
   goTicket() { wx.navigateTo({ url: '/pages/ticket/index' }); },
   goAppointment() { wx.navigateTo({ url: '/pages/appointment/index' }); },
   goMarket() { wx.navigateTo({ url: '/pages/market/index' }); },
+  goJobs() { wx.navigateTo({ url: '/pages/jobs/index' }); },
+  goApprovals() { wx.navigateTo({ url: '/pages/jobs/approvals/index' }); },
+  goSchedule() { wx.navigateTo({ url: '/pages/jobs/schedule/index' }); },
+  goReports() { wx.navigateTo({ url: '/pages/jobs/reports/index' }); },
+  goSkills() { wx.navigateTo({ url: '/pages/skills/market/index' }); },
   goMessages() { wx.navigateTo({ url: '/pages/messages/index' }); },
   goRituals() { wx.navigateTo({ url: '/pages/rituals/index' }); },
   dismissAlert() { this.setData({ alert: null }); },
@@ -977,6 +2783,40 @@ __def("pages/control/index.js",function(module,exports,require){
 const api = require('../../utils/api');
 const util = require('../../utils/util');
 
+function two(n) { return String(n).padStart(2, '0'); }
+function clockText(ts) {
+  const d = ts ? new Date(Number(ts)) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+function eventTimeText(ts) {
+  const n = Number(ts);
+  if (!n) return '时间未知';
+  const d = new Date(n < 1e12 ? n * 1000 : n);
+  if (Number.isNaN(d.getTime())) return '时间未知';
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+function safeText(v) {
+  return (typeof v === 'string' || typeof v === 'number') ? String(v) : '';
+}
+function decoratePrivacyEvent(ev, idx) {
+  if (!ev || typeof ev !== 'object') return null;
+  const type = safeText(ev.type) || safeText(ev.action) || '隐私事件';
+  const action = safeText(ev.action);
+  const source = safeText(ev.source);
+  const ts = Number(ev.ts || ev.time || 0) || 0;
+  return {
+    key: `${ts}-${idx}-${type}`,
+    typeText: type,
+    actionText: action && action !== type ? action : '',
+    sourceText: source && source !== action && source !== type ? source : '',
+    pathText: safeText(ev.path) || '—',
+    sessionText: safeText(ev.sessionId) || safeText(ev.session_id) || '无会话',
+    tsText: eventTimeText(ts),
+    ts,
+  };
+}
+
 Page({
   data: {
     device: null,
@@ -992,6 +2832,47 @@ Page({
     framePath: '',
     frameError: '',
     frameUpdatedText: '',
+    videoOn: false,
+    deviceStatusError: '',
+    voiceStateText: '—',
+    motionStateText: '—',
+    privacyText: '—',
+    lightText: '—',
+    musicText: '—',
+    lightMode: 'normal',
+    lightControlPending: true,
+    privacyOn: false,
+    controlError: '',
+    controlNotice: '',
+    connectionText: '未知',
+    lastSeenText: '—',
+    relation: '',
+    canWifi: false,
+    canOperateVoice: false,
+    voiceReadOnlyText: '',
+    voiceStatusText: '—',
+    voiceLoading: true,
+    voiceLoaded: false,
+    voiceAvailable: null,
+    voicePaused: false,
+    speaking: false,
+    voiceMuted: false,
+    silenceOn: false,
+    voiceWake: null,
+    voiceRealtime: null,
+    voiceVersion: '',
+    voiceUpdatedText: '',
+    voiceError: '',
+    voiceBusy: false,
+    silenceError: '',
+    silenceNotice: '',
+    silenceRetryOn: false,
+    privacyEvents: [],
+    privacyEventCount: 0,
+    privacyLoading: true,
+    privacyError: '',
+    privacyForbidden: false,
+    privacyUpdatedText: '',
   },
   onLoad() {
     if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
@@ -1004,11 +2885,19 @@ Page({
     if (id && (!this.data.device || this.data.device.id !== id)) {
       this.load();
     } else if (this.data.device) {
-      this.startFrames();
+      if (this.data.videoOn) this.startFrames();
+      this.startStatusTimer();
     }
   },
-  onHide() { this.stopFrames(); },
-  onUnload() { this.stopFrames(); },
+  onHide() {
+    this.stopFrames();
+    this.stopStatusTimer();
+    this.setData({ videoOn: false });
+  },
+  onUnload() {
+    this.stopFrames();
+    this.stopStatusTimer();
+  },
   async load() {
     const app = getApp();
     const id = app.globalData.deviceId;
@@ -1019,17 +2908,195 @@ Page({
       const device = devices.find((d) => d.id === id) || devices[0] || null;
       if (!device) { this.stopFrames(); this.setData({ loading: false, device: null }); return; }
       app.setDevice(device.id);
-      this.setData({ device, loading: false });
-      this.startFrames();
+      const canOperateVoice = ['owner', 'family'].includes(device.relation);
+      const canWifi = ['owner', 'staff'].includes(device.relation);
+      const voiceReadOnlyText = canOperateVoice ? ''
+        : (device.relation === 'visitor'
+          ? '只读：当前为访客，仅主人或家人可切换静音'
+          : '只读：仅主人或家人可切换静音');
+      this.setData({ device, loading: false, relation: device.relation || '', canWifi, canOperateVoice, voiceReadOnlyText });
+      this.startStatusTimer();
+      this.loadVoice();
+      this.loadPrivacyEvents();
     } catch (e) {
       this.setData({ loading: false });
       util.toastError(e);
     }
   },
+  refreshAll() {
+    this.refreshDeviceStatus();
+    this.loadVoice();
+    this.loadPrivacyEvents();
+  },
+  requestErrorText(e, fallback) {
+    const code = (e && (e.code || (e.data && e.data.code))) || '';
+    const message = (e && e.message) || fallback;
+    return message + (code ? ` [${code}]` : '');
+  },
+  async loadVoice(silent) {
+    const d = this.data.device;
+    if (!d) return;
+    const seq = (this._voiceSeq || 0) + 1;
+    this._voiceSeq = seq;
+    if (!silent) this.setData({ voiceLoading: true, voiceError: '' });
+    try {
+      const v = await api.deviceVoice(d.id);
+      if (seq !== this._voiceSeq || !this.data.device || this.data.device.id !== d.id) return;
+      this.applyVoiceState(v || {});
+    } catch (e) {
+      if (seq !== this._voiceSeq || !this.data.device || this.data.device.id !== d.id) return;
+      const patch = {
+        voiceLoading: false,
+        voiceAvailable: false,
+        voiceError: this.requestErrorText(e, '语音状态读取失败'),
+      };
+      if (!this.data.voiceLoaded) patch.voiceStatusText = '不可用';
+      this.setData(patch);
+    }
+  },
+  applyVoiceState(v) {
+    const hasBool = (x) => typeof x === 'boolean';
+    const available = v.available !== false;
+    const muted = hasBool(v.muted) ? v.muted : this.data.silenceOn;
+    const paused = hasBool(v.voicePaused) ? v.voicePaused : this.data.voicePaused;
+    const speaking = hasBool(v.speaking) ? v.speaking : this.data.speaking;
+    let statusText = '正常';
+    if (!available) statusText = '不可用';
+    else if (paused) statusText = '已暂停';
+    else if (speaking) statusText = '播报中';
+    else if (muted) statusText = '已静音';
+    const patch = {
+      voiceLoading: false,
+      voiceLoaded: available,
+      voiceAvailable: available,
+      voiceStatusText: statusText,
+      voiceStateText: statusText,
+      voicePaused: !!paused,
+      speaking: !!speaking,
+      silenceOn: !!muted,
+      voiceMuted: !!muted,
+      voiceWake: hasBool(v.wake) ? v.wake : this.data.voiceWake,
+      voiceRealtime: hasBool(v.realtime) ? v.realtime : this.data.voiceRealtime,
+      voiceVersion: typeof v.version === 'string' && v.version ? v.version : this.data.voiceVersion,
+      voiceUpdatedText: clockText(),
+      voiceError: '',
+    };
+    if (hasBool(v.privacy)) {
+      patch.privacyOn = v.privacy;
+      patch.privacyText = v.privacy ? '已开启' : '已关闭';
+    }
+    this.setData(patch);
+  },
+  refreshVoice() {
+    this.loadVoice(false);
+  },
+  toggleSilence(e) {
+    const on = !!e.detail.value;
+    if (!this.data.canOperateVoice) {
+      this.setData({
+        silenceOn: !on,
+        silenceError: '只读权限：仅主人或家人可切换静音',
+        silenceRetryOn: on,
+      });
+      return;
+    }
+    if (this.data.voiceBusy) return;
+    this.doSilence(on);
+  },
+  retrySilence() {
+    if (this.data.voiceBusy) return;
+    this.doSilence(!!this.data.silenceRetryOn);
+  },
+  async doSilence(on) {
+    const d = this.data.device;
+    if (!d || this.data.voiceBusy) return;
+    const previous = this.data.silenceOn;
+    this.setData({ voiceBusy: true, silenceError: '', silenceNotice: '', silenceRetryOn: on });
+    try {
+      const res = await api.deviceVoiceSilence(d.id, on);
+      if (!this.data.device || this.data.device.id !== d.id) return;
+      const nextMuted = typeof res.muted === 'boolean' ? res.muted : !!res.on;
+      this.applyVoiceState({
+        available: res.available !== false,
+        muted: nextMuted,
+        voicePaused: res.voicePaused,
+        speaking: res.speaking,
+        privacy: res.privacy,
+      });
+      this.setData({
+        voiceBusy: false,
+        silenceOn: nextMuted,
+        silenceNotice: nextMuted ? '已静音：设备语音播报已静音' : '已取消静音：设备语音已恢复',
+      });
+      wx.showToast({ title: nextMuted ? '已静音' : '已取消静音', icon: 'success' });
+    } catch (e) {
+      if (!this.data.device || this.data.device.id !== d.id) return;
+      const message = this.requestErrorText(e, '静音切换失败');
+      this.setData({
+        voiceBusy: false,
+        silenceOn: previous,
+        silenceError: message,
+        silenceRetryOn: on,
+      });
+      util.toastError({ message });
+    }
+  },
+  async loadPrivacyEvents() {
+    const d = this.data.device;
+    if (!d) return;
+    const seq = (this._privacySeq || 0) + 1;
+    this._privacySeq = seq;
+    this.setData({ privacyLoading: true, privacyError: '', privacyForbidden: false });
+    try {
+      const res = await api.devicePrivacyEvents(d.id, 50);
+      if (seq !== this._privacySeq || !this.data.device || this.data.device.id !== d.id) return;
+      const events = (Array.isArray(res.events) ? res.events : [])
+        .map((ev, idx) => decoratePrivacyEvent(ev, idx))
+        .filter(Boolean)
+        .sort((a, b) => b.ts - a.ts);
+      const patch = {
+        privacyLoading: false,
+        privacyEvents: events,
+        privacyEventCount: Number.isFinite(Number(res.count)) ? Number(res.count) : events.length,
+        privacyUpdatedText: clockText(),
+        privacyError: '',
+        privacyForbidden: false,
+      };
+      if (typeof res.privacy === 'boolean') {
+        patch.privacyOn = res.privacy;
+        patch.privacyText = res.privacy ? '已开启' : '已关闭';
+      }
+      this.setData(patch);
+    } catch (e) {
+      if (seq !== this._privacySeq || !this.data.device || this.data.device.id !== d.id) return;
+      const forbidden = Number(e && e.status) === 403;
+      this.setData({
+        privacyLoading: false,
+        privacyEvents: [],
+        privacyEventCount: 0,
+        privacyForbidden: forbidden,
+        privacyError: forbidden
+          ? `${this.requestErrorText(e, '无权限查看隐私审计')} · 当前为只读，仅主人或家人可查看`
+          : this.requestErrorText(e, '隐私审计事件读取失败'),
+      });
+    }
+  },
+  refreshPrivacy() {
+    this.loadPrivacyEvents();
+  },
+  startVideo() {
+    if (!this.data.device || this.data.videoOn) return;
+    this.setData({ videoOn: true, frameError: '' });
+    this.startFrames();
+  },
+  stopVideo() {
+    this.stopFrames();
+    this.setData({ videoOn: false, frameError: '' });
+  },
   startFrames() {
     this.stopFrames();
     const d = this.data.device;
-    if (!d) return;
+    if (!d || !this.data.videoOn) return;
     this.captureFrame();
     this.frameTimer = setInterval(() => this.captureFrame(), 2500);
   },
@@ -1037,9 +3104,111 @@ Page({
     if (this.frameTimer) { clearInterval(this.frameTimer); this.frameTimer = null; }
     this.frameBusy = false;
   },
+  startStatusTimer() {
+    this.stopStatusTimer();
+    this.refreshDeviceStatus();
+    this.statusTimer = setInterval(() => this.refreshDeviceStatus(), 5000);
+  },
+  stopStatusTimer() {
+    if (this.statusTimer) { clearInterval(this.statusTimer); this.statusTimer = null; }
+  },
+  pickValue() {
+    for (let i = 0; i < arguments.length; i += 1) {
+      if (arguments[i] !== undefined && arguments[i] !== null && arguments[i] !== '') return arguments[i];
+    }
+    return undefined;
+  },
+  async refreshDeviceStatus() {
+    const d = this.data.device;
+    if (!d) return;
+    let openDevice = null;
+    let openError = '';
+    try {
+      const res = await api.openDeviceStatus(d.id);
+      openDevice = (res && res.device) || null;
+    } catch (e) {
+      openError = this.commandError(e) || e.message || '设备代理未就绪';
+    }
+    let status = null;
+    let music = null;
+    if (openDevice) {
+      status = openDevice;
+      music = openDevice.music || null;
+    } else {
+      const [statusRes, musicRes] = await Promise.allSettled([api.remoteStatus(d.id), api.deviceMusic(d.id)]);
+      status = statusRes.status === 'fulfilled' ? statusRes.value : null;
+      music = musicRes.status === 'fulfilled' ? musicRes.value : null;
+      if (statusRes.status === 'rejected') {
+        openError = statusRes.reason.message || '设备状态读取失败';
+      } else if (openError) {
+        openError = '设备代理未就绪，部分状态不可用';
+      }
+    }
+    let battery;
+    if (status && Object.prototype.hasOwnProperty.call(status, 'battery')) {
+      battery = status.battery === undefined ? null : status.battery;
+    } else {
+      battery = d.battery === undefined ? null : d.battery;
+    }
+    const charging = this.pickValue(status && status.charging, d.charging);
+    const online = this.pickValue(status && status.online, d.online);
+    const voicePaused = this.pickValue(status && status.voicePaused, status && status.voice_paused,
+      status && status.caps && status.caps.voicePaused, d.voicePaused);
+    let voiceText = '—';
+    if (typeof voicePaused === 'boolean') voiceText = voicePaused ? '已暂停' : '正常';
+    else if (status && /语音暂停|电量过低/.test(String(status.caption || ''))) voiceText = '已暂停';
+    const motionAllowed = this.pickValue(status && status.motionAllowed, status && status.motion_allowed, d.motionAllowed);
+    let motionText = '—';
+    if (typeof motionAllowed === 'boolean') motionText = motionAllowed ? '允许' : '受限';
+    else if (charging === true) motionText = '充电受限';
+    else if (typeof battery === 'number' && battery < 30) motionText = '低电受限';
+    else if (typeof battery === 'number') motionText = '允许';
+    const privacy = this.pickValue(status && status.privacy, d.privacy);
+    const light = this.pickValue(status && status.light, status && status.lightMode, d.light);
+    let lightText = '—';
+    let lightMode = 'normal';
+    if (light !== undefined && light !== null) {
+      const state = typeof light === 'object' ? (light.state || light.mode || 'manual') : String(light);
+      if (state === 'off') { lightText = '关闭'; lightMode = 'off'; }
+      else if (state === 'breath' || state === 'breathing') { lightText = '呼吸'; lightMode = 'breath'; }
+      else if (state === 'manual' || state === 'normal' || state === 'idle') { lightText = '正常'; lightMode = 'normal'; }
+      else { lightText = state; }
+    }
+    const musicText = music
+      ? (music.playing ? `播放 · ${music.title || music.file || '音乐'}` : '未播放')
+      : '状态不可用';
+    const companionOnline = this.pickValue(status && status.companionOnline, status && status.companion_online,
+      status && status.caps && status.caps.companionOnline);
+    let connectionText = '未知';
+    if (online === true) {
+      connectionText = companionOnline === false ? '在线 · 伴侣离线' : (companionOnline === true ? '在线 · 伴侣已连接' : '在线');
+    } else if (online === false) {
+      connectionText = '离线';
+    }
+    const lastSeen = this.pickValue(status && status.lastSeenAt, status && status.last_seen, d.lastSeen);
+    const lastSeenText = lastSeen ? util.relative(lastSeen) : '暂无记录';
+    const statusPatch = {
+      device: Object.assign({}, d, {
+        battery, charging, online,
+        sn: (openDevice && openDevice.sn) || d.sn,
+        firmware: (openDevice && openDevice.firmware) || d.firmware,
+      }),
+      deviceStatusError: openError,
+      motionStateText: motionText,
+      privacyText: privacy === undefined || privacy === null ? '—' : (privacy ? '已开启' : '已关闭'),
+      lightText,
+      musicText,
+      privacyOn: privacy === true || privacy === 'on' || privacy === 'privacy',
+      lightMode,
+      connectionText,
+      lastSeenText,
+    };
+    if (!this.data.voiceLoaded) statusPatch.voiceStateText = voiceText;
+    this.setData(statusPatch);
+  },
   async captureFrame() {
     const d = this.data.device;
-    if (!d || this.frameBusy) return;
+    if (!d || !this.data.videoOn || this.frameBusy) return;
     this.frameBusy = true;
     try {
       const buf = await api.visionSnapshot(d.id);
@@ -1096,14 +3265,18 @@ Page({
     if (!d) return;
     try {
       await api.remoteStop(d.id);
+      this.setData({ controlError: '' });
       wx.showToast({ title: '已停止', icon: 'success' });
     } catch (e) {
-      util.toastError(e);
+      const msg = this.commandError(e) || '停止失败';
+      this.setData({ controlError: msg });
+      util.toastError({ message: msg });
     }
   },
   onVolume(e) { this.setData({ volume: e.detail.value }); },
   commitVolume(e) {
     const v = Number(e.detail.value);
+    this.setData({ volume: v });
     this.command('volume', { value: v }, '正在调节音量', 12000);
   },
   onVoiceText(e) { this.setData({ voiceText: e.detail.value }); },
@@ -1118,20 +3291,152 @@ Page({
     if (!text) { wx.showToast({ title: '请输入字幕', icon: 'none' }); return; }
     this.command('screen', { text }, '正在显示字幕', 12000);
   },
-  async command(type, payload, label, timeout) {
+  commandError(r) {
+    if (!r) return '操作失败';
+    if (r.message) return r.message;
+    if (r.error) return r.error;
+    if (r.hint) return r.hint;
+    const result = r.result || {};
+    return result.error || result.message || result.hint || '操作失败';
+  },
+  async controlCommand(type, payload, label, timeout, onSuccess, onFailure) {
     const d = this.data.device;
     if (!d || this.data.busy) return;
-    this.setData({ busy: label });
+    const p = payload || {};
+    this.setData({ busy: label, controlError: '' });
     try {
-      const r = await api.command(d.id, type, payload, timeout);
-      if (!r.ok) throw new Error(r.error || '执行失败');
+      const body = { type };
+      if (type === 'action' || type === 'custom-action' || type === 'expression' || type === 'behavior') body.name = p.name;
+      else if (type === 'light') Object.assign(body, { mode: p.mode, color: p.color, duration: p.duration, breath: p.breath });
+      else if (type === 'privacy') body.on = !!p.on;
+      const r = await api.openDeviceCommand(d.id, body, timeout);
+      if (!r.ok) throw new Error(this.commandError(r));
+      if (onSuccess) onSuccess(r);
       wx.showToast({ title: '已执行', icon: 'success' });
     } catch (e) {
-      util.toastError(e);
+      if ([401, 404].indexOf(Number(e && e.status)) >= 0
+        && (type === 'action' || type === 'custom-action')) {
+        try {
+          const fallback = await api.command(d.id, type, { name: p.name }, timeout);
+          if (!fallback.ok) throw new Error(this.commandError(fallback));
+          if (onSuccess) onSuccess(fallback);
+          wx.showToast({ title: '已执行', icon: 'success' });
+          return;
+        } catch (fallbackError) {
+          e = fallbackError;
+        }
+      }
+      if (onFailure) onFailure(e);
+      const hint = e && e.hint && e.hint !== e.message ? `（${e.hint}）` : '';
+      const code = (e && e.code) || (e && e.data && e.data.code) || '';
+      const message = ((e && e.message) || '操作失败') + (code ? ` [${code}]` : '') + hint;
+      this.setData({ controlError: message });
+      util.toastError({ message });
     } finally {
       this.setData({ busy: '' });
     }
   },
+  quickAction(e) {
+    const action = e.currentTarget.dataset.action || '';
+    if (action === 'cer_wave' || action === 'cer_salute') {
+      this.controlCommand('custom-action', { name: action }, '正在执行动作', 20000);
+    } else if (action === '011') {
+      this.controlCommand('action', { name: '011' }, '正在点头', 15000);
+    }
+  },
+  async setLight(e) {
+    const mode = e.currentTarget.dataset.mode || 'normal';
+    const d = this.data.device;
+    if (!d || this.data.busy) return;
+    this.setData({ busy: '正在发送灯光指令', controlError: '', controlNotice: '' });
+    try {
+      const r = await api.openDeviceCommand(d.id, { type: 'light', mode, color: 'green' }, 12000);
+      const result = r.result || {};
+      if (!r.ok || result.ok === false) {
+        throw new Error(this.commandError({ error: result.message || result.error, hint: result.hint, data: result }));
+      }
+      this.setData({
+        lightControlPending: true,
+        controlNotice: '灯光：已发送，硬件待确认（设备忙碌）',
+      });
+      wx.showToast({ title: '已发送，待确认', icon: 'none' });
+    } catch (err) {
+      const hint = err && err.hint && err.hint !== err.message ? `（${err.hint}）` : '';
+      const code = (err && err.code) || (err && err.data && err.data.code) || '';
+      this.setData({
+        controlError: ((err && err.message) || '灯光指令失败') + (code ? ` [${code}]` : '') + hint,
+      });
+      util.toastError({ message: this.data.controlError });
+    } finally {
+      this.setData({ busy: '' });
+    }
+  },
+  togglePrivacy(e) {
+    const on = !!e.detail.value;
+    this.controlCommand('privacy', { on }, on ? '正在开启隐私' : '正在关闭隐私', 12000, () => {
+      this.setData({ privacyOn: on, privacyText: on ? '已开启' : '已关闭' });
+    }, () => {
+      this.setData({ privacyOn: !on });
+    });
+  },
+  async stopAll() {
+    const d = this.data.device;
+    if (!d) return;
+    wx.showModal({
+      title: '一键全停',
+      content: '停止语音、音乐、动作和实时通话？',
+      confirmText: '全部停止',
+      confirmColor: '#a8423a',
+      success: async (r) => {
+        if (!r.confirm) return;
+        try {
+          const out = await api.openDeviceCommand(d.id, { type: 'stop' }, 15000);
+          const parts = Array.isArray(out && out.result) ? out.result : [];
+          const failed = parts.filter((x) => !x.ok);
+          if (failed.length) {
+            const detail = failed.map((x) => `${x.part}:${x.error || '失败'}`).join('；');
+            throw new Error(`部分停止失败：${detail}`);
+          }
+          this.setData({ controlError: '' });
+          wx.showToast({ title: '已全部停止', icon: 'success' });
+          this.refreshDeviceStatus();
+        } catch (e) {
+          if ([401, 404].indexOf(Number(e && e.status)) >= 0) {
+            try {
+              await api.remoteStop(d.id);
+              this.setData({ controlError: '' });
+              wx.showToast({ title: '已全部停止', icon: 'success' });
+              this.refreshDeviceStatus();
+              return;
+            } catch (fallbackError) {
+              e = fallbackError;
+            }
+          }
+          const message = (e && e.message) || '停止失败';
+          this.setData({ controlError: message });
+          util.toastError({ message });
+        }
+      },
+    });
+  },
+  async command(type, payload, label, timeout) {
+    const d = this.data.device;
+    if (!d || this.data.busy) return;
+    this.setData({ busy: label, controlError: '' });
+    try {
+      const r = await api.command(d.id, type, payload, timeout);
+      if (!r.ok) throw new Error(this.commandError(r));
+      wx.showToast({ title: '已执行', icon: 'success' });
+    } catch (e) {
+      const msg = this.commandError(e) || '操作失败';
+      this.setData({ controlError: msg });
+      util.toastError({ message: msg });
+    } finally {
+      this.setData({ busy: '' });
+    }
+  },
+  goWifi() { wx.navigateTo({ url: '/pages/wifi/index' }); },
+  goMusic() { wx.navigateTo({ url: '/pages/music/index' }); },
   noop() {},
 });
 
@@ -1378,9 +3683,13 @@ Page({
     const steps = Array.isArray(p.steps) ? p.steps : [];
     const hasMotion = !!p.needSpace || steps.some((s) => ['action', 'behavior', 'custom-action'].includes(s.type));
     const chargeWarn = d.charging && hasMotion ? '\n\n注意：机器人正在充电，动作类环节会被拒绝，建议断开充电线后再开演。' : '';
+    const minBattery = Number(p.minBattery) || 30;
+    const lowBatteryWarn = typeof d.battery === 'number' && d.battery < minBattery + 5
+      ? `\n\n注意：当前电量 ${d.battery}%，接近节目最低要求 ${minBattery}%，建议充电后再开演。` : '';
+    const spaceWarn = p.needSpace ? '\n\n安全提示：动作节目需要约 1 米以上空间，请移开桌椅并确认周围无人。' : '';
     wx.showModal({
       title: '开演 · ' + p.name,
-      content: `约 ${p.durationText}，${p.needSpace ? '请确认周围有足够空间' : '纯语音，无需移动'}。演出中可以随时停止。${chargeWarn}`,
+      content: `约 ${p.durationText}，${p.needSpace ? '请确认周围有足够空间' : '纯语音，无需移动'}。演出中可以随时停止。${chargeWarn}${lowBatteryWarn}${spaceWarn}`,
       confirmText: '开演',
       success: async (r) => {
         if (!r.confirm) return;
@@ -1649,7 +3958,7 @@ Page({
     const p = this.data.selected;
     const d = this.data.device;
     if (!p || !d || this.data.claiming) return;
-    if (!this.data.canClaim) { wx.showToast({ title: '仅设备主人或服务站员工可领取', icon: 'none' }); return; }
+    if (!this.data.canClaim) { wx.showToast({ title: '仅设备主人或服务站顾问可领取', icon: 'none' }); return; }
     if (p.claimed) { this.goShows(); return; }
     if (p.expired) { wx.showToast({ title: '该授权已到期，请联系服务站', icon: 'none' }); return; }
     this.setData({ claiming: true });
@@ -1845,6 +4154,78 @@ Page({
 __def("pages/messages/index.js",function(module,exports,require){
 const api = require('../../utils/api');
 const util = require('../../utils/util');
+const role = require('../../utils/role');
+
+const NOTIF_STATUS = {
+  running: { text: '进行中', tone: 'danger' },
+  connected: { text: '已接通', tone: 'copper' },
+  ended: { text: '已结束', tone: 'jade' },
+  cancelled: { text: '已取消', tone: 'muted' },
+  failed: { text: '呼叫失败', tone: 'danger' },
+  completed: { text: '已完成', tone: 'jade' },
+};
+const NOTIF_TRIGGER = {
+  fall: '跌倒检测', voice: '语音呼救', button: '紧急按键', admin: '后台触发', test: '测试触发',
+};
+const NOTIF_MODE = { ai: 'AI 语音', human: '人工', emergency: '紧急' };
+
+function maskContactNumber(input) {
+  const s = String(input || '').trim();
+  if (!s) return '';
+  const digits = s.replace(/\D/g, '');
+  if (digits.length < 7) return '****';
+  const last4 = digits.slice(-4);
+  if (s.charAt(0) === '+') return '+' + digits.slice(0, 2) + '****' + last4;
+  return digits.slice(0, 3) + '****' + last4;
+}
+function maskSensitiveText(input) {
+  let s = String(input || '');
+  s = s.replace(/\+?\d[\d\s-]{5,}\d/g, (m) => {
+    const digits = m.replace(/\D/g, '');
+    return digits.length >= 7 && digits.length <= 14 ? maskContactNumber(m) : m;
+  });
+  s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[邮箱]');
+  return s;
+}
+function normalizeNotification(raw) {
+  const it = raw || {};
+  const p = (it.payload && typeof it.payload === 'object') ? it.payload : {};
+  const status = String(p.status || '');
+  const meta = NOTIF_STATUS[status] || { text: status || '状态未知', tone: 'muted' };
+  const attempt = Number(p.attempt) || 0;
+  const durationSec = Number(p.durationSec) || 0;
+  return {
+    id: it.id,
+    type: it.type || '',
+    typeText: it.type === 'emergency_call' ? '紧急呼叫' : (it.type || '通知'),
+    title: maskSensitiveText(it.title || '紧急呼叫通知'),
+    body: maskSensitiveText(it.body || ''),
+    deviceName: it.deviceName || '',
+    createdAt: Number(it.createdAt) || 0,
+    timeText: it.createdAt ? util.fmtDate(it.createdAt) : '—',
+    status,
+    statusText: meta.text,
+    statusTone: meta.tone,
+    trigger: p.trigger || '',
+    triggerText: NOTIF_TRIGGER[p.trigger] || p.trigger || '—',
+    mode: p.mode || '',
+    modeText: NOTIF_MODE[p.mode] || p.mode || '—',
+    contactName: String(p.contactName || ''),
+    contactNumber: maskContactNumber(p.contactNumber || ''),
+    attempt,
+    durationSec,
+    durationText: durationSec > 0 ? durationSec + ' 秒' : '',
+    summary: maskSensitiveText(p.summary || ''),
+    reason: maskSensitiveText(p.reason || ''),
+    read: it.read === true || !!it.readAt,
+    readAt: it.readAt || null,
+    expanded: false,
+  };
+}
+function errorText(e, fallback) {
+  const code = (e && (e.code || (e.data && e.data.code))) || '';
+  return ((e && (e.message || e.error)) || fallback) + (code ? ' [' + code + ']' : '');
+}
 
 Page({
   data: {
@@ -1860,26 +4241,154 @@ Page({
     voiceSub: '复刻后，文字留言会用您的语气说给家人听',
     voiceTag: '设置 ›',
     voiceTone: 'jade',
+    isStaff: false,
+    notifications: [],
+    unreadCount: 0,
+    notifLoading: true,
+    notifError: '',
+    notifBusyId: 0,
+    notifReadAllBusy: false,
+    notifExpandedId: 0,
+    notifActionError: '',
+    notifActionNotice: '',
+    notifActionRetry: null,
   },
   onLoad() {
     if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
+    const isStaff = role.isStaffNow();
+    try { wx.setNavigationBarTitle({ title: isStaff ? '消息通知' : '家人留言' }); } catch (e) { /* ignore */ }
+    this.setData({ isStaff });
     this.recorder = wx.getRecorderManager();
     this.recorder.onStop((res) => this.onRecordStop(res));
     this.recorder.onError(() => { this.stopTimer(); this.setData({ recording: false }); util.toastError({ message: '录音失败，请检查麦克风权限' }); });
+    this.loadNotifications();
     this.load();
   },
-  onShow() { if (api.getToken()) this.load(); },
+  onShow() {
+    if (!api.getToken()) return;
+    const isStaff = role.isStaffNow();
+    try { wx.setNavigationBarTitle({ title: isStaff ? '消息通知' : '家人留言' }); } catch (e) { /* ignore */ }
+    if (isStaff !== this.data.isStaff) this.setData({ isStaff });
+    this.loadNotifications();
+    this.load();
+  },
   onHide() { this.stopTimer(); },
   onUnload() { this.stopTimer(); },
+  async loadNotifications() {
+    this.setData({ notifLoading: true, notifError: '' });
+    try {
+      const res = await api.notifications(50, false);
+      if (res && res.ok === false) throw { message: res.error || '通知加载失败', code: res.code || '' };
+      const expandedId = Number(this.data.notifExpandedId) || 0;
+      const notifications = (Array.isArray(res && res.notifications) ? res.notifications : []).map((raw) => {
+        const item = normalizeNotification(raw);
+        if (expandedId && Number(item.id) === expandedId) item.expanded = true;
+        return item;
+      });
+      const unreadCount = Number.isFinite(Number(res && res.unreadCount))
+        ? Number(res.unreadCount)
+        : notifications.filter((n) => !n.read).length;
+      this.setData({ notifications, unreadCount, notifLoading: false, notifError: '' });
+    } catch (e) {
+      this.setData({ notifLoading: false, notifError: errorText(e, '通知加载失败') });
+    }
+  },
+  refreshNotifications() {
+    if (this.data.notifLoading) return;
+    this.loadNotifications();
+  },
+  findNotification(id) {
+    return (this.data.notifications || []).find((n) => Number(n.id) === Number(id)) || null;
+  },
+  openNotification(e) {
+    const id = Number(e.currentTarget.dataset.id) || 0;
+    const item = this.findNotification(id);
+    if (!item) return;
+    const willExpand = !item.expanded;
+    const notifications = (this.data.notifications || []).map((n) => Object.assign({}, n, {
+      expanded: willExpand && Number(n.id) === id,
+    }));
+    this.setData({ notifications, notifExpandedId: willExpand ? id : 0 });
+    if (!item.read && Number(this.data.notifBusyId) !== id) {
+      this.markNotificationRead(id);
+    }
+  },
+  async markNotificationRead(id) {
+    if (!id || this.data.notifBusyId) return;
+    this.setData({ notifBusyId: id, notifActionError: '', notifActionNotice: '', notifActionRetry: null });
+    try {
+      const res = await api.readNotification(id);
+      if (res && res.ok === false) throw { message: res.error || '标记已读失败', code: res.code || '' };
+      const prev = this.findNotification(id);
+      const fresh = res && res.notification ? normalizeNotification(res.notification) : null;
+      const notifications = (this.data.notifications || []).map((n) => {
+        if (Number(n.id) !== Number(id)) return n;
+        const merged = fresh ? Object.assign({}, n, fresh) : Object.assign({}, n, { read: true, readAt: Date.now() });
+        merged.expanded = n.expanded;
+        return merged;
+      });
+      const unreadCount = Number.isFinite(Number(res && res.unreadCount))
+        ? Number(res.unreadCount)
+        : Math.max(0, Number(this.data.unreadCount || 0) - (prev && prev.read ? 0 : 1));
+      this.setData({ notifications, unreadCount, notifBusyId: 0, notifActionError: '', notifActionRetry: null });
+    } catch (e) {
+      this.setData({
+        notifBusyId: 0,
+        notifActionError: '标记已读失败：' + errorText(e, '请稍后重试'),
+        notifActionRetry: { action: 'read', id },
+      });
+      util.toastError({ message: errorText(e, '标记已读失败') });
+    }
+  },
+  async markAllRead() {
+    if (this.data.notifReadAllBusy) return;
+    this.setData({ notifReadAllBusy: true, notifActionError: '', notifActionNotice: '', notifActionRetry: null });
+    try {
+      const res = await api.readAllNotifications();
+      if (res && res.ok === false) throw { message: res.error || '全部已读失败', code: res.code || '' };
+      const now = Date.now();
+      const notifications = (this.data.notifications || []).map((n) => Object.assign({}, n, {
+        read: true, readAt: n.readAt || now,
+      }));
+      const unreadCount = Number.isFinite(Number(res && res.unreadCount)) ? Number(res.unreadCount) : 0;
+      this.setData({
+        notifications, unreadCount, notifReadAllBusy: false,
+        notifActionError: '', notifActionNotice: '已全部标为已读', notifActionRetry: null,
+      });
+    } catch (e) {
+      this.setData({
+        notifReadAllBusy: false,
+        notifActionError: '全部已读失败：' + errorText(e, '请稍后重试'),
+        notifActionRetry: { action: 'readAll' },
+      });
+      util.toastError({ message: errorText(e, '全部已读失败') });
+    }
+  },
+  retryNotificationAction() {
+    const retry = this.data.notifActionRetry;
+    if (!retry) { this.refreshNotifications(); return; }
+    if (retry.action === 'read') { this.markNotificationRead(retry.id); return; }
+    if (retry.action === 'readAll') { this.markAllRead(); return; }
+    this.refreshNotifications();
+  },
+  dismissNotificationAction() {
+    this.setData({ notifActionError: '', notifActionNotice: '', notifActionRetry: null });
+  },
   async load() {
+    const isStaff = role.isStaffNow();
+    this.setData({ isStaff, loading: true });
     try {
       const app = getApp();
       const list = await api.devices();
       const devices = list.devices || [];
       app.setDevices(devices);
       const device = devices.find((d) => d.id === app.globalData.deviceId) || devices[0] || null;
-      if (!device) { this.setData({ loading: false, device: null }); return; }
+      if (!device) { this.setData({ loading: false, device: null, messages: [] }); return; }
       app.setDevice(device.id);
+      if (isStaff) {
+        this.setData({ device, messages: [], loading: false });
+        return;
+      }
       const [r, vr] = await Promise.all([
         api.familyMessages(device.id),
         api.familyVoice().catch(() => ({ voice: null })),
@@ -1899,7 +4408,7 @@ Page({
       this.setData({ device, messages, voiceSub, voiceTag, voiceTone, loading: false });
     } catch (e) {
       this.setData({ loading: false });
-      util.toastError(e);
+      if (!isStaff) util.toastError(e);
     }
   },
   onText(e) { this.setData({ text: e.detail.value }); },
@@ -2507,6 +5016,7 @@ Page({
 __def("pages/mine/index.js",function(module,exports,require){
 const api = require('../../utils/api');
 const util = require('../../utils/util');
+const role = require('../../utils/role');
 
 const TICKET_STATUS = { waiting: '排队中', called: '已叫号', serving: '办理中', done: '已完成', missed: '已过号', cancelled: '已取消' };
 const APPT_STATUS = { booked: '待确认', confirmed: '已确认', checked_in: '已签到', completed: '已完成', cancelled: '已取消', missed: '已过号' };
@@ -2532,6 +5042,7 @@ Page({
     capabilities: {},
     stats: null,
     staff: null,
+    isStaff: false,
     loading: true,
     editing: false,
     showAdvanced: false,
@@ -2541,6 +5052,10 @@ Page({
     initial: '云',
     identityLabel: '',
     roleSub: '',
+    profileRole: '用户',
+    profileOrg: '个人用户',
+    profileCity: '未填写',
+    profileLogin: '微信登录',
     memberSinceText: '—',
     phoneText: '未绑定手机号',
     consentText: '未授权',
@@ -2560,7 +5075,10 @@ Page({
     ttsSpeak: false,
     base: api.getBase(),
     showServer: false,
-    version: '0.20.0',
+    version: '0.22.0',
+    jobActive: 0,
+    jobPending: 0,
+    jobsReady: false,
   },
   onLoad() {
     if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
@@ -2597,7 +5115,7 @@ Page({
       const stats = ov.stats || {};
       const service = ov.service || {};
       const family = ov.family || {};
-      const isStaff = !!(ov.capabilities && ov.capabilities.isStaff);
+      const isStaff = role.isStaff(user, ov.capabilities);
 
       app.setUser(user);
       app.setDevices(ov.devices || []);
@@ -2610,6 +5128,10 @@ Page({
       const nextAppointment = this.decorateAppointment(service.nextAppointment);
       const activeTicket = this.decorateTicket(service.activeTicket);
       const lastService = this.decorateLastService(service.lastService);
+      const jobSrc = ov.data && (ov.data.activeJobs !== undefined || ov.data.pendingApprovals !== undefined) ? ov.data : ov;
+      const jobActive = Array.isArray(jobSrc.activeJobs) ? jobSrc.activeJobs.length : (Number(jobSrc.activeJobs) || 0);
+      const jobPending = Array.isArray(jobSrc.pendingApprovals) ? jobSrc.pendingApprovals.length : (Number(jobSrc.pendingApprovals) || 0);
+      const jobsReady = jobSrc.activeJobs !== undefined || jobSrc.pendingApprovals !== undefined;
       const latestMessage = (family.messages || [])[0];
       const messageSub = latestMessage
         ? `${latestMessage.fromName}：${latestMessage.text}`
@@ -2650,14 +5172,21 @@ Page({
         capabilities: ov.capabilities || {},
         stats,
         staff: ov.staff || null,
+        isStaff,
         nickname: user.nickname || '',
         avatar: user.avatar || '',
         phone: '',
         initial: (user.nickname || '云').slice(0, 1),
-        identityLabel: isStaff ? '服务站员工' : (util.relationLabel(relation) || user.roleLabel || '用户'),
+        identityLabel: isStaff ? '服务站顾问' : (util.relationLabel(relation) || user.roleLabel || '用户'),
         roleSub: isStaff
-          ? `${(ov.staff && ov.staff.orgName) || '服务站'} · 可管理本站设备`
+          ? `${(ov.staff && ov.staff.orgName) || '服务站'} · 服务站顾问工作台`
           : (current ? `${current.name} · ${current.persona ? current.persona.name : '未配置角色'}` : '绑定机器人后开始使用'),
+        profileRole: isStaff ? '服务站顾问' : (user.roleLabel || '用户'),
+        profileOrg: user.orgName || user.org_name
+          || (isStaff && ov.staff && ov.staff.orgName)
+          || (user.orgId ? `机构 #${user.orgId}` : '个人用户'),
+        profileCity: user.city || user.cityName || '未填写',
+        profileLogin: user.loginName || '微信登录',
         memberSinceText: user.memberSince ? dayText(user.memberSince) : '—',
         phoneText: user.phone || '未绑定手机号',
         consentText: user.consent ? '已授权' : '未授权',
@@ -2678,8 +5207,11 @@ Page({
         base: api.getBase(),
         loading: false,
         editing: false,
+        jobActive,
+        jobPending,
+        jobsReady,
       });
-      wx.setNavigationBarTitle({ title: isStaff ? '我的 · 服务站' : '我的' });
+      wx.setNavigationBarTitle({ title: isStaff ? '我的 · 服务站顾问' : '我的' });
     } catch (e) {
       this.setData({ loading: false });
       util.toastError(e);
@@ -2777,8 +5309,13 @@ Page({
       },
     });
   },
+  goSkills() { wx.navigateTo({ url: '/pages/skills/market/index' }); },
   goPeople() { wx.navigateTo({ url: '/pages/people/index' }); },
   goMusic() { wx.navigateTo({ url: '/pages/music/index' }); },
+  goJobs() { wx.navigateTo({ url: '/pages/jobs/index' }); },
+  goApprovals() { wx.navigateTo({ url: '/pages/jobs/approvals/index' }); },
+  goSchedule() { wx.navigateTo({ url: '/pages/jobs/schedule/index' }); },
+  goReports() { wx.navigateTo({ url: '/pages/jobs/reports/index' }); },
   toggleTts(e) {
     const v = e.detail.value;
     wx.setStorageSync('ttsSpeak', v);
@@ -2834,6 +5371,7 @@ Page({
     });
   },
   goBind() { wx.navigateTo({ url: '/pages/bind/index' }); },
+  goWifi() { wx.navigateTo({ url: '/pages/wifi/index' }); },
   goReminders() { wx.navigateTo({ url: '/pages/reminders/index' }); },
   goFaces() { wx.navigateTo({ url: '/pages/faces/index' }); },
   goMembers() { wx.navigateTo({ url: '/pages/members/index' }); },
@@ -2861,6 +5399,26 @@ Page({
         wx.reLaunch({ url: '/pages/login/index' });
       },
     });
+  },
+});
+
+});
+__def("pages/forbidden/index.js",function(module,exports,require){
+const api = require('../../utils/api');
+
+Page({
+  data: {
+    forbidden: true,
+  },
+  onLoad() {
+    if (!api.getToken()) wx.reLaunch({ url: '/pages/login/index' });
+  },
+  goHome() {
+    if (!api.getToken()) {
+      wx.reLaunch({ url: '/pages/login/index' });
+      return;
+    }
+    wx.reLaunch({ url: '/pages/home/index' });
   },
 });
 
@@ -3214,10 +5772,17 @@ Page({
       wx.showToast({ title: '登录成功', icon: 'success' });
       setTimeout(() => wx.switchTab({ url: '/pages/home/index' }), 400);
     } catch (e) {
-      util.toastError(e);
+      this.loginError(e);
     } finally {
       this.setData({ loading: false });
     }
+  },
+  loginError(e) {
+    if (Number(e && e.status) === 429) {
+      wx.showToast({ title: '登录尝试过于频繁，请稍后再试', icon: 'none', duration: 2600 });
+      return;
+    }
+    util.toastError(e);
   },
   async doPasswordLogin() {
     const loginName = String(this.data.loginName || '').trim();
@@ -3242,7 +5807,7 @@ Page({
       wx.showToast({ title: '登录成功', icon: 'success' });
       setTimeout(() => wx.switchTab({ url: '/pages/home/index' }), 400);
     } catch (e) {
-      util.toastError(e);
+      this.loginError(e);
     } finally {
       this.setData({ passwordLoading: false });
     }
@@ -3591,8 +6156,10 @@ Page({
 __def("pages/staff/index.js",function(module,exports,require){
 const api = require('../../utils/api');
 const util = require('../../utils/util');
+const role = require('../../utils/role');
 
 Page({
+  goHome() { wx.reLaunch({ url: '/pages/home/index' }); },
   data: {
     loading: true,
     denied: false,
@@ -3625,16 +6192,19 @@ Page({
   },
   onLoad() {
     if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
+    if (!role.guardStaffPage(this)) return;
     this.load();
   },
   onShow() {
     if (!api.getToken()) return;
+    if (!role.isStaffNow()) return;
     this.load();
     if (!this.timer) this.timer = setInterval(() => this.load(), 15000);
   },
   onHide() { if (this.timer) { clearInterval(this.timer); this.timer = null; } },
   onUnload() { if (this.timer) { clearInterval(this.timer); this.timer = null; } },
   async load() {
+    if (!role.isStaffNow()) return;
     try {
       const o = await api.staffOverview();
       const devices = (o.devices || []).map((d) => Object.assign({}, d, {
@@ -3828,6 +6398,735 @@ Page({
 });
 
 });
+__def("pages/wifi/index.js",function(module,exports,require){
+const api = require('../../utils/api');
+const util = require('../../utils/util');
+const qrcode = require('../../utils/qrcode');
+const wifiQr = require('../../utils/wifi-qr');
+
+const SECURITY_OPTIONS = [
+  { value: 'auto', label: '自动判断' },
+  { value: 'WPA', label: 'WPA' },
+  { value: 'WPA2', label: 'WPA2' },
+  { value: 'WPA3', label: 'WPA3' },
+  { value: 'WEP', label: 'WEP' },
+  { value: 'open', label: '开放（无密码）' },
+];
+const SECURITY_LABELS = SECURITY_OPTIONS.map((s) => s.label);
+const STATE_MAP = {
+  connected: { text: '已连接', tone: 'jade' },
+  up: { text: '已连接', tone: 'jade' },
+  online: { text: '已连接', tone: 'jade' },
+  live: { text: '已连接', tone: 'jade' },
+  connecting: { text: '连接中', tone: 'copper' },
+  associating: { text: '连接中', tone: 'copper' },
+  disconnected: { text: '未连接', tone: 'muted' },
+  down: { text: '未连接', tone: 'muted' },
+  offline: { text: '未连接', tone: 'muted' },
+  failed: { text: '连接失败', tone: 'danger' },
+  error: { text: '连接失败', tone: 'danger' },
+};
+const RELATION_TEXT = { owner: '主人', family: '家人', staff: '服务站顾问', visitor: '访客' };
+
+function pick() {
+  for (let i = 0; i < arguments.length; i += 1) {
+    const v = arguments[i];
+    if (v !== undefined && v !== null && v !== '') return v;
+  }
+  return undefined;
+}
+function two(n) { return String(n).padStart(2, '0'); }
+function remainText(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  return two(Math.floor(s / 60)) + ':' + two(s % 60);
+}
+function clockText(ts) {
+  const d = ts ? new Date(Number(ts) < 1e12 ? Number(ts) * 1000 : Number(ts)) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+function signalInfo(raw) {
+  let n = null;
+  if (typeof raw === 'number') n = raw;
+  else if (typeof raw === 'string' && raw !== '' && !Number.isNaN(Number(raw))) n = Number(raw);
+  if (n === null) return { text: raw ? String(raw) : '—', pct: 0, quality: '' };
+  let pct = 0;
+  let text = '';
+  if (n < 0) {
+    pct = Math.max(0, Math.min(100, Math.round((n + 90) / 60 * 100)));
+    text = n + ' dBm';
+  } else {
+    pct = Math.max(0, Math.min(100, Math.round(n)));
+    text = n + '%';
+  }
+  const quality = pct >= 75 ? '很强' : pct >= 50 ? '良好' : pct >= 25 ? '一般' : '较弱';
+  return { text, pct, quality };
+}
+function mapSecurity(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (!s || s === 'none' || s.indexOf('open') >= 0) return 'open';
+  if (s.indexOf('wep') >= 0) return 'WEP';
+  if (s.indexOf('wpa3') >= 0 || s.indexOf('sae') >= 0) return 'WPA3';
+  if (s.indexOf('wpa2') >= 0 || s.indexOf('wapi') >= 0) return 'WPA2';
+  if (s.indexOf('wpa') >= 0) return 'WPA';
+  return 'auto';
+}
+function securityLabelOf(value) {
+  const opt = SECURITY_OPTIONS.find((s) => s.value === value);
+  return opt ? opt.label : '自动判断';
+}
+function errorText(e, fallback) {
+  const code = (e && (e.code || (e.data && e.data.code))) || '';
+  return ((e && (e.message || e.error)) || fallback) + (code ? ' [' + code + ']' : '');
+}
+
+Page({
+  data: {
+    devices: [],
+    deviceNames: [],
+    deviceIndex: 0,
+    device: null,
+    deviceId: 0,
+    relation: '',
+    relationLabel: '',
+    canManage: false,
+    forbidden: false,
+    forbiddenText: '',
+    loading: true,
+
+    statusLoading: true,
+    statusError: '',
+    statusInfo: null,
+    statusHasNetwork: false,
+    companionReachable: true,
+    onlineDisabled: false,
+
+    scanning: false,
+    scanError: '',
+    scanned: false,
+    networks: [],
+    scanNotice: '',
+
+    ssid: '',
+    password: '',
+    showPassword: false,
+    securityOptions: SECURITY_OPTIONS,
+    securityLabels: SECURITY_LABELS,
+    securityIndex: 0,
+    selectedSsid: '',
+
+    connecting: false,
+    connectStepText: '',
+    connectError: '',
+    connectNotice: '',
+    connectUnknown: false,
+
+    forgetting: false,
+    forgetError: '',
+    forgetRetrySsid: '',
+
+    qrVisible: false,
+    qrMatrix: [],
+    qrSize: 0,
+    qrVersion: 0,
+    qrRemain: 120,
+    qrRemainText: '02:00',
+    qrError: '',
+    qrExpiredNotice: '',
+    qrChecking: false,
+    qrSecurityText: '',
+    qrSsidText: '',
+  },
+  onLoad(options) {
+    if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
+    this._didInit = false;
+    this._qrPayload = '';
+    this.optionDeviceId = Number(options && options.deviceId) || 0;
+    this.loadDevices();
+  },
+  onShow() {
+    if (!api.getToken()) return;
+    if (this._didInit && this.data.canManage && !this.data.forbidden && !this.data.statusLoading) {
+      this.loadStatus(true);
+    }
+  },
+  onHide() {
+    this.clearQr(true);
+    this.stopUnknownPoll();
+  },
+  onUnload() {
+    this.clearQr(true);
+    this.stopUnknownPoll();
+    this.stopQrTimer();
+  },
+  onPullDownRefresh() {
+    this.loadStatus(false).then(() => wx.stopPullDownRefresh());
+  },
+  isAllowedRelation(rel) {
+    return rel === 'owner' || rel === 'staff';
+  },
+  goHome() { wx.reLaunch({ url: '/pages/home/index' }); },
+  goControl() { wx.switchTab({ url: '/pages/control/index' }); },
+  async loadDevices() {
+    try {
+      const app = getApp();
+      const res = await api.devices();
+      const devices = res.devices || [];
+      app.setDevices(devices);
+      const wantId = this.optionDeviceId || app.globalData.deviceId || (devices[0] && devices[0].id) || 0;
+      let idx = devices.findIndex((d) => Number(d.id) === Number(wantId));
+      if (idx < 0) idx = 0;
+      const device = devices[idx] || null;
+      if (!device) {
+        this.setData({ devices, deviceNames: [], deviceIndex: 0, device: null, deviceId: 0, loading: false, statusLoading: false });
+        return;
+      }
+      app.setDevice(device.id);
+      const relation = device.relation || '';
+      const canManage = this.isAllowedRelation(relation);
+      this.setData({
+        devices,
+        deviceNames: devices.map((d) => d.name || ('设备 ' + d.id)),
+        deviceIndex: idx,
+        device,
+        deviceId: device.id,
+        relation,
+        relationLabel: RELATION_TEXT[relation] || relation || '未知',
+        canManage,
+        forbidden: !canManage,
+        forbiddenText: canManage ? '' : '仅设备主人或同服务站顾问可配置 WiFi 网络；当前为' + (RELATION_TEXT[relation] || relation || '只读') + '权限。',
+        loading: false,
+        statusLoading: canManage,
+      });
+      this._didInit = true;
+      if (canManage) await this.loadStatus(false);
+      else this.setData({ statusLoading: false });
+    } catch (e) {
+      this.setData({ loading: false, statusLoading: false });
+      util.toastError(e);
+    }
+  },
+  async pickDevice(e) {
+    const idx = Number(e.detail.value) || 0;
+    const device = this.data.devices[idx];
+    if (!device) return;
+    try { getApp().setDevice(device.id); } catch (err) { /* ignore */ }
+    this.stopUnknownPoll();
+    this.clearQr(true);
+    const relation = device.relation || '';
+    const canManage = this.isAllowedRelation(relation);
+    this.setData({
+      deviceIndex: idx,
+      device,
+      deviceId: device.id,
+      relation,
+      relationLabel: RELATION_TEXT[relation] || relation || '未知',
+      canManage,
+      forbidden: !canManage,
+      forbiddenText: canManage ? '' : '仅设备主人或同服务站顾问可配置 WiFi 网络；当前为' + (RELATION_TEXT[relation] || relation || '只读') + '权限。',
+      statusInfo: null,
+      statusHasNetwork: false,
+      statusError: '',
+      companionReachable: true,
+      onlineDisabled: false,
+      scanning: false,
+      scanError: '',
+      scanned: false,
+      networks: [],
+      scanNotice: '',
+      ssid: '',
+      password: '',
+      selectedSsid: '',
+      securityIndex: 0,
+      connecting: false,
+      connectError: '',
+      connectNotice: '',
+      connectUnknown: false,
+      forgetting: false,
+      forgetError: '',
+      forgetRetrySsid: '',
+      qrError: '',
+      qrExpiredNotice: '',
+    });
+    if (canManage) await this.loadStatus(false);
+    else this.setData({ statusLoading: false });
+  },
+  handlePermission(e) {
+    const status = Number(e && e.status) || 0;
+    const code = (e && (e.code || (e.data && e.data.code))) || '';
+    if (status === 403 || code === 'wifi_permission_denied') {
+      this.setData({
+        forbidden: true,
+        canManage: false,
+        forbiddenText: ((e && (e.message || e.error)) || '无权限配置该设备的 WiFi 网络') + (code ? ' [' + code + ']' : ''),
+        statusLoading: false,
+        scanning: false,
+        connecting: false,
+        forgetting: false,
+      });
+      this.clearQr(true);
+      this.stopUnknownPoll();
+      return true;
+    }
+    return false;
+  },
+  normalizeStatus(res) {
+    const wrapper = res || {};
+    const raw = wrapper.wifi || wrapper.network || wrapper.current || wrapper.status || wrapper;
+    const rawObj = (raw && typeof raw === 'object') ? raw : {};
+    const companionReachable = wrapper.companionReachable !== undefined
+      ? !!wrapper.companionReachable
+      : (rawObj.companionReachable !== undefined ? !!rawObj.companionReachable : true);
+    const sourceRaw = String(pick(wrapper.source, wrapper.dataSource, rawObj.source, rawObj.dataSource, '') || '').toLowerCase();
+    let sourceText = '实时';
+    if (companionReachable === false || wrapper.live === false || wrapper.available === false
+      || sourceRaw.indexOf('reported') >= 0 || sourceRaw.indexOf('cache') >= 0 || sourceRaw.indexOf('report') >= 0) {
+      sourceText = '最近上报';
+    }
+    const ssid = String(pick(rawObj.ssid, rawObj.SSID, rawObj.currentSsid, rawObj.networkName, wrapper.ssid, '') || '');
+    const ip = String(pick(rawObj.ip, rawObj.ipAddress, rawObj.ipv4, rawObj.address, wrapper.ip, '') || '');
+    const signalRaw = pick(rawObj.signal, rawObj.signalStrength, rawObj.rssi, rawObj.signalLevel, wrapper.signal, null);
+    const sig = signalInfo(signalRaw);
+    const connectedRaw = pick(rawObj.connected, wrapper.connected, null);
+    const stateRaw = String(pick(rawObj.state, rawObj.status, rawObj.connectionState, rawObj.wifiState, wrapper.state, '') || '');
+    const stateKey = stateRaw.toLowerCase();
+    let state = STATE_MAP[stateKey] || null;
+    if (!state) state = (connectedRaw === true || (!stateRaw && !!ssid)) ? { text: '已连接', tone: 'jade' } : { text: stateRaw || '未连接', tone: 'muted' };
+    if (connectedRaw === false && !stateRaw) state = { text: '未连接', tone: 'muted' };
+    const updatedRaw = pick(wrapper.updatedAt, wrapper.reportedAt, wrapper.cachedAt, wrapper.ts, rawObj.updatedAt, rawObj.reportedAt, rawObj.ts, null);
+    const securityRaw = pick(rawObj.security, rawObj.auth, rawObj.capabilities, wrapper.security, '');
+    return {
+      companionReachable,
+      sourceText,
+      ssid,
+      ip,
+      signalText: sig.text,
+      signalPct: sig.pct,
+      signalQuality: sig.quality,
+      connected: connectedRaw === true || state.tone === 'jade',
+      stateText: state.text,
+      stateTone: state.tone,
+      security: mapSecurity(securityRaw),
+      updatedText: updatedRaw ? clockText(updatedRaw) : '',
+      hasNetwork: !!(ssid || connectedRaw === true),
+    };
+  },
+  applyStatusInfo(info) {
+    const nextSsid = (!this.data.ssid && info.ssid) ? info.ssid : this.data.ssid;
+    this.setData({
+      statusInfo: info,
+      statusHasNetwork: info.hasNetwork,
+      companionReachable: info.companionReachable,
+      onlineDisabled: info.companionReachable === false,
+      statusLoading: false,
+      statusError: '',
+      ssid: nextSsid,
+    });
+  },
+  async loadStatus(silent) {
+    const id = this.data.deviceId;
+    if (!id || !this.data.canManage) return null;
+    if (!silent) this.setData({ statusLoading: true, statusError: '' });
+    try {
+      const res = await api.wifiStatus(id);
+      if (res && res.ok === false) throw { message: res.error || 'WiFi 状态读取失败', code: res.code || '' };
+      const info = this.normalizeStatus(res);
+      if (this.data.deviceId !== id || !this.data.canManage || this.data.forbidden) return null;
+      this.applyStatusInfo(info);
+      return info;
+    } catch (e) {
+      if (this.handlePermission(e)) return null;
+      const msg = errorText(e, 'WiFi 状态读取失败');
+      this.setData({ statusLoading: false, statusError: msg });
+      return null;
+    }
+  },
+  refreshStatus() {
+    if (this.data.statusLoading) return;
+    this.loadStatus(false);
+  },
+  useCurrentSsid() {
+    const info = this.data.statusInfo;
+    if (!info || !info.ssid) return;
+    this.setData({ ssid: info.ssid, connectError: '', qrError: '' });
+    if (info.security && info.security !== 'auto') {
+      const idx = SECURITY_OPTIONS.findIndex((s) => s.value === info.security);
+      if (idx >= 0) this.setData({ securityIndex: idx });
+    }
+  },
+  onSsid(e) {
+    this.setData({ ssid: e.detail.value || '', selectedSsid: '', connectError: '', qrError: '', qrExpiredNotice: '' });
+  },
+  onPassword(e) {
+    this.setData({ password: e.detail.value || '', connectError: '', qrError: '', qrExpiredNotice: '' });
+  },
+  togglePassword() { this.setData({ showPassword: !this.data.showPassword }); },
+  onSecurity(e) {
+    this.setData({ securityIndex: Number(e.detail.value) || 0, connectError: '', qrError: '' });
+  },
+  securityValue() {
+    const opt = SECURITY_OPTIONS[Number(this.data.securityIndex) || 0];
+    return opt ? opt.value : 'auto';
+  },
+  async scanWifi() {
+    if (!this.data.canManage || this.data.scanning) return;
+    if (this.data.onlineDisabled) {
+      this.setData({ scanError: '机器人当前不可直连，无法扫描附近网络，请使用下方无屏扫码配网' });
+      return;
+    }
+    const id = this.data.deviceId;
+    this.setData({ scanning: true, scanError: '', scanNotice: '' });
+    try {
+      const res = await api.wifiScan(id);
+      if (res && res.ok === false) throw { message: res.error || '扫描附近 WiFi 失败', code: res.code || '' };
+      const rawList = Array.isArray(res && res.networks) ? res.networks
+        : (Array.isArray(res && res.list) ? res.list : (Array.isArray(res && res.ssids) ? res.ssids : []));
+      const seen = {};
+      const networks = [];
+      rawList.forEach((n, idx) => {
+        if (!n) return;
+        const ssid = String(pick(n.ssid, n.SSID, n.name, '') || '');
+        if (!ssid || seen[ssid]) return;
+        seen[ssid] = true;
+        const sig = signalInfo(pick(n.signal, n.rssi, n.signalStrength, n.level, null));
+        const secVal = mapSecurity(pick(n.security, n.auth, n.capabilities, n.secured ? 'WPA' : 'open', 'open'));
+        networks.push({
+          key: ssid + '-' + idx,
+          ssid,
+          securityValue: secVal,
+          securityLabel: securityLabelOf(secVal),
+          secured: secVal !== 'open',
+          signalText: sig.text,
+          signalPct: sig.pct,
+          signalQuality: sig.quality,
+        });
+      });
+      networks.sort((a, b) => (b.signalPct || 0) - (a.signalPct || 0));
+      this.setData({ networks, scanned: true, scanning: false, scanError: '', scanNotice: networks.length ? '' : '未扫描到附近 WiFi，可手动输入名称' });
+    } catch (e) {
+      if (this.handlePermission(e)) return;
+      this.setData({ scanning: false, scanError: errorText(e, '扫描附近 WiFi 失败') });
+      util.toastError({ message: errorText(e, '扫描附近 WiFi 失败') });
+    }
+  },
+  pickNetwork(e) {
+    const idx = Number(e.currentTarget.dataset.index);
+    const net = (this.data.networks || [])[idx];
+    if (!net) return;
+    const secIdx = SECURITY_OPTIONS.findIndex((s) => s.value === net.securityValue);
+    this.setData({
+      ssid: net.ssid,
+      selectedSsid: net.ssid,
+      securityIndex: secIdx >= 0 ? secIdx : 0,
+      connectError: '',
+      qrError: '',
+      qrExpiredNotice: '',
+    });
+  },
+  stopUnknownPoll() {
+    if (this.unknownTimer) { clearTimeout(this.unknownTimer); this.unknownTimer = null; }
+    this.unknownPolling = false;
+  },
+  startUnknownPoll(targetSsid) {
+    this.stopUnknownPoll();
+    this.unknownTargetSsid = targetSsid;
+    this.unknownPollCount = 0;
+    this.unknownPolling = true;
+    const deviceId = this.data.deviceId;
+    this.setData({
+      connecting: false,
+      connectStepText: '',
+      password: '',
+      connectUnknown: true,
+      connectError: '',
+      connectNotice: '连接结果未知，正在查询机器人状态…（1/8）',
+    });
+    const tick = async () => {
+      if (!this.unknownPolling || this.data.deviceId !== deviceId || this.data.forbidden) return;
+      this.unknownPollCount += 1;
+      try {
+        const res = await api.wifiStatus(deviceId);
+        if (res && res.ok === false) throw { message: res.error || '状态读取失败', code: res.code || '' };
+        const info = this.normalizeStatus(res);
+        const target = this.unknownTargetSsid || '';
+        const matched = info.connected && (!target || !info.ssid || info.ssid === target);
+        if (matched) {
+          this.stopUnknownPoll();
+          this.applyStatusInfo(info);
+          this.clearQr(true);
+          this.setData({
+            connectUnknown: false,
+            connectError: '',
+            connectNotice: '已连接：' + (info.ssid || target),
+            password: '',
+          });
+          wx.showToast({ title: '已连接', icon: 'success' });
+          return;
+        }
+      } catch (e) {
+        if (this.handlePermission(e)) { this.stopUnknownPoll(); return; }
+      }
+      if (this.unknownPollCount >= 8) {
+        this.stopUnknownPoll();
+        this.setData({
+          connectUnknown: false,
+          connectError: '连接结果未知，请稍后点击“刷新状态”确认',
+        });
+        return;
+      }
+      this.setData({ connectNotice: '连接结果未知，正在查询机器人状态…（' + (this.unknownPollCount + 1) + '/8）' });
+      this.unknownTimer = setTimeout(tick, 2000);
+    };
+    this.unknownTimer = setTimeout(tick, 1200);
+  },
+  async connectWifi() {
+    if (!this.data.canManage || this.data.connecting) return;
+    if (this.data.forbidden) return;
+    if (this.data.onlineDisabled) {
+      this.setData({ connectError: '机器人当前不可直连，请使用下方无屏扫码配网' });
+      return;
+    }
+    const ssid = String(this.data.ssid || '').trim();
+    if (!ssid) {
+      this.setData({ connectError: '请输入 WiFi 名称（SSID）' });
+      wx.showToast({ title: '请输入 WiFi 名称', icon: 'none' });
+      return;
+    }
+    const security = this.securityValue();
+    const password = String(this.data.password || '');
+    if (['WPA', 'WPA2', 'WPA3', 'WEP'].indexOf(security) >= 0 && !password) {
+      this.setData({ connectError: '请输入 WiFi 密码' });
+      wx.showToast({ title: '请输入 WiFi 密码', icon: 'none' });
+      return;
+    }
+    const payload = { ssid, security, hidden: false };
+    if (security !== 'open' && password) payload.password = password;
+    const deviceId = this.data.deviceId;
+    this.stopUnknownPoll();
+    this.clearQr(true);
+    this.setData({
+      connecting: true,
+      connectStepText: '正在连接…',
+      connectError: '',
+      connectNotice: '',
+      connectUnknown: false,
+    });
+    try {
+      const res = await api.wifiConnect(deviceId, payload);
+      if (res && res.code === 'wifi_result_unknown') {
+        throw { code: 'wifi_result_unknown', message: res.error || '连接结果未知' };
+      }
+      if (res && res.ok === false) throw { message: res.error || '连接失败', code: res.code || '' };
+      this.setData({
+        connecting: false,
+        connectStepText: '',
+        password: '',
+        connectUnknown: false,
+        connectNotice: '已连接：' + ssid + '（已刷新状态）',
+      });
+      wx.showToast({ title: '已连接', icon: 'success' });
+      this.clearQr(true);
+      await this.loadStatus(true);
+    } catch (e) {
+      if (this.handlePermission(e)) return;
+      const code = (e && (e.code || (e.data && e.data.code))) || '';
+      if (code === 'wifi_result_unknown') {
+        this.startUnknownPoll(ssid);
+        return;
+      }
+      const msg = errorText(e, '连接失败');
+      this.setData({ connecting: false, connectStepText: '', password: '', connectError: msg });
+      util.toastError({ message: msg });
+    } finally {
+      if (!this.unknownPolling) this.setData({ connecting: false, connectStepText: '', password: '' });
+    }
+  },
+  forgetCurrentNetwork() {
+    const info = this.data.statusInfo;
+    if (!info || !info.ssid || this.data.forgetting) return;
+    const ssid = info.ssid;
+    wx.showModal({
+      title: '忘记此网络',
+      content: '将让机器人忘记「' + ssid + '」并断开当前连接，之后需要重新配网。确定继续？',
+      confirmText: '忘记',
+      confirmColor: '#a8423a',
+      success: (r) => { if (r.confirm) this.doForget(ssid); },
+    });
+  },
+  async doForget(ssid) {
+    if (!ssid || this.data.forgetting) return;
+    const id = this.data.deviceId;
+    this.setData({ forgetting: true, forgetError: '', forgetRetrySsid: '' });
+    try {
+      const res = await api.wifiForget(id, { ssid });
+      if (res && res.ok === false) throw { message: res.error || '忘记网络失败', code: res.code || '' };
+      this.clearQr(true);
+      this.setData({ forgetting: false, forgetError: '', connectNotice: '已忘记网络：' + ssid, connectError: '' });
+      wx.showToast({ title: '已忘记网络', icon: 'success' });
+      await this.loadStatus(true);
+    } catch (e) {
+      if (this.handlePermission(e)) return;
+      const msg = errorText(e, '忘记网络失败');
+      this.setData({ forgetting: false, forgetError: '忘记网络失败：' + msg, forgetRetrySsid: ssid });
+      util.toastError({ message: msg });
+    }
+  },
+  retryForget() {
+    if (this.data.forgetRetrySsid) this.doForget(this.data.forgetRetrySsid);
+  },
+  // ---------- 无屏扫码配网（纯本地 QR，不上传密码） ----------
+  stopQrTimer() {
+    if (this.qrTimer) { clearInterval(this.qrTimer); this.qrTimer = null; }
+  },
+  startQrTimer() {
+    this.stopQrTimer();
+    if (!this._qrExpireAt) this._qrExpireAt = Date.now() + 120000;
+    const tick = () => {
+      const remain = Math.max(0, Math.ceil((this._qrExpireAt - Date.now()) / 1000));
+      if (remain <= 0) {
+        this.stopQrTimer();
+        this._qrExpireAt = 0;
+        this.clearQr(true);
+        this.setData({ qrExpiredNotice: '二维码已过期（2 分钟），请重新生成', qrError: '' });
+        return;
+      }
+      this.setData({ qrRemain: remain, qrRemainText: remainText(remain) });
+    };
+    tick();
+    this.qrTimer = setInterval(tick, 1000);
+  },
+  clearQr(clearPassword) {
+    this.stopQrTimer();
+    this._qrPayload = '';
+    this._qrExpireAt = 0;
+    const patch = { qrVisible: false, qrMatrix: [], qrSize: 0, qrVersion: 0, qrSsidText: '', qrSecurityText: '' };
+    if (clearPassword) patch.password = '';
+    this.setData(patch);
+  },
+  closeQr() {
+    this.clearQr(true);
+    this.setData({ qrError: '', qrExpiredNotice: '' });
+  },
+  generateQr() {
+    if (!this.data.canManage || this.data.forbidden) return;
+    const ssid = String(this.data.ssid || '').trim();
+    const password = String(this.data.password || '');
+    const security = this.securityValue();
+    if (!ssid) {
+      this.setData({ qrError: '请先输入或选择 WiFi 名称（SSID）', qrExpiredNotice: '' });
+      wx.showToast({ title: '请输入 WiFi 名称', icon: 'none' });
+      return;
+    }
+    if (['WPA', 'WPA2', 'WPA3', 'WEP'].indexOf(security) >= 0 && !password) {
+      this.setData({ qrError: '请输入 WiFi 密码后再生成二维码', qrExpiredNotice: '' });
+      wx.showToast({ title: '请输入 WiFi 密码', icon: 'none' });
+      return;
+    }
+    let qrSecurity = security;
+    if (security === 'open') qrSecurity = 'nopass';
+    else if (security === 'auto' && !password) qrSecurity = 'nopass';
+    try {
+      const payload = wifiQr.buildWifiQrPayload({ ssid, password, security: qrSecurity, hidden: false });
+      const enc = qrcode.encode(payload);
+      this._qrPayload = payload;
+      this._qrExpireAt = Date.now() + 120000;
+      this.stopQrTimer();
+      this.setData({
+        qrError: '',
+        qrExpiredNotice: '',
+        qrVisible: true,
+        qrMatrix: enc.modules,
+        qrSize: enc.size,
+        qrVersion: enc.version,
+        qrRemain: 120,
+        qrRemainText: '02:00',
+        qrSsidText: ssid,
+        qrSecurityText: securityLabelOf(security),
+      }, () => {
+        this.drawQrCanvas(enc.modules);
+        this.startQrTimer();
+      });
+    } catch (e) {
+      this._qrPayload = '';
+      this.setData({
+        qrVisible: false,
+        qrMatrix: [],
+        qrSize: 0,
+        qrError: (e && e.message) || '生成二维码失败',
+        qrExpiredNotice: '',
+      });
+      util.toastError({ message: (e && e.message) || '生成二维码失败' });
+    }
+  },
+  drawQrCanvas(matrix, attempt) {
+    const tries = Number(attempt) || 0;
+    if (!matrix || !matrix.length) return;
+    const query = wx.createSelectorQuery().in(this);
+    query.select('#wifi-qr-canvas').fields({ node: true, size: true }).exec((res) => {
+      const item = res && res[0];
+      if (!item || !item.node) {
+        if (tries < 3) { setTimeout(() => this.drawQrCanvas(matrix, tries + 1), 160); return; }
+        this.setData({ qrError: '二维码画布初始化失败，请重试' });
+        return;
+      }
+      try {
+        const canvas = item.node;
+        const ctx = canvas.getContext('2d');
+        let dpr = 2;
+        try {
+          const win = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
+          dpr = Number(win && win.pixelRatio) || 2;
+        } catch (e) { dpr = 2; }
+        const side = Math.min(Number(item.width) || 240, Number(item.height) || 240) || 240;
+        canvas.width = Math.round(side * dpr);
+        canvas.height = Math.round(side * dpr);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.scale(dpr, dpr);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, side, side);
+        const n = matrix.length;
+        const quiet = 3;
+        const total = n + quiet * 2;
+        const cell = side / total;
+        ctx.fillStyle = '#12241f';
+        for (let r = 0; r < n; r += 1) {
+          for (let c = 0; c < n; c += 1) {
+            if (!matrix[r][c]) continue;
+            const x = Math.round((c + quiet) * cell);
+            const y = Math.round((r + quiet) * cell);
+            const x2 = Math.round((c + quiet + 1) * cell);
+            const y2 = Math.round((r + quiet + 1) * cell);
+            ctx.fillRect(x, y, Math.max(1, x2 - x), Math.max(1, y2 - y));
+          }
+        }
+      } catch (e) {
+        this.setData({ qrError: '二维码绘制失败，请重试' });
+      }
+    });
+  },
+  async qrCheckConnected() {
+    if (this.data.qrChecking) return;
+    const target = this.data.ssid || this.data.qrSsidText || '';
+    this.setData({ qrChecking: true, qrExpiredNotice: '' });
+    try {
+      const info = await this.loadStatus(true);
+      if (info && info.connected && (!target || !info.ssid || info.ssid === target)) {
+        this.clearQr(true);
+        this.setData({ connectNotice: '已连接：' + (info.ssid || target), connectError: '' });
+        wx.showToast({ title: '已连接', icon: 'success' });
+      } else if (info && info.connected && target && info.ssid && info.ssid !== target) {
+        wx.showToast({ title: '当前连接的是其他网络', icon: 'none' });
+      } else {
+        wx.showToast({ title: '尚未检测到连接，请稍候重试', icon: 'none' });
+      }
+    } finally {
+      this.setData({ qrChecking: false });
+    }
+  },
+  noop() {},
+});
+
+});
 __def("pages/favorites/index.js",function(module,exports,require){
 const api = require('../../utils/api');
 const util = require('../../utils/util');
@@ -4004,7 +7303,7 @@ Page({
     version: appVersion(),
     user: null,
     current: null,
-    stationName: '示例服务站',
+    stationName: '信阳浉河退役军人服务站',
     deviceText: '未绑定设备',
     capabilities: [
       { icon: '/assets/icons/clipboard-list-jade.png', title: '政策咨询', desc: '只依据服务站已发布资料回答，事实可追溯。' },
@@ -4161,7 +7460,7 @@ Page({
   data: {
     user: null,
     current: null,
-    stationName: '示例服务站',
+    stationName: '信阳浉河退役军人服务站',
     onlineText: '状态未知',
     deviceName: '',
     deviceText: '未绑定设备',
@@ -4295,12 +7594,19 @@ function normalizePerson(p) {
   const count = p.memory_count !== undefined ? p.memory_count
     : p.memoryCount !== undefined ? p.memoryCount : (Array.isArray(p.memories) ? p.memories.length : 0);
   const enabled = p.memory_enabled !== undefined ? p.memory_enabled : p.memoryEnabled;
+  const firstTalk = whenText(p.first_talk_at || p.firstTalkAt || p.first_chat_at || p.first_seen_at || p.firstSeenAt);
+  const lastSeen = whenText(p.last_seen_at || p.lastSeenAt || p.updated_at || p.updatedAt);
+  const timeText = firstTalk !== '暂无记录'
+    ? `首次对话 ${firstTalk}`
+    : (lastSeen !== '暂无记录' ? `最近识别 ${lastSeen}` : '暂无对话记录');
+  const id = String(p.id !== undefined ? p.id : (p.person_id || p.personId));
   return {
-    id: String(p.id !== undefined ? p.id : (p.person_id || p.personId)),
+    id,
     name: p.name || p.display_name || p.displayName || '未命名人物',
     initial: (p.name || p.display_name || p.displayName || '人').slice(0, 1),
     relation: relationText(p.relation || p.relationship),
-    firstTalkText: whenText(p.first_talk_at || p.firstTalkAt || p.first_chat_at || p.first_seen_at || p.firstSeenAt || p.created_at),
+    firstTalkText: firstTalk,
+    timeText,
     memoryCount: Number(count) || 0,
     memoryEnabled: enabled !== false,
   };
@@ -4432,12 +7738,19 @@ function relationText(value) {
 }
 
 function normalizePerson(p, fallbackId) {
+  const firstTalk = whenText(p.first_talk_at || p.firstTalkAt || p.first_chat_at || p.first_seen_at || p.firstSeenAt);
+  const lastSeen = whenText(p.last_seen_at || p.lastSeenAt || p.updated_at || p.updatedAt || p.created_at);
+  const timeText = firstTalk !== '来源时间未知'
+    ? `首次对话 ${firstTalk}`
+    : (lastSeen !== '来源时间未知' ? `最近识别 ${lastSeen}` : '暂无对话记录');
+  const id = String(p.id !== undefined ? p.id : (p.person_id || fallbackId));
   return {
-    id: String(p.id !== undefined ? p.id : (p.person_id || fallbackId)),
+    id,
     name: p.name || p.display_name || p.displayName || '未命名人物',
     initial: (p.name || p.display_name || p.displayName || '人').slice(0, 1),
     relation: relationText(p.relation || p.relationship),
-    firstTalkText: whenText(p.first_talk_at || p.firstTalkAt || p.first_chat_at || p.first_seen_at || p.firstSeenAt || p.created_at),
+    firstTalkText: firstTalk,
+    timeText,
     memoryCount: Number(p.memory_count !== undefined ? p.memory_count : p.memoryCount) || 0,
     memoryEnabled: (p.memory_enabled !== undefined ? p.memory_enabled : p.memoryEnabled) !== false,
   };
@@ -4470,8 +7783,15 @@ Page({
     toggling: false,
     exporting: false,
     editing: false,
+    adding: false,
     editingMemory: null,
     editText: '',
+    editType: 'fact',
+    memoryTypes: [
+      { key: 'fact', label: '事实' },
+      { key: 'pref', label: '偏好' },
+      { key: 'event', label: '事件' },
+    ],
   },
   onLoad(options) {
     if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
@@ -4533,7 +7853,6 @@ Page({
     this.setData({
       loading: false,
       error: '',
-      demo,
       canToggle: canToggle === undefined ? this.data.canToggle : canToggle !== false,
       person: nextPerson,
       memories,
@@ -4559,11 +7878,7 @@ Page({
     const person = Object.assign({}, this.data.person, { memoryEnabled: enabled });
     this.setData({ person, toggling: true });
     try {
-      if (this.data.demo) {
-        mock.toggle(this.data.id, enabled);
-      } else {
-        await api.togglePersonMemory(this.data.id, enabled);
-      }
+      await api.togglePersonMemory(this.data.id, enabled);
       wx.showToast({ title: enabled ? '已开启记忆授权' : '已关闭记忆授权', icon: 'none' });
     } catch (err) {
       this.setData({ person: Object.assign({}, this.data.person, { memoryEnabled: !enabled }) });
@@ -4576,26 +7891,49 @@ Page({
     const id = e.currentTarget.dataset.id;
     const memory = this.data.memories.find((m) => m.id === id);
     if (!memory) return;
-    this.setData({ editing: true, editingMemory: memory, editText: memory.content });
+    this.setData({
+      editing: true, adding: false, editingMemory: memory,
+      editText: memory.content, editType: memory.type || 'fact',
+    });
   },
-  closeEdit() { this.setData({ editing: false, editingMemory: null, editText: '' }); },
+  openAdd() {
+    this.setData({
+      editing: true, adding: true, editingMemory: null,
+      editText: '', editType: 'fact',
+    });
+  },
+  pickEditType(e) { this.setData({ editType: e.currentTarget.dataset.type || 'fact' }); },
+  closeEdit() { this.setData({ editing: false, adding: false, editingMemory: null, editText: '' }); },
   onEditText(e) { this.setData({ editText: e.detail.value }); },
   noop() {},
   async saveEdit() {
     const memory = this.data.editingMemory;
     const content = String(this.data.editText || '').trim();
-    if (!memory) return;
     if (content.length < 2) { wx.showToast({ title: '记忆内容至少 2 个字', icon: 'none' }); return; }
     try {
-      if (this.data.demo) {
-        mock.update(this.data.id, memory.id, content);
+      if (memory) {
+        await api.updatePersonMemory(this.data.id, memory.id, content, this.data.editType);
+        const type = this.data.editType;
+        const memories = this.data.memories.map((m) => (m.id === memory.id
+          ? Object.assign({}, m, {
+            content, type,
+            typeLabel: TYPE_LABEL[type] || '记忆',
+            typeClass: TYPE_CLASS[type] || 'type-fact',
+          })
+          : m));
+        this.setPerson(Object.assign({}, this.data.person, { memoryCount: memories.length }), memories);
+        wx.showToast({ title: '已保存', icon: 'success' });
       } else {
-        await api.updatePersonMemory(this.data.id, memory.id, content);
+        const out = await api.addPersonMemory(this.data.id, content, this.data.editType);
+        const added = normalizeMemory(out.memory || {});
+        const exists = this.data.memories.some((m) => m.id === added.id);
+        const memories = exists
+          ? this.data.memories.map((m) => (m.id === added.id ? added : m))
+          : [added].concat(this.data.memories);
+        this.setPerson(Object.assign({}, this.data.person, { memoryCount: memories.length }), memories);
+        wx.showToast({ title: out.duplicate ? '相似记忆已存在' : '已添加', icon: out.duplicate ? 'none' : 'success' });
       }
-      const memories = this.data.memories.map((m) => (m.id === memory.id ? Object.assign({}, m, { content }) : m));
-      this.setPerson(Object.assign({}, this.data.person, { memoryCount: memories.length }), memories, this.data.demo);
-      this.setData({ editing: false, editingMemory: null, editText: '' });
-      wx.showToast({ title: '已保存', icon: 'success' });
+      this.setData({ editing: false, adding: false, editingMemory: null, editText: '' });
     } catch (e) {
       util.toastError(e);
     }
@@ -4612,13 +7950,9 @@ Page({
       success: async (r) => {
         if (!r.confirm) return;
         try {
-          if (this.data.demo) {
-            mock.remove(this.data.id, id);
-          } else {
-            await api.deletePersonMemory(this.data.id, id);
-          }
+          await api.deletePersonMemory(this.data.id, id);
           const memories = this.data.memories.filter((m) => m.id !== id);
-          this.setPerson(Object.assign({}, this.data.person, { memoryCount: memories.length }), memories, this.data.demo);
+          this.setPerson(Object.assign({}, this.data.person, { memoryCount: memories.length }), memories);
           wx.showToast({ title: '已删除', icon: 'success' });
         } catch (err) {
           util.toastError(err);
@@ -4630,13 +7964,8 @@ Page({
     if (this.data.exporting) return;
     this.setData({ exporting: true });
     try {
-      let payload;
-      if (this.data.demo) {
-        payload = mock.exportPayload(this.data.id);
-      } else {
-        const res = await api.exportPersonMemory(this.data.id);
-        payload = (res && (res.export || res.data)) || res;
-      }
+      const res = await api.exportPersonMemory(this.data.id);
+      const payload = (res && (res.export || res.data)) || res;
       const json = JSON.stringify(payload, null, 2);
       const safeId = String(this.data.id).replace(/[^\w-]/g, '');
       const filePath = `${wx.env.USER_DATA_PATH}/people-memory-${safeId}.json`;
@@ -4696,6 +8025,11 @@ function clockText(ms) {
   return `${m}:${util.pad(s)}`;
 }
 
+function streamExp(url) {
+  const m = String(url || '').match(/[?&]exp=(\d+)/);
+  return m ? Number(m[1]) : 0;
+}
+
 function normalizeMusic(item, index) {
   return {
     id: `m_${item.id}`,
@@ -4712,6 +8046,7 @@ function normalizeMusic(item, index) {
     durationMs: Number(item.durationMs) || 0,
     duration: durationText(item.durationMs),
     fileUrl: item.fileUrl || '',
+    streamUrl: item.streamUrl || '',
     robotName: item.robotName || audioName(item.fileName),
     tone: index % 3,
     synced: null,
@@ -4734,6 +8069,7 @@ function normalizeAudio(item, index) {
     durationMs: Number(item.durationMs) || 0,
     duration: durationText(item.durationMs),
     fileUrl: item.audioUrl || '',
+    streamUrl: item.streamUrl || '',
     robotName: audioName(item.fileName),
     tone: (index + 1) % 3,
     synced: null,
@@ -4763,6 +8099,10 @@ Page({
     robotPlayingFile: '',
     robotPlayingTitle: '',
     robotStopLoading: false,
+    previewId: '',
+    previewLoading: '',
+    previewError: '',
+    previewCanRetry: false,
   },
   onLoad() {
     if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
@@ -4772,8 +8112,15 @@ Page({
     if (!api.getToken()) return;
     this.startPlaybackPoll(true);
   },
-  onHide() { this.stopPlaybackPoll(); },
-  onUnload() { this.stopPlaybackPoll(); },
+  onHide() { this.stopPlaybackPoll(); this.stopPreview(); },
+  onUnload() {
+    this.stopPlaybackPoll();
+    this.stopPreview();
+    if (this.previewAudio) {
+      try { this.previewAudio.destroy(); } catch (e) { /* ignore */ }
+      this.previewAudio = null;
+    }
+  },
   async load() {
     this.setData({ loading: true, error: '' });
     try {
@@ -4877,11 +8224,14 @@ Page({
         return;
       }
       const res = await api.deviceMusic(deviceId);
+      const playing = !!(res && res.playing);
       this.setData({
-        playback: res && res.playing ? this.playbackView(res) : null,
+        playback: playing ? this.playbackView(res) : null,
         playbackError: '',
         playbackLoading: false,
         stopError: '',
+        robotPlayingFile: playing ? this.data.robotPlayingFile : '',
+        robotPlayingTitle: playing ? this.data.robotPlayingTitle : '',
       });
       if (!this.playbackTimer) {
         this.playbackTimer = setInterval(() => this.refreshPlayback(), 2000);
@@ -4990,6 +8340,159 @@ Page({
       wx.showToast({ title: '停止失败，请稍后重试', icon: 'none' });
     }
   },
+  ensurePreviewAudio() {
+    if (this.previewAudio) return this.previewAudio;
+    const audio = wx.createInnerAudioContext({ useWebAudioImplement: false });
+    audio.obeyMuteSwitch = false;
+    audio.onCanplay(() => {
+      if (this._previewPending) {
+        this.clearPreviewTimer();
+        this.setData({
+          previewLoading: '',
+          previewId: this._previewPending,
+          previewError: '',
+          previewCanRetry: false,
+        });
+      }
+    });
+    audio.onPlay(() => {
+      this.clearPreviewTimer();
+      this.setData({
+        previewLoading: '',
+        previewId: this._previewPending || this.data.previewId,
+        previewError: '',
+        previewCanRetry: false,
+      });
+    });
+    audio.onTimeUpdate(() => {
+      if (this._previewPending && this.data.previewLoading) {
+        this.clearPreviewTimer();
+        this.setData({ previewLoading: '', previewId: this._previewPending });
+      }
+    });
+    audio.onEnded(() => this.stopPreview());
+    audio.onError(() => {
+      this.clearPreviewTimer();
+      if (!this._previewRetryOnce && this._lastPreviewItem) {
+        this._previewRetryOnce = true;
+        this.setData({ previewError: '', previewLoading: this._lastPreviewItem.id, previewId: '' });
+        this.refreshPreviewItem(this._lastPreviewItem)
+          .then((next) => this.startPreviewItem(next, true))
+          .catch(() => {
+            this.setData({
+              previewError: '手机试听失败：刷新签名链接后仍不可播，请稍后重试',
+              previewCanRetry: true,
+              previewLoading: '',
+              previewId: '',
+            });
+          });
+        return;
+      }
+      this.setData({
+        previewError: '手机试听失败：签名流不可播或网络异常，可重试',
+        previewCanRetry: true,
+        previewId: '',
+        previewLoading: '',
+      });
+      wx.showToast({ title: '试听失败', icon: 'none' });
+    });
+    this.previewAudio = audio;
+    return audio;
+  },
+  clearPreviewTimer() {
+    if (this.previewTimer) {
+      clearTimeout(this.previewTimer);
+      this.previewTimer = null;
+    }
+  },
+  async refreshPreviewItem(item) {
+    const res = await api.media();
+    const source = item.kind === 'music' ? (res.music || []) : (res.audio || []);
+    const index = source.findIndex((x) => String(x.id) === String(item.rawId));
+    if (index < 0) throw new Error('曲目已下架或不可用');
+    const next = item.kind === 'music' ? normalizeMusic(source[index], index) : normalizeAudio(source[index], index);
+    if (!next.streamUrl) throw new Error('签名试听暂不可用');
+    const key = item.kind === 'music' ? 'music' : 'audio';
+    const list = this.data[key].map((x) => (x.id === item.id
+      ? Object.assign({}, x, { streamUrl: next.streamUrl, fileUrl: next.fileUrl })
+      : x));
+    this.setData({ [key]: list });
+    this.applyFilter();
+    this._lastPreviewItem = next;
+    return next;
+  },
+  async togglePreview(e) {
+    let item = e.currentTarget.dataset.item;
+    if (!item) return;
+    if (this.data.previewId === item.id) {
+      this.stopPreview();
+      return;
+    }
+    this.stopPreview();
+    this._previewRetryOnce = false;
+    const exp = streamExp(item.streamUrl);
+    if (this._forcePreviewRefresh || !item.streamUrl
+      || !exp || exp < Date.now() + 60000) {
+      try {
+        item = await this.refreshPreviewItem(item);
+        wx.showToast({ title: '链接已刷新，正在播放', icon: 'none' });
+      } catch (err) {
+        this.setData({
+          previewError: err.message || '签名试听暂时不可用',
+          previewCanRetry: true,
+          previewLoading: '',
+          previewId: '',
+        });
+        return;
+      }
+    }
+    this._forcePreviewRefresh = false;
+    await this.startPreviewItem(item, false);
+  },
+  startPreviewItem(item, refreshed) {
+    const audio = this.ensurePreviewAudio();
+    this._previewPending = item.id;
+    this._lastPreviewItem = item;
+    this.setData({ previewError: '', previewCanRetry: false, previewLoading: item.id, previewId: '' });
+    audio.src = /^https?:\/\//.test(item.streamUrl) ? item.streamUrl : api.getBase() + item.streamUrl;
+    audio.play();
+    if (refreshed) wx.showToast({ title: '链接已刷新，正在播放', icon: 'none' });
+    this.clearPreviewTimer();
+    this.previewTimer = setTimeout(() => {
+      if (this.data.previewLoading === item.id && !this.data.previewId) {
+        if (!this._previewRetryOnce) {
+          this._previewRetryOnce = true;
+          this.setData({ previewLoading: item.id, previewError: '' });
+          this.refreshPreviewItem(item)
+            .then((next) => this.startPreviewItem(next, true))
+            .catch(() => {});
+          return;
+        }
+        this.setData({
+          previewLoading: '',
+          previewError: '试听加载超时：刷新签名链接后仍未开始播放，可重试',
+          previewCanRetry: true,
+        });
+        try { audio.stop(); } catch (e) { /* ignore */ }
+      }
+    }, 10000);
+    return Promise.resolve();
+  },
+  retryPreview() {
+    if (this._lastPreviewItem) {
+      this._previewRetryOnce = false;
+      this._forcePreviewRefresh = true;
+      this.togglePreview({ currentTarget: { dataset: { item: this._lastPreviewItem } } });
+    }
+  },
+  stopPreview() {
+    this.clearPreviewTimer();
+    this._previewPending = '';
+    if (this.previewAudio) {
+      try { this.previewAudio.stop(); } catch (e) { /* ignore */ }
+    }
+    this.setData({ previewId: '', previewLoading: '' });
+  },
   switchTab(e) {
     const tab = e.currentTarget.dataset.tab === 'audio' ? 'audio' : 'music';
     if (tab === this.data.tab) return;
@@ -5017,12 +8520,2235 @@ Page({
 });
 
 });
+__def("pages/jobs/index.js",function(module,exports,require){
+const api = require('../../utils/api');
+const util = require('../../utils/util');
+const role = require('../../utils/role');
+const jutil = require('../../utils/jobs-util');
+const mock = require('../../utils/jobs-mock');
+
+Page({
+  goHome() { wx.reLaunch({ url: '/pages/home/index' }); },
+  data: {
+    loading: true,
+    error: '',
+    demo: false,
+    jobs: [],
+    devices: [],
+    deviceId: 0,
+    deviceIndex: 0,
+    deviceNames: [],
+    activeSessions: [],
+    pendingCount: 0,
+    sessionCount: 0,
+  },
+  onLoad() {
+    if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
+    if (!role.guardStaffPage(this)) return;
+  },
+  onShow() {
+    if (!api.getToken()) return;
+    if (!role.isStaffNow()) return;
+    this.load();
+  },
+  onPullDownRefresh() {
+    if (!role.isStaffNow()) { wx.stopPullDownRefresh(); return; }
+    this.load().then(() => wx.stopPullDownRefresh());
+  },
+  async load() {
+    const app = getApp();
+    this.setData({ loading: true, error: '' });
+    let devices = app.globalData.devices || [];
+    if (!devices.length) {
+      try {
+        const res = await api.devices();
+        devices = res.devices || [];
+        app.setDevices(devices);
+      } catch (e) { devices = []; }
+    }
+    const deviceId = app.globalData.deviceId || (devices[0] && devices[0].id) || 0;
+    let deviceIndex = devices.findIndex((d) => Number(d.id) === Number(deviceId));
+    if (deviceIndex < 0) deviceIndex = 0;
+
+    let jobs = [];
+    let demo = false;
+    let demoReason = '';
+    try {
+      const res = await api.jobs();
+      jobs = jutil.listOf(res, 'jobs').map(jutil.normalizeJob).filter(Boolean);
+    } catch (e) {
+      if (jutil.isDevelop() && [0, 401, 404, 500, 503].indexOf(Number(e && e.status)) >= 0) {
+        jobs = mock.jobs().map(jutil.normalizeJob);
+        demo = true;
+        demoReason = e && e.message ? e.message : '';
+        if (deviceId) mock.seedCompleted(deviceId);
+      } else {
+        this.setData({ loading: false, error: (e && e.message) || '岗位加载失败' });
+        return;
+      }
+    }
+
+    let sessions = [];
+    try {
+      const res = await api.jobSessions({ deviceId, limit: 20 });
+      sessions = jutil.listOf(res, 'sessions').map(jutil.normalizeSession).filter(Boolean);
+    } catch (e) {
+      if (demo) sessions = mock.listSessions({ deviceId }).map(jutil.normalizeSession);
+    }
+    let realPending = 0;
+    try {
+      const res = await api.jobApprovals('pending');
+      realPending = jutil.listOf(res, 'approvals').length;
+    } catch (e) {
+      if (demo) realPending = mock.approvals('pending').length;
+    }
+    const jobById = {};
+    jobs.forEach((j) => { if (j.id) jobById[j.id] = j; });
+    const deviceNameOf = (id) => {
+      const d = devices.find((x) => Number(x.id) === Number(id));
+      return d ? (d.name || ('设备 ' + d.id)) : '';
+    };
+    sessions = sessions.map((s) => {
+      const j = jobById[s.jobId];
+      return Object.assign({}, s, {
+        jobName: (j && j.name) || s.jobName,
+        jobCode: s.jobCode || (j && j.code) || '',
+        deviceName: s.deviceName || deviceNameOf(s.deviceId),
+      });
+    });
+    const activeSessions = sessions.filter((s) =>
+      ['created', 'planning', 'running', 'waiting_approval', 'paused'].indexOf(s.status) >= 0);
+
+    this.setData({
+      loading: false,
+      demo,
+      demoReason,
+      jobs,
+      devices,
+      deviceId,
+      deviceIndex,
+      deviceNames: devices.map((d) => d.name || ('设备 ' + d.id)),
+      activeSessions,
+      pendingCount: realPending,
+      sessionCount: sessions.length,
+    });
+  },
+  pickDevice(e) {
+    const idx = Number(e.detail.value) || 0;
+    const d = this.data.devices[idx];
+    if (!d) return;
+    getApp().setDevice(d.id);
+    this.setData({ deviceIndex: idx, deviceId: d.id });
+    this.load();
+  },
+  openJob(e) {
+    const code = e.currentTarget.dataset.code;
+    if (!code) return;
+    wx.navigateTo({ url: '/pages/jobs/detail/index?code=' + encodeURIComponent(code) });
+  },
+  openSession(e) {
+    const id = e.currentTarget.dataset.id;
+    if (!id) return;
+    wx.navigateTo({ url: '/pages/jobs/session/index?id=' + encodeURIComponent(id) });
+  },
+  goApprovals() { wx.navigateTo({ url: '/pages/jobs/approvals/index' }); },
+  goReports() { wx.navigateTo({ url: '/pages/jobs/reports/index' }); },
+  goSchedule() { wx.navigateTo({ url: '/pages/jobs/schedule/index' }); },
+  retry() { this.load(); },
+  toastError(e) { util.toastError(e); },
+});
+
+});
+__def("pages/jobs/detail/index.js",function(module,exports,require){
+const api = require('../../../utils/api');
+const util = require('../../../utils/util');
+const jutil = require('../../../utils/jobs-util');
+const mock = require('../../../utils/jobs-mock');
+const role = require('../../../utils/role');
+
+Page({
+  goHome() { wx.reLaunch({ url: '/pages/home/index' }); },
+  data: {
+    code: '',
+    loading: true,
+    error: '',
+    demo: false,
+    job: null,
+    devices: [],
+    deviceId: 0,
+    deviceIndex: 0,
+    deviceNames: [],
+    fields: [],
+    values: {},
+    starting: false,
+    confirmText: '',
+    startError: '',
+  },
+  onLoad(options) {
+    if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
+    if (!role.guardStaffPage(this)) return;
+    this.setData({ code: (options && options.code) || '' });
+    this.load();
+  },
+  async load() {
+    const app = getApp();
+    const code = this.data.code;
+    this.setData({ loading: true, error: '' });
+    let devices = app.globalData.devices || [];
+    if (!devices.length) {
+      try {
+        const res = await api.devices();
+        devices = res.devices || [];
+        app.setDevices(devices);
+      } catch (e) { devices = []; }
+    }
+    const deviceId = app.globalData.deviceId || (devices[0] && devices[0].id) || 0;
+    let deviceIndex = devices.findIndex((d) => Number(d.id) === Number(deviceId));
+    if (deviceIndex < 0) deviceIndex = 0;
+
+    let job = null;
+    let demo = false;
+    try {
+      const res = await api.jobs();
+      const jobs = jutil.listOf(res, 'jobs').map(jutil.normalizeJob);
+      job = jobs.find((j) => String(j.code) === String(code)) || null;
+      if (!job) throw { status: 404, message: '岗位不存在或已下线' };
+    } catch (e) {
+      if (jutil.isDevelop() && [0, 401, 404, 500, 503].indexOf(Number(e && e.status)) >= 0) {
+        const jobs = mock.jobs().map(jutil.normalizeJob);
+        job = jobs.find((j) => String(j.code) === String(code)) || null;
+        demo = !!job;
+      }
+      if (!job) {
+        this.setData({ loading: false, error: (e && e.message) || '岗位加载失败' });
+        return;
+      }
+    }
+
+    const fields = job.paramSchema || [];
+    const values = {};
+    fields.forEach((f) => {
+      if (f.type === 'boolean') values[f.name] = f.default === undefined ? false : !!f.default;
+      else values[f.name] = f.default === undefined ? (f.type === 'select' && f.options.length ? f.options[0] : '') : f.default;
+    });
+    this.setData({
+      loading: false,
+      demo,
+      job,
+      devices,
+      deviceId,
+      deviceIndex,
+      deviceNames: devices.map((d) => d.name || ('设备 ' + d.id)),
+      fields,
+      values,
+      confirmText: this.buildConfirm(job, values, devices, deviceIndex),
+    });
+  },
+  buildConfirm(job, values, devices, deviceIndex) {
+    const parts = [];
+    const device = devices[deviceIndex];
+    if (job) parts.push(job.name);
+    if (device) parts.push(device.name || ('设备 ' + device.id));
+    Object.keys(values || {}).forEach((k) => {
+      const f = (job.paramSchema || []).find((x) => x.name === k);
+      if (!f || values[k] === '' || values[k] === null) return;
+      if (f.type === 'boolean') { if (values[k]) parts.push(f.label); return; }
+      parts.push(f.label + '：' + values[k]);
+    });
+    return parts.join(' · ');
+  },
+  refreshConfirm() {
+    this.setData({
+      confirmText: this.buildConfirm(this.data.job, this.data.values, this.data.devices, this.data.deviceIndex),
+    });
+  },
+  pickDevice(e) {
+    const idx = Number(e.detail.value) || 0;
+    const d = this.data.devices[idx];
+    if (!d) return;
+    getApp().setDevice(d.id);
+    this.setData({ deviceIndex: idx, deviceId: d.id });
+    this.refreshConfirm();
+  },
+  onInput(e) {
+    const name = e.currentTarget.dataset.name;
+    const values = Object.assign({}, this.data.values, { [name]: e.detail.value });
+    this.setData({ values });
+    this.refreshConfirm();
+  },
+  onPick(e) {
+    const name = e.currentTarget.dataset.name;
+    const field = this.data.fields.find((f) => f.name === name);
+    if (!field) return;
+    const value = field.options[Number(e.detail.value) || 0];
+    const values = Object.assign({}, this.data.values, { [name]: value });
+    this.setData({ values });
+    this.refreshConfirm();
+  },
+  onSwitch(e) {
+    const name = e.currentTarget.dataset.name;
+    const values = Object.assign({}, this.data.values, { [name]: !!e.detail.value });
+    this.setData({ values });
+    this.refreshConfirm();
+  },
+  async start() {
+    if (this.data.starting || !this.data.job) return;
+    if (!this.data.deviceId) { wx.showToast({ title: '请先绑定设备', icon: 'none' }); return; }
+    const missing = this.data.fields.filter((f) =>
+      f.required && (this.data.values[f.name] === '' || this.data.values[f.name] === undefined || this.data.values[f.name] === null));
+    if (missing.length) {
+      wx.showToast({ title: '请填写' + missing[0].label, icon: 'none' });
+      return;
+    }
+    const params = {};
+    this.data.fields.forEach((f) => {
+      const v = this.data.values[f.name];
+      if (v === undefined || v === null || v === '') return;
+      if (f.type === 'boolean' && v === false) return;
+      params[f.name] = f.type === 'number' ? Number(v) : v;
+    });
+    this.setData({ starting: true, startError: '' });
+    try {
+      let res;
+      if (this.data.demo) {
+        res = { session: mock.start(this.data.job.code, this.data.deviceId, params) };
+      } else {
+        res = await api.startJob(this.data.job.code, this.data.deviceId, params);
+      }
+      const id = jutil.parseSessionId(res);
+      if (!id) throw new Error('后台未返回会话编号');
+      wx.showToast({ title: '岗位已创建', icon: 'success' });
+      setTimeout(() => {
+        wx.redirectTo({ url: '/pages/jobs/session/index?id=' + encodeURIComponent(id) });
+      }, 450);
+    } catch (e) {
+      const msg = (e && (e.message || e.error)) || '启动失败，请稍后重试';
+      util.toastError({ message: msg });
+      this.setData({ starting: false, startError: msg });
+    }
+  },
+});
+
+});
+__def("pages/jobs/session/index.js",function(module,exports,require){
+const api = require('../../../utils/api');
+const util = require('../../../utils/util');
+const jutil = require('../../../utils/jobs-util');
+const mock = require('../../../utils/jobs-mock');
+const role = require('../../../utils/role');
+
+const ACTIVE = ['created', 'planning', 'running', 'waiting_approval', 'paused'];
+
+function isActive(status) { return ACTIVE.indexOf(status) >= 0; }
+
+Page({
+  goHome() { wx.reLaunch({ url: '/pages/home/index' }); },
+  data: {
+    id: '',
+    loading: true,
+    error: '',
+    demo: false,
+    session: null,
+    device: null,
+    status: '',
+    statusText: '',
+    tone: '',
+    elapsedText: '—',
+    steps: [],
+    tools: [],
+    timeline: [],
+    artifacts: [],
+    progressPct: 0,
+    doneCount: 0,
+    frameOn: false,
+    framePath: '',
+    frameError: '',
+    frameUpdatedText: '',
+    frameAttempts: 0,
+    busy: '',
+    pendingApproval: null,
+    readOnly: false,
+    pollError: '',
+    artifactError: '',
+    exportOpen: false,
+    exportText: '',
+    exportPreview: '',
+    exportFilename: '',
+    exportSize: 0,
+    exportSavedPath: '',
+    exportCopied: false,
+  },
+  onLoad(options) {
+    if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
+    if (!role.guardStaffPage(this)) return;
+    this.setData({ id: (options && options.id) || '' });
+    this.lastSeq = 0;
+    this.frameSlot = 0;
+    this.rawApprovals = [];
+    this.load();
+  },
+  onShow() {
+    if (!role.isStaffNow()) return;
+    if (this.data.session) {
+      if (!this.data.readOnly) this.startPolling();
+      this.refreshSessionQuiet();
+      this.fetchEvents();
+    }
+    if (this.data.frameOn && this.data.device) this.startFrames();
+  },
+  onHide() {
+    this.stopPolling();
+    this.stopFrames();
+  },
+  onUnload() {
+    this.stopPolling();
+    this.stopFrames();
+    this.stopAudio();
+  },
+  isDemoId(id) { return jutil.isDevelop() && String(id).indexOf('demo_') === 0; },
+  async load() {
+    if (!role.isStaffNow()) return;
+    const id = this.data.id;
+    if (!id) { this.setData({ loading: false, error: '缺少会话编号' }); return; }
+    this.setData({ loading: true, error: '' });
+
+    let session = null;
+    let demo = false;
+    if (this.isDemoId(id)) {
+      const rec = mock.session(id);
+      session = rec ? Object.assign(jutil.normalizeSession(rec), { elapsedMs: rec.elapsedMs }) : null;
+      demo = !!session;
+      this.rawApprovals = [];
+    } else {
+      try {
+        const res = await api.jobSession(id);
+        const rawSession = jutil.objOf(res, 'session') || {};
+        this.rawApprovals = Array.isArray(rawSession.approvals) ? rawSession.approvals : [];
+        session = jutil.normalizeSession(rawSession);
+      } catch (e) {
+        if (jutil.isDevelop() && [0, 401, 404, 500, 503].indexOf(Number(e && e.status)) >= 0) {
+          const rec = mock.session(id);
+          session = rec ? Object.assign(jutil.normalizeSession(rec), { elapsedMs: rec.elapsedMs }) : null;
+          demo = !!session;
+        }
+        if (!session) {
+          this.setData({ loading: false, error: (e && e.message) || '会话加载失败' });
+          return;
+        }
+      }
+    }
+    if (!session) { this.setData({ loading: false, error: '会话不存在或已过期' }); return; }
+    if (session.approval) {
+      const ap = jutil.normalizeApproval(session.approval);
+      if (ap && ap.status === 'pending') this.pendingApproval = ap;
+    }
+
+    let device = null;
+    const devices = (getApp().globalData.devices || []);
+    device = devices.find((d) => Number(d.id) === Number(session.deviceId)) || null;
+    if (!device && session.deviceId) {
+      try {
+        const res = await api.devices();
+        const list = res.devices || [];
+        getApp().setDevices(list);
+        device = list.find((d) => Number(d.id) === Number(session.deviceId)) || null;
+      } catch (e) { /* 设备信息可缺失 */ }
+    }
+
+    this.setData({ demo, device });
+    if (!demo && (session.jobName === '岗位会话' || !session.jobCode)) {
+      try {
+        const res = await api.jobs();
+        const job = jutil.listOf(res, 'jobs').map(jutil.normalizeJob)
+          .find((j) => Number(j.id) === Number(session.jobId));
+        if (job) {
+          session.jobName = job.name;
+          session.jobCode = job.code;
+        }
+      } catch (e) { /* 名称缺失不影响工作台 */ }
+    }
+    this.applySession(session);
+    if (session.steps && session.steps.length) {
+      this.setData({ steps: session.steps });
+      this.recomputeProgress(session.steps, session);
+    }
+
+    let artifacts = [];
+    let artifactError = '';
+    if (!demo) {
+      try {
+        const res = await api.jobArtifacts(id);
+        artifacts = jutil.listOf(res, 'artifacts').map((a) => this.normalizeArtifact(a));
+      } catch (e) {
+        artifactError = (e && (e.message || e.error)) || '证据加载失败';
+      }
+    }
+    this.setData({ artifacts, artifactError, loading: false });
+    this.downloadArtifactImages();
+
+    this.lastSeq = 0;
+    await this.fetchEvents();
+    if (!this.data.readOnly) this.startPolling();
+  },
+  parseArtifactMeta(a) {
+    let meta = a.meta;
+    if (!meta && a.meta_json) {
+      if (typeof a.meta_json === 'object') meta = a.meta_json;
+      else {
+        try { meta = JSON.parse(a.meta_json); } catch (e) { meta = {}; }
+      }
+    }
+    return meta && typeof meta === 'object' ? meta : {};
+  },
+  normalizeArtifact(a) {
+    const item = a || {};
+    const meta = this.parseArtifactMeta(item);
+    const kind = item.kind || 'file';
+    const createdAt = item.createdAt || item.created_at || 0;
+    const w = Number(meta.w || meta.width) || 0;
+    const h = Number(meta.h || meta.height) || 0;
+    return {
+      id: String(item.id || ''),
+      kind,
+      url: item.url || item.mediaUrl || item.media_url || '',
+      name: item.name || item.title || ({ image: '现场图片', transcript: '访客回答转写', audio: '录音', video: '视频', json: '结构化记录' }[kind] || '证据'),
+      createdAt,
+      createdAtText: jutil.timeText(createdAt),
+      meta,
+      transcript: typeof meta.transcript === 'string' ? meta.transcript : '',
+      timedOut: meta.timedOut === true || meta.timedOut === 'true',
+      question: meta.question || '',
+      confidence: meta.confidence === undefined ? null : meta.confidence,
+      frameId: meta.frameId || '',
+      resolution: w && h ? (w + '×' + h) : '',
+      detectionCount: Array.isArray(meta.detections) ? meta.detections.length : 0,
+      localPath: '',
+      imageLoading: kind === 'image',
+      imageError: '',
+    };
+  },
+  updateArtifact(id, patch) {
+    const list = (this.data.artifacts || []).map((a) => (a.id === id ? Object.assign({}, a, patch) : a));
+    this.setData({ artifacts: list });
+  },
+  downloadArtifactImages() {
+    (this.data.artifacts || []).forEach((a) => {
+      if (a.kind === 'image' && !a.localPath && !a.imageError) this.fetchArtifactImage(a.id);
+    });
+  },
+  async fetchArtifactImage(id) {
+    this.updateArtifact(id, { imageLoading: true, imageError: '' });
+    try {
+      const localPath = await api.downloadJobArtifact(id);
+      this.updateArtifact(id, { localPath, imageLoading: false, imageError: '' });
+    } catch (e) {
+      this.updateArtifact(id, { imageLoading: false, imageError: (e && (e.message || e.error)) || '图片加载失败' });
+    }
+  },
+  retryArtifactImage(e) {
+    const id = e.currentTarget.dataset.id;
+    if (!id) return;
+    this.fetchArtifactImage(id);
+  },
+  retryArtifacts() {
+    if (this.data.demo) return;
+    this.setData({ artifactError: '' });
+    api.jobArtifacts(this.data.id).then((res) => {
+      const artifacts = jutil.listOf(res, 'artifacts').map((a) => this.normalizeArtifact(a));
+      this.setData({ artifacts, artifactError: '' });
+      this.downloadArtifactImages();
+    }).catch((e) => {
+      this.setData({ artifactError: (e && (e.message || e.error)) || '证据加载失败' });
+    });
+  },
+  buildReport() {
+    const s = this.data.session || {};
+    const steps = (this.data.steps || []).map((st) => ({
+      seq: st.seq, kind: st.kind, kindText: st.kindText || jutil.stepKindText(st.kind),
+      title: st.title, status: st.status, error: st.error || '',
+    }));
+    const rawApprovals = (this.rawApprovals || []).map((a) => jutil.normalizeApproval(a)).filter(Boolean);
+    if (!rawApprovals.length && (this.data.pendingApproval || s.approval)) {
+      const pending = jutil.normalizeApproval(this.data.pendingApproval || s.approval);
+      if (pending) rawApprovals.push(pending);
+    }
+    const approvals = rawApprovals.map((a) => ({
+      id: a.id, sessionId: a.sessionId, title: a.title, detail: a.detail,
+      status: a.status, riskLevel: a.riskLevel, requestedAt: a.requestedAt,
+      expiresAt: a.expiresAt, decidedAt: a.decidedAt, decidedBy: a.decidedBy, decisionNote: a.decisionNote,
+    }));
+    const artifacts = (this.data.artifacts || []).map((a) => ({
+      id: a.id, kind: a.kind, createdAt: a.createdAt, meta: a.meta || {},
+    }));
+    const startedAt = Number(s.startedAt) || 0;
+    const endedAt = Number(s.endedAt) || 0;
+    return {
+      exportedAt: new Date().toISOString(),
+      summary: {
+        id: s.id || this.data.id,
+        jobName: s.jobName || '',
+        jobCode: s.jobCode || '',
+        deviceId: s.deviceId || 0,
+        deviceName: s.deviceName || (this.data.device && this.data.device.name) || '',
+        status: s.status || this.data.status || '',
+        statusText: jutil.statusText(s.status || this.data.status || ''),
+        goal: s.goal || '',
+        params: s.params || {},
+        startedAt,
+        endedAt,
+        durationMs: startedAt ? Math.max(0, (endedAt || Date.now()) - startedAt) : 0,
+        error: s.error || (this.data.session && this.data.session.error) || '',
+      },
+      steps,
+      approvals,
+      artifacts,
+    };
+  },
+  openExport() {
+    const report = this.buildReport();
+    const text = JSON.stringify(report, null, 2);
+    const sid = String(report.summary.id || 'session').slice(0, 8);
+    const preview = text.length > 2400 ? (text.slice(0, 2400) + '\n…（完整内容共 ' + text.length + ' 字符）') : text;
+    this.setData({
+      exportOpen: true,
+      exportText: text,
+      exportPreview: preview,
+      exportFilename: 'job-report-' + sid + '.json',
+      exportSize: text.length,
+      exportSavedPath: '',
+      exportCopied: false,
+    });
+  },
+  closeExport() { this.setData({ exportOpen: false }); },
+  copyExport() {
+    if (!this.data.exportText) this.openExport();
+    const text = this.data.exportText;
+    wx.setClipboardData({
+      data: text,
+      success: () => { this.setData({ exportCopied: true }); wx.showToast({ title: '已复制 JSON', icon: 'success' }); },
+      fail: (err) => util.toastError({ message: (err && err.errMsg) || '复制失败' }),
+    });
+  },
+  saveExport() {
+    if (!this.data.exportText) this.openExport();
+    const text = this.data.exportText;
+    if (!text) return;
+    const filePath = wx.env.USER_DATA_PATH + '/' + this.data.exportFilename;
+    wx.getFileSystemManager().writeFile({
+      filePath,
+      data: text,
+      encoding: 'utf8',
+      success: () => {
+        this.setData({ exportSavedPath: filePath });
+        wx.showToast({ title: '已保存到本地', icon: 'success' });
+      },
+      fail: (err) => util.toastError({ message: (err && err.errMsg) || '保存失败' }),
+    });
+  },
+  applySession(session) {
+    const status = session.status || this.data.status || 'created';
+    this.setData({
+      session,
+      status,
+      statusText: jutil.statusText(status),
+      tone: jutil.statusTone(status),
+      elapsedText: this.elapsedText(session),
+      readOnly: !isActive(status),
+    });
+    this.recomputeProgress(this.data.steps, session);
+    if (!isActive(status)) this.stopPolling();
+  },
+  elapsedText(session) {
+    if (!session) return '—';
+    if (session.elapsedMs) return jutil.durationText(session.elapsedMs);
+    const start = Number(session.startedAt) || 0;
+    if (!start) return '—';
+    const end = Number(session.endedAt) || (this.data.status === 'paused' ? 0 : Date.now());
+    if (!end) return '—';
+    return jutil.durationText(Math.max(0, end - start));
+  },
+  recomputeProgress(steps, session) {
+    const list = steps || this.data.steps;
+    const done = list.filter((s) => s.status === 'done').length;
+    const total = Math.max(list.length, (session && session.stepCount) || 0);
+    this.setData({
+      steps: list,
+      doneCount: done,
+      progressPct: total ? Math.min(100, Math.round((done / total) * 100)) : 0,
+    });
+  },
+  startPolling() {
+    this.stopPolling();
+    this.pollTimer = setInterval(() => this.fetchEvents(), 2000);
+  },
+  stopPolling() {
+    if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
+  },
+  async fetchEvents() {
+    if (this.eventsBusy) return;
+    this.eventsBusy = true;
+    try {
+      let events = [];
+      if (this.data.demo) {
+        events = mock.eventsSince(this.data.id, this.lastSeq);
+      } else {
+        const res = await api.jobEvents(this.data.id, this.lastSeq);
+        events = jutil.listOf(res, 'events').map(jutil.normalizeEvent);
+      }
+      if (events.length) this.absorbEvents(events);
+      if (this.data.pollError) this.setData({ pollError: '' });
+      if (this.data.session) {
+        this.setData({ elapsedText: this.elapsedText(this.data.session) });
+      }
+      if (this.data.demo) {
+        const rec = mock.session(this.data.id);
+        if (rec) this.applySession(Object.assign({}, jutil.normalizeSession(rec), { elapsedMs: rec.elapsedMs }));
+      }
+    } catch (e) {
+      const msg = (e && (e.message || e.error)) || '网络不可达';
+      this.setData({ pollError: this.data.pollError === msg ? msg : msg });
+    } finally {
+      this.eventsBusy = false;
+    }
+  },
+  absorbEvents(events) {
+    const steps = (this.data.steps || []).slice();
+    const tools = (this.data.tools || []).slice();
+    const timeline = (this.data.timeline || []).slice();
+    let status = this.data.status;
+    let errorText = '';
+    events.forEach((raw) => {
+      const e = raw.payload !== undefined ? raw : jutil.normalizeEvent(raw);
+      if (e.seq > this.lastSeq) this.lastSeq = e.seq;
+      const p = e.payload || {};
+      if (e.type === 'status' && p.status) {
+        status = p.status;
+      } else if (e.type === 'error') {
+        const isToolError = !!(p.tool || p.toolCallId);
+        if (isToolError) {
+          tools.push({
+            key: 't' + e.seq,
+            tool: p.tool || 'tool',
+            argsText: '',
+            status: 'failed',
+            riskText: '',
+            latencyText: '',
+            error: p.error || p.message || '工具调用失败',
+          });
+        } else {
+          status = 'failed';
+          errorText = p.error || p.message || '会话执行失败';
+        }
+      } else if (e.type === 'step') {
+        const step = p.step || p;
+        const seq = Number(step.seq) || 0;
+        const idx = steps.findIndex((s) => s.seq === seq);
+        const base = idx >= 0 ? steps[idx] : {};
+        const kind = step.kind || base.kind || 'act';
+        const merged = {
+          seq,
+          kind,
+          kindText: jutil.stepKindText(kind),
+          title: step.title || base.title || ('步骤 ' + seq),
+          status: step.status || base.status || 'running',
+          error: step.error || base.error || '',
+        };
+        if (idx >= 0) steps[idx] = Object.assign({}, base, merged);
+        else steps.push(merged);
+      } else if (e.type === 'tool') {
+        tools.push({
+          key: 't' + e.seq,
+          tool: p.tool || p.name || 'tool',
+          argsText: this.argsText(p.args),
+          status: p.status || 'done',
+          riskText: p.riskLevel && p.riskLevel !== 'low' ? jutil.riskText(p.riskLevel) : '',
+          latencyText: p.latencyMs ? p.latencyMs + 'ms' : '',
+          error: p.error || '',
+        });
+      } else if (e.type === 'approval') {
+        const ap = jutil.normalizeApproval(p.approval || p);
+        if (ap && ap.id) {
+          if (ap.status === 'pending') {
+            this.pendingApproval = ap;
+            status = 'waiting_approval';
+          } else if (this.pendingApproval && this.pendingApproval.id === ap.id) {
+            this.pendingApproval = null;
+          }
+        }
+      }
+      timeline.push({
+        key: 'e' + e.seq,
+        type: e.type,
+        typeText: jutil.EVENT_TYPE[e.type] || e.type || '事件',
+        text: this.summarize(e),
+        timeText: util.fmtTime(e.createdAt),
+      });
+    });
+    steps.sort((a, b) => a.seq - b.seq);
+    const dedup = [];
+    const seen = {};
+    tools.forEach((t) => { if (!seen[t.key]) { seen[t.key] = 1; dedup.push(t); } });
+    this.setData({
+      tools: dedup.slice(-14),
+      timeline: timeline.slice(-30),
+      pendingApproval: this.pendingApproval || null,
+      session: errorText && this.data.session
+        ? Object.assign({}, this.data.session, { error: errorText })
+        : this.data.session,
+    });
+    this.recomputeProgress(steps, this.data.session);
+    if (status && status !== this.data.status) {
+      const fake = Object.assign({}, this.data.session || {}, { status });
+      this.setData({
+        status,
+        statusText: jutil.statusText(status),
+        tone: jutil.statusTone(status),
+        readOnly: !isActive(status),
+      });
+      if (!isActive(status)) {
+        this.stopPolling();
+        this.refreshSessionQuiet();
+      } else if (!this.pollTimer) {
+        this.startPolling();
+      }
+      this.recomputeProgress(this.data.steps, fake);
+    }
+  },
+  argsText(args) {
+    if (!args || typeof args !== 'object') return '';
+    const keys = Object.keys(args).slice(0, 3);
+    return keys.map((k) => k + ':' + (typeof args[k] === 'object' ? '…' : args[k])).join(' ');
+  },
+  summarize(e) {
+    const p = e.payload || {};
+    if (e.type === 'status') return p.title || jutil.statusText(p.status);
+    if (e.type === 'step') { const s = p.step || p; return (jutil.stepKindText(s.kind) || '步骤') + ' · ' + (s.title || '') + ' · ' + (s.status || ''); }
+    if (e.type === 'tool') return (p.tool || '工具') + ' · ' + (p.status || '') + (p.latencyMs ? ' · ' + p.latencyMs + 'ms' : '');
+    if (e.type === 'observation') return (p.kind || '观察') + (p.summary ? ' · ' + p.summary : '');
+    if (e.type === 'approval') { const a = p.approval || p; return '审批 · ' + (a.title || '') + ' · ' + (a.status || ''); }
+    if (e.type === 'artifact') return '证据 · ' + (p.kind || '');
+    if (e.type === 'error') return p.message || p.error || '错误';
+    return e.type || '';
+  },
+  async refreshSessionQuiet() {
+    if (this.data.demo) return;
+    try {
+      const res = await api.jobSession(this.data.id);
+      const s = jutil.normalizeSession(jutil.objOf(res, 'session'));
+      if (s) this.applySession(s);
+    } catch (e) { /* ignore */ }
+  },
+  toggleFrame() {
+    if (this.data.frameOn) { this.stopFrames(); this.setData({ frameOn: false }); return; }
+    if (this.data.demo) { wx.showToast({ title: '演示会话不提供画面', icon: 'none' }); return; }
+    if (!this.data.device) { wx.showToast({ title: '设备未绑定', icon: 'none' }); return; }
+    this.frameAttempts = 0;
+    this.setData({ frameOn: true, frameError: '', frameAttempts: 0 });
+    this.startFrames();
+  },
+  startFrames() {
+    this.stopFrames();
+    if (!this.data.frameOn || this.data.demo) return;
+    this.captureFrame();
+    this.frameTimer = setInterval(() => this.captureFrame(), 2500);
+  },
+  stopFrames() {
+    if (this.frameTimer) { clearInterval(this.frameTimer); this.frameTimer = null; }
+    this.frameBusy = false;
+  },
+  async captureFrame() {
+    const d = this.data.device;
+    if (!d || !this.data.frameOn || this.frameBusy) return;
+    this.frameBusy = true;
+    this.frameAttempts = (this.frameAttempts || 0) + 1;
+    try {
+      const buf = await api.visionSnapshot(d.id);
+      const slot = this.frameSlot ? 0 : 1;
+      this.frameSlot = slot;
+      const file = `${wx.env.USER_DATA_PATH}/job-frame-${slot}.jpg`;
+      await new Promise((resolve, reject) => {
+        wx.getFileSystemManager().writeFile({ filePath: file, data: buf, success: resolve, fail: reject });
+      });
+      this.setData({ framePath: file, frameError: '', frameUpdatedText: '刚刚', frameAttempts: this.frameAttempts });
+    } catch (e) {
+      const message = (e && e.message) || '画面暂不可用';
+      this.setData({
+        frameError: this.data.framePath ? ('画面更新失败，显示上一帧（' + message + '）') : message,
+        frameAttempts: this.frameAttempts,
+      });
+    } finally {
+      this.frameBusy = false;
+    }
+  },
+  refreshFrame() { if (!this.data.frameOn) return; this.setData({ frameError: '' }); this.captureFrame(); },
+  async sessionAction(name) {
+    if (this.data.busy) return;
+    const labels = { pause: '正在暂停', resume: '正在恢复', cancel: '正在停止' };
+    this.setData({ busy: labels[name] || '处理中' });
+    try {
+      let s;
+      if (this.data.demo) {
+        const rec = mock.action(this.data.id, name);
+        s = Object.assign(jutil.normalizeSession(rec), { elapsedMs: rec.elapsedMs });
+      } else {
+        const res = await api.jobSessionAction(this.data.id, name);
+        s = jutil.normalizeSession(jutil.objOf(res, 'session'));
+        if (!s) { await this.refreshSessionQuiet(); }
+      }
+      if (s) this.applySession(s);
+      else { this.lastSeq = 0; await this.fetchEvents(); }
+      wx.showToast({ title: name === 'pause' ? '已暂停' : name === 'resume' ? '已恢复' : '已停止', icon: 'success' });
+      if (name === 'resume') this.startPolling();
+    } catch (e) {
+      util.toastError(e);
+    } finally {
+      this.setData({ busy: '' });
+    }
+  },
+  pause() { this.sessionAction('pause'); },
+  resume() { this.sessionAction('resume'); },
+  stop() {
+    wx.showModal({
+      title: '停止岗位',
+      content: '停止后本次会话结束，已完成的步骤会保留在记录中。',
+      confirmText: '停止',
+      confirmColor: '#a8423a',
+      success: (r) => { if (r.confirm) this.sessionAction('cancel'); },
+    });
+  },
+  emergency() {
+    wx.showModal({
+      title: '急停',
+      content: '立即停止机器人动作并结束本次岗位会话？',
+      confirmText: '急停',
+      confirmColor: '#a8423a',
+      success: async (r) => {
+        if (!r.confirm) return;
+        this.setData({ busy: '正在急停' });
+        try {
+          if (this.data.device && !this.data.demo) {
+            try {
+              await api.openDeviceCommand(this.data.device.id, { type: 'stop' }, 15000);
+            } catch (e) {
+              await api.remoteStop(this.data.device.id);
+            }
+          }
+          if (isActive(this.data.status)) {
+            if (this.data.demo) mock.action(this.data.id, 'cancel');
+            else await api.jobSessionAction(this.data.id, 'cancel');
+          }
+          wx.showToast({ title: '已急停', icon: 'success' });
+          this.setData({ status: 'aborted', statusText: jutil.statusText('aborted'), tone: 'danger', readOnly: true });
+          this.stopPolling();
+          this.refreshSessionQuiet();
+        } catch (e) {
+          util.toastError(e);
+        } finally {
+          this.setData({ busy: '' });
+        }
+      },
+    });
+  },
+  takeover() {
+    wx.showModal({
+      title: '人工接管',
+      content: '暂停岗位并通知服务站人工接管？机器人会停在当前步骤等待人工处理。',
+      confirmText: '请求接管',
+      success: async (r) => {
+        if (!r.confirm) return;
+        this.setData({ busy: '正在请求接管' });
+        try {
+          if (isActive(this.data.status)) {
+            if (this.data.demo) mock.action(this.data.id, 'pause');
+            else await api.jobSessionAction(this.data.id, 'pause');
+          }
+          if (this.data.device && !this.data.demo) {
+            await api.requestHandoff(this.data.device.id, 'job_takeover', '岗位会话 ' + this.data.id + ' 请求人工接管').catch(() => null);
+          }
+          wx.showToast({ title: '已请求人工接管', icon: 'none' });
+          await this.refreshSessionQuiet();
+          this.lastSeq = 0;
+          await this.fetchEvents();
+        } catch (e) {
+          util.toastError(e);
+        } finally {
+          this.setData({ busy: '' });
+        }
+      },
+    });
+  },
+  async decide(e) {
+    const decision = e.currentTarget.dataset.decision;
+    const ap = this.data.pendingApproval;
+    if (!ap || !decision) return;
+    this.setData({ busy: '正在提交审批' });
+    try {
+      if (this.data.demo) mock.decide(ap.id, decision, '');
+      else await api.decideApproval(ap.id, decision, '');
+      this.pendingApproval = null;
+      this.setData({ pendingApproval: null });
+      wx.showToast({ title: decision === 'approved' ? '已同意' : '已拒绝', icon: 'success' });
+      this.lastSeq = 0;
+      await this.fetchEvents();
+      await this.refreshSessionQuiet();
+      if (!this.data.readOnly) this.startPolling();
+    } catch (e) {
+      util.toastError(e);
+    } finally {
+      this.setData({ busy: '' });
+    }
+  },
+  goApprovals() { wx.navigateTo({ url: '/pages/jobs/approvals/index' }); },
+  playAudio(e) {
+    const url = e.currentTarget.dataset.url;
+    if (!url) { wx.showToast({ title: '证据链接不可用', icon: 'none' }); return; }
+    this.stopAudio();
+    this.stopAudioCtx = wx.createInnerAudioContext ? wx.createInnerAudioContext() : null;
+    if (!this.stopAudioCtx) return;
+    this.stopAudioCtx.src = url;
+    this.stopAudioCtx.onError(() => wx.showToast({ title: '录音无法播放（可能需要登录鉴权）', icon: 'none' }));
+    this.stopAudioCtx.play();
+  },
+  stopAudio() {
+    if (this.stopAudioCtx) {
+      try { this.stopAudioCtx.stop(); } catch (e) { /* ignore */ }
+      try { this.stopAudioCtx.destroy(); } catch (e) { /* ignore */ }
+      this.stopAudioCtx = null;
+    }
+  },
+  previewArtifact(e) {
+    const id = e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset.id : '';
+    const list = (this.data.artifacts || []).filter((a) => a.kind === 'image' && a.localPath);
+    const hit = list.find((a) => a.id === id);
+    if (!hit) { wx.showToast({ title: '图片尚未加载完成', icon: 'none' }); return; }
+    wx.previewImage({ current: hit.localPath, urls: list.map((a) => a.localPath) });
+  },
+});
+
+});
+__def("pages/jobs/approvals/index.js",function(module,exports,require){
+const api = require('../../../utils/api');
+const util = require('../../../utils/util');
+const jutil = require('../../../utils/jobs-util');
+const mock = require('../../../utils/jobs-mock');
+const role = require('../../../utils/role');
+
+const HANDLED = ['approved', 'rejected', 'expired', 'cancelled'];
+
+Page({
+  goHome() { wx.reLaunch({ url: '/pages/home/index' }); },
+  data: {
+    loading: true,
+    error: '',
+    demo: false,
+    tab: 'pending',
+    pending: [],
+    handled: [],
+    handledUnsupported: false,
+    busyId: '',
+  },
+  onLoad() {
+    if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
+    if (!role.guardStaffPage(this)) return;
+  },
+  onShow() {
+    if (!api.getToken()) return;
+    if (!role.isStaffNow()) return;
+    this.load();
+  },
+  onHide() { this.stopTicker(); },
+  onUnload() { this.stopTicker(); },
+  onPullDownRefresh() {
+    if (!role.isStaffNow()) { wx.stopPullDownRefresh(); return; }
+    this.load().then(() => wx.stopPullDownRefresh());
+  },
+  async load() {
+    this.setData({ loading: true, error: '' });
+    let demo = false;
+    let pending = [];
+    try {
+      const res = await api.jobApprovals('pending');
+      pending = jutil.listOf(res, 'approvals').map(jutil.normalizeApproval).filter(Boolean);
+    } catch (e) {
+      if (jutil.isDevelop() && [0, 401, 404, 500, 503].indexOf(Number(e && e.status)) >= 0) {
+        demo = true;
+        pending = mock.approvals('pending').map(jutil.normalizeApproval).filter(Boolean);
+      } else {
+        this.setData({ loading: false, error: (e && e.message) || '审批列表加载失败' });
+        return;
+      }
+    }
+    this.setData({ loading: false, demo, pending });
+    if (!demo && pending.length) this.enrich(pending, 'pending');
+    this.decorateTime();
+    if (this.data.tab === 'handled' || demo) this.loadHandled(demo);
+    this.startTicker();
+  },
+  async enrich(list, kind) {
+    try {
+      const [sessRes, jobRes, devRes] = await Promise.all([
+        api.jobSessions({ limit: 50 }).catch(() => ({ sessions: [] })),
+        api.jobs().catch(() => ({ jobs: [] })),
+        api.devices().catch(() => ({ devices: [] })),
+      ]);
+      const sessions = jutil.listOf(sessRes, 'sessions').map(jutil.normalizeSession);
+      const jobs = jutil.listOf(jobRes, 'jobs').map(jutil.normalizeJob);
+      const deviceById = {};
+      (devRes.devices || []).forEach((d) => { deviceById[d.id] = d.name || ('设备 ' + d.id); });
+      const byId = {};
+      sessions.forEach((s) => { byId[s.id] = s; });
+      const jobById = {};
+      jobs.forEach((j) => { if (j.id) jobById[j.id] = j; });
+      const mapped = list.map((a) => {
+        const s = byId[a.sessionId];
+        const j = s && jobById[s.jobId];
+        return Object.assign({}, a, {
+          jobName: (j && j.name) || (s && s.jobName !== '岗位会话' ? s.jobName : '') || a.jobName,
+          deviceName: a.deviceName || (s ? deviceById[s.deviceId] : '') || '',
+        });
+      });
+      this.setData(kind === 'handled' ? { handled: mapped } : { pending: mapped });
+      this.decorateTime();
+    } catch (e) { /* 名称映射失败不阻塞审批 */ }
+  },
+  async loadHandled(demo) {
+    const isDemo = demo === undefined ? this.data.demo : demo;
+    this.setData({ handledUnsupported: false });
+    if (isDemo) {
+      const handled = [];
+      HANDLED.forEach((s) => {
+        mock.approvals(s).forEach((a) => handled.push(jutil.normalizeApproval(a)));
+      });
+      this.setData({ handled: handled.filter(Boolean) });
+      return;
+    }
+    const results = await Promise.all(HANDLED.map((s) =>
+      api.jobApprovals(s).then((res) => jutil.listOf(res, 'approvals').map(jutil.normalizeApproval)).catch(() => null)));
+    if (results.every((r) => r === null)) {
+      this.setData({ handled: [], handledUnsupported: true });
+      return;
+    }
+    const merged = [];
+    const seen = {};
+    results.forEach((list) => {
+      (list || []).filter(Boolean).forEach((a) => {
+        if (!seen[a.id]) { seen[a.id] = 1; merged.push(a); }
+      });
+    });
+    merged.sort((a, b) => (b.decidedAt || b.requestedAt || 0) - (a.decidedAt || a.requestedAt || 0));
+    this.setData({ handled: merged });
+    if (this.data.tab === 'handled') this.enrich(merged, 'handled');
+  },
+  decorateTime() {
+    const now = Date.now();
+    const decorate = (a) => {
+      let remainText = '';
+      let expired = false;
+      if (a.status === 'pending' && a.expiresAt) {
+        const left = Number(a.expiresAt) - now;
+        expired = left <= 0;
+        remainText = expired ? '已超时，等待服务端置为过期' : ('剩余 ' + Math.max(1, Math.ceil(left / 1000)) + ' 秒');
+      }
+      return Object.assign({}, a, {
+        requestedText: jutil.timeText(a.requestedAt),
+        decidedText: jutil.timeText(a.decidedAt),
+        remainText,
+        expired,
+        statusText: { pending: '待审批', approved: '已同意', rejected: '已拒绝', expired: '已超时', cancelled: '已取消' }[a.status] || a.status,
+      });
+    };
+    this.setData({
+      pending: (this.data.pending || []).map(decorate),
+      handled: (this.data.handled || []).map(decorate),
+    });
+  },
+  startTicker() {
+    this.stopTicker();
+    this.ticker = setInterval(() => this.decorateTime(), 5000);
+  },
+  stopTicker() {
+    if (this.ticker) { clearInterval(this.ticker); this.ticker = null; }
+  },
+  switchTab(e) {
+    const tab = e.currentTarget.dataset.tab;
+    if (!tab || tab === this.data.tab) return;
+    this.setData({ tab });
+    if (tab === 'handled') this.loadHandled();
+  },
+  decide(e) {
+    const id = e.currentTarget.dataset.id;
+    const decision = e.currentTarget.dataset.decision;
+    const item = (this.data.pending || []).find((a) => a.id === id);
+    if (!id || !decision || !item || this.data.busyId) return;
+    if (item.expired) {
+      wx.showToast({ title: '已超时，等待服务端置为过期', icon: 'none' });
+      return;
+    }
+    wx.showModal({
+      title: decision === 'approved' ? '同意这个动作？' : '拒绝这个动作？',
+      content: (item.title || '') + '（备注选填）',
+      editable: true,
+      placeholderText: '备注（选填）',
+      confirmText: decision === 'approved' ? '同意' : '拒绝',
+      confirmColor: decision === 'approved' ? '#2f6b57' : '#a8423a',
+      success: async (r) => {
+        if (!r.confirm) return;
+        this.submit(id, decision, (r.content || '').trim());
+      },
+    });
+  },
+  async submit(id, decision, note) {
+    this.setData({ busyId: id });
+    try {
+      if (this.data.demo) mock.decide(id, decision, note);
+      else await api.decideApproval(id, decision, note);
+      wx.showToast({ title: decision === 'approved' ? '已同意' : '已拒绝', icon: 'success' });
+      this.load();
+    } catch (err) {
+      util.toastError(err);
+    } finally {
+      this.setData({ busyId: '' });
+    }
+  },
+  openSession(e) {
+    const id = e.currentTarget.dataset.session;
+    if (!id) return;
+    wx.navigateTo({ url: '/pages/jobs/session/index?id=' + encodeURIComponent(id) });
+  },
+  retry() { this.load(); },
+});
+
+});
+__def("pages/jobs/reports/index.js",function(module,exports,require){
+const api = require('../../../utils/api');
+const util = require('../../../utils/util');
+const jutil = require('../../../utils/jobs-util');
+const mock = require('../../../utils/jobs-mock');
+const role = require('../../../utils/role');
+
+const FILTERS = [
+  { key: 'all', label: '全部' },
+  { key: 'active', label: '进行中' },
+  { key: 'completed', label: '已完成' },
+  { key: 'failed', label: '未完成' },
+];
+
+Page({
+  goHome() { wx.reLaunch({ url: '/pages/home/index' }); },
+  data: {
+    loading: true,
+    error: '',
+    demo: false,
+    filters: FILTERS,
+    filter: 'all',
+    sessions: [],
+    shown: [],
+    stats: { total: 0, completed: 0, active: 0 },
+  },
+  onLoad() {
+    if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
+    if (!role.guardStaffPage(this)) return;
+  },
+  onShow() {
+    if (!api.getToken()) return;
+    if (!role.isStaffNow()) return;
+    this.load();
+  },
+  onPullDownRefresh() {
+    if (!role.isStaffNow()) { wx.stopPullDownRefresh(); return; }
+    this.load().then(() => wx.stopPullDownRefresh());
+  },
+  async load() {
+    this.setData({ loading: true, error: '' });
+    let demo = false;
+    let sessions = [];
+    try {
+      const res = await api.jobSessions({ limit: 50 });
+      sessions = jutil.listOf(res, 'sessions').map(jutil.normalizeSession).filter(Boolean);
+    } catch (e) {
+      if (jutil.isDevelop() && [0, 401, 404, 500, 503].indexOf(Number(e && e.status)) >= 0) {
+        demo = true;
+        mock.seedCompleted(0);
+        sessions = mock.listSessions({ limit: 50 }).map(jutil.normalizeSession).filter(Boolean);
+      } else {
+        this.setData({ loading: false, error: (e && e.message) || '记录加载失败' });
+        return;
+      }
+    }
+    const now = Date.now();
+    let jobs = [];
+    let devices = [];
+    if (!demo) {
+      try { jobs = jutil.listOf(await api.jobs(), 'jobs').map(jutil.normalizeJob); } catch (e) { jobs = []; }
+      try { devices = (await api.devices()).devices || []; } catch (e) { devices = []; }
+    }
+    const jobById = {};
+    jobs.forEach((j) => { if (j.id) jobById[j.id] = j; });
+    const deviceNameOf = (id) => {
+      const d = devices.find((x) => Number(x.id) === Number(id));
+      return d ? (d.name || ('设备 ' + d.id)) : '';
+    };
+    sessions = sessions.map((s) => {
+      const j = jobById[s.jobId];
+      return Object.assign({}, s, {
+        jobName: (j && j.name) || s.jobName,
+        jobCode: s.jobCode || (j && j.code) || '',
+        deviceName: s.deviceName || deviceNameOf(s.deviceId),
+      });
+    }).map((s) => {
+      const end = Number(s.endedAt) || now;
+      const dur = s.startedAt ? Math.max(0, end - Number(s.startedAt)) : 0;
+      return Object.assign({}, s, {
+        startedText: jutil.timeText(s.startedAt),
+        durationText: dur ? jutil.durationText(dur) : '—',
+      });
+    }).sort((a, b) => Number(b.startedAt) - Number(a.startedAt));
+    const stats = {
+      total: sessions.length,
+      completed: sessions.filter((s) => s.status === 'completed').length,
+      active: sessions.filter((s) => ['created', 'planning', 'running', 'waiting_approval', 'paused'].indexOf(s.status) >= 0).length,
+    };
+    this.setData({ loading: false, demo, sessions, stats });
+    this.applyFilter(this.data.filter);
+  },
+  applyFilter(key) {
+    const filter = key || 'all';
+    const shown = this.data.sessions.filter((s) => {
+      if (filter === 'active') return ['created', 'planning', 'running', 'waiting_approval', 'paused'].indexOf(s.status) >= 0;
+      if (filter === 'completed') return s.status === 'completed';
+      if (filter === 'failed') return ['failed', 'aborted'].indexOf(s.status) >= 0;
+      return true;
+    });
+    this.setData({ filter, shown });
+  },
+  pickFilter(e) {
+    this.applyFilter(e.currentTarget.dataset.key);
+  },
+  openSession(e) {
+    const id = e.currentTarget.dataset.id;
+    if (!id) return;
+    wx.navigateTo({ url: '/pages/jobs/session/index?id=' + encodeURIComponent(id) });
+  },
+  goJobs() { wx.navigateTo({ url: '/pages/jobs/index' }); },
+  retry() { this.load(); },
+});
+
+});
+__def("pages/jobs/schedule/index.js",function(module,exports,require){
+const api = require('../../../utils/api');
+const util = require('../../../utils/util');
+const jutil = require('../../../utils/jobs-util');
+const mock = require('../../../utils/jobs-mock');
+const role = require('../../../utils/role');
+
+const DAY_OPTIONS = ['每天', '工作日', '周末'];
+const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+const JOB_SHORT = { receptionist: '前台', inspector: '巡检', guide: '导览', meeting: '会议' };
+function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+function dateKeyOf(ts) {
+  const d = new Date(Number(ts));
+  if (Number.isNaN(d.getTime())) return '';
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+function hhmmOf(ts) {
+  const d = new Date(Number(ts));
+  if (Number.isNaN(d.getTime())) return '';
+  return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+function parseDateKey(key) {
+  const parts = String(key || '').split('-');
+  return new Date(Number(parts[0]) || 1970, (Number(parts[1]) || 1) - 1, Number(parts[2]) || 1);
+}
+
+Page({
+  goHome() { wx.reLaunch({ url: '/pages/home/index' }); },
+  data: {
+    loading: true,
+    error: '',
+    demo: false,
+    shifts: [],
+    jobs: [],
+    devices: [],
+    deviceNames: [],
+    deviceIndex: 0,
+    showForm: false,
+    jobNames: [],
+    jobIndex: 0,
+    dayOptions: DAY_OPTIONS,
+    dayIndex: 0,
+    form: { name: '', time: '09:00' },
+    saving: false,
+    busyId: '',
+    toggleNotice: '',
+    weekdays: WEEKDAYS,
+    calendarYear: 0,
+    calendarMonth: 0,
+    monthLabel: '',
+    calendarCells: [],
+    selectedDateKey: '',
+    selectedTitle: '',
+    selectedShifts: [],
+    monthEmptyText: '',
+    calendarTotal: 0,
+  },
+  onLoad() {
+    if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
+    if (!role.guardStaffPage(this)) return;
+    this.calendarInited = false;
+    this._scheduledShifts = [];
+  },
+  onShow() {
+    if (!api.getToken()) return;
+    if (!role.isStaffNow()) return;
+    this.load();
+  },
+  onPullDownRefresh() {
+    if (!role.isStaffNow()) { wx.stopPullDownRefresh(); return; }
+    this.load().then(() => wx.stopPullDownRefresh());
+  },
+  async load() {
+    const app = getApp();
+    this.setData({ loading: true, error: '' });
+    let devices = app.globalData.devices || [];
+    if (!devices.length) {
+      try {
+        const res = await api.devices();
+        devices = res.devices || [];
+        app.setDevices(devices);
+      } catch (e) { devices = []; }
+    }
+    const deviceId = app.globalData.deviceId || (devices[0] && devices[0].id) || 0;
+    let deviceIndex = devices.findIndex((d) => Number(d.id) === Number(deviceId));
+    if (deviceIndex < 0) deviceIndex = 0;
+
+    let jobs = [];
+    let demo = false;
+    try {
+      const res = await api.jobs();
+      jobs = jutil.listOf(res, 'jobs').map(jutil.normalizeJob).filter(Boolean);
+    } catch (e) {
+      if (jutil.isDevelop() && [0, 401, 404, 500, 503].indexOf(Number(e && e.status)) >= 0) {
+        jobs = mock.jobs().map(jutil.normalizeJob);
+        demo = true;
+      }
+    }
+
+    let shifts = [];
+    try {
+      const res = await api.jobShifts();
+      shifts = jutil.listOf(res, 'shifts').map(jutil.normalizeShift).filter(Boolean);
+    } catch (e) {
+      if (jutil.isDevelop() && [0, 401, 404, 500, 503].indexOf(Number(e && e.status)) >= 0) {
+        demo = true;
+        shifts = mock.shifts(deviceId).map(jutil.normalizeShift).filter(Boolean);
+      } else {
+        this.setData({ loading: false, error: (e && e.message) || '排班加载失败' });
+        return;
+      }
+    }
+
+    const jobById = {};
+    jobs.forEach((j) => { if (j.id) jobById[j.id] = j; });
+    shifts = shifts.map((s) => {
+      const device = devices.find((d) => Number(d.id) === Number(s.deviceId));
+      const job = jobById[s.jobId] || jobs.find((j) => j.code === s.jobCode);
+      const deviceName = device ? device.name : (s.deviceId ? '设备 ' + s.deviceId : '未指定设备');
+      const nextRaw = jutil.shiftTimeText(s.nextRunAt);
+      const lastRaw = jutil.shiftTimeText(s.lastRunAt);
+      const nextText = !s.enabled ? '已停用' : (nextRaw || '未安排');
+      const lastText = lastRaw || '尚未执行';
+      return Object.assign({}, s, {
+        deviceName,
+        jobCode: s.jobCode || (job && job.code) || '',
+        jobName: s.jobName || (job && job.name) || s.jobCode || '岗位',
+        scheduleText: [s.days, s.time].filter(Boolean).join(' ') || jutil.cronText(s.cron) || '未设置时间',
+        nextText,
+        lastText,
+        nextDim: !s.enabled || !nextRaw,
+        lastDim: !lastRaw,
+      });
+    });
+
+    this.setData({
+      loading: false,
+      demo,
+      devices,
+      deviceIndex,
+      deviceNames: devices.map((d) => d.name || ('设备 ' + d.id)),
+      jobs,
+      jobNames: jobs.map((j) => j.name),
+      shifts,
+      toggleNotice: '',
+    });
+    this.refreshCalendar(shifts);
+  },
+  refreshCalendar(shifts) {
+    const scheduled = [];
+    (shifts || []).forEach((s) => {
+      if (!s.enabled) return;
+      const ts = Number(s.nextRunAt);
+      if (!ts || Number.isNaN(ts)) return;
+      scheduled.push({
+        id: s.id,
+        ts,
+        dateKey: dateKeyOf(ts),
+        timeText: hhmmOf(ts),
+        jobName: s.jobName || '岗位',
+        jobShort: JOB_SHORT[s.jobCode] || String(s.jobName || '岗位').slice(0, 2),
+        name: s.name,
+        scheduleText: s.scheduleText || '',
+      });
+    });
+    this._scheduledShifts = scheduled;
+    const todayKey = dateKeyOf(Date.now());
+    let year;
+    let month;
+    let selectedKey;
+    if (!this.calendarInited) {
+      this.calendarInited = true;
+      selectedKey = todayKey;
+      const todayHas = scheduled.some((x) => x.dateKey === todayKey);
+      if (!todayHas && scheduled.length) {
+        const sorted = scheduled.slice().sort((a, b) => a.ts - b.ts);
+        selectedKey = sorted[0].dateKey;
+      }
+      const sd = parseDateKey(selectedKey);
+      year = sd.getFullYear();
+      month = sd.getMonth();
+    } else {
+      year = this.data.calendarYear;
+      month = this.data.calendarMonth;
+      selectedKey = this.data.selectedDateKey || todayKey;
+    }
+    this.renderCalendar(year, month, selectedKey, scheduled);
+  },
+  renderCalendar(year, month, selectedKey, scheduled) {
+    const list = scheduled || this._scheduledShifts || [];
+    const byDate = {};
+    list.forEach((x) => {
+      if (!x.dateKey) return;
+      if (!byDate[x.dateKey]) byDate[x.dateKey] = [];
+      byDate[x.dateKey].push(x);
+    });
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const todayKey = dateKeyOf(Date.now());
+    const cells = [];
+    for (let i = 0; i < firstDay; i += 1) cells.push({ key: 'b' + i, blank: true });
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      const key = year + '-' + pad2(month + 1) + '-' + pad2(d);
+      const items = byDate[key] || [];
+      let shortsText = '';
+      if (items.length) {
+        shortsText = items[0].jobShort + (items.length > 1 ? ' +' + (items.length - 1) : '');
+      }
+      cells.push({
+        key,
+        blank: false,
+        day: d,
+        dateKey: key,
+        isToday: key === todayKey,
+        isSelected: key === selectedKey,
+        count: items.length,
+        shortsText,
+      });
+    }
+    while (cells.length % 7 !== 0) cells.push({ key: 'a' + cells.length, blank: true });
+    const selectedShifts = (byDate[selectedKey] || []).slice().sort((a, b) => a.ts - b.ts);
+    const sd = parseDateKey(selectedKey);
+    const selectedTitle = (sd.getMonth() + 1) + '月' + sd.getDate() + '日 周' + WEEKDAYS[sd.getDay()];
+    const prefix = year + '-' + pad2(month + 1) + '-';
+    const monthCount = list.filter((x) => String(x.dateKey).indexOf(prefix) === 0).length;
+    let monthEmptyText = '';
+    if (!list.length) monthEmptyText = '还没有已安排的班次，新增后会显示在日历中';
+    else if (!monthCount) monthEmptyText = '本月没有排班';
+    this.setData({
+      calendarYear: year,
+      calendarMonth: month,
+      monthLabel: year + '年' + (month + 1) + '月',
+      calendarCells: cells,
+      selectedDateKey: selectedKey,
+      selectedTitle,
+      selectedShifts,
+      monthEmptyText,
+      calendarTotal: list.length,
+    });
+  },
+  pickDate(e) {
+    const key = e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset.date : '';
+    if (!key) return;
+    this.renderCalendar(this.data.calendarYear, this.data.calendarMonth, key, this._scheduledShifts || []);
+  },
+  prevMonth() {
+    let y = this.data.calendarYear;
+    let m = this.data.calendarMonth - 1;
+    if (m < 0) { m = 11; y -= 1; }
+    this.switchMonth(y, m);
+  },
+  nextMonth() {
+    let y = this.data.calendarYear;
+    let m = this.data.calendarMonth + 1;
+    if (m > 11) { m = 0; y += 1; }
+    this.switchMonth(y, m);
+  },
+  switchMonth(year, month) {
+    const list = this._scheduledShifts || [];
+    const prefix = year + '-' + pad2(month + 1) + '-';
+    const inMonth = list.filter((x) => String(x.dateKey).indexOf(prefix) === 0).sort((a, b) => a.ts - b.ts);
+    const todayKey = dateKeyOf(Date.now());
+    let selectedKey = todayKey.indexOf(prefix) === 0 ? todayKey : prefix + '01';
+    if (!inMonth.some((x) => x.dateKey === selectedKey)) {
+      if (inMonth.length) selectedKey = inMonth[0].dateKey;
+    }
+    this.renderCalendar(year, month, selectedKey, list);
+  },
+  goToday() {
+    const now = new Date();
+    this.renderCalendar(now.getFullYear(), now.getMonth(), dateKeyOf(Date.now()), this._scheduledShifts || []);
+  },
+  toggleForm() { this.setData({ showForm: !this.data.showForm }); },
+  pickJob(e) { this.setData({ jobIndex: Number(e.detail.value) || 0 }); },
+  pickDay(e) { this.setData({ dayIndex: Number(e.detail.value) || 0 }); },
+  pickDevice(e) { this.setData({ deviceIndex: Number(e.detail.value) || 0 }); },
+  onName(e) { this.setData({ 'form.name': e.detail.value }); },
+  onTime(e) { this.setData({ 'form.time': e.detail.value }); },
+  async create() {
+    if (this.data.saving) return;
+    const job = this.data.jobs[this.data.jobIndex];
+    const device = this.data.devices[this.data.deviceIndex];
+    const name = String(this.data.form.name || '').trim();
+    if (!job) { wx.showToast({ title: '请选择岗位', icon: 'none' }); return; }
+    if (!device) { wx.showToast({ title: '请先绑定设备', icon: 'none' }); return; }
+    if (!name) { wx.showToast({ title: '请填写班次名称', icon: 'none' }); return; }
+    const timeParts = String(this.data.form.time || '09:00').split(':');
+    const dow = { '每天': '*', '工作日': '1-5', '周末': '0,6' }[DAY_OPTIONS[this.data.dayIndex]] || '*';
+    const cron = `${Number(timeParts[1]) || 0} ${Number(timeParts[0]) || 0} * * ${dow}`;
+    const data = {
+      name,
+      jobCode: job.code,
+      jobId: job.id,
+      deviceId: device.id,
+      time: this.data.form.time,
+      days: DAY_OPTIONS[this.data.dayIndex],
+      cron,
+      enabled: true,
+    };
+    this.setData({ saving: true });
+    try {
+      if (this.data.demo) mock.createShift(data);
+      else await api.createJobShift(data);
+      wx.showToast({ title: '班次已创建', icon: 'success' });
+      this.setData({ showForm: false, form: { name: '', time: '09:00' } });
+      this.load();
+    } catch (e) {
+      util.toastError(e);
+    } finally {
+      this.setData({ saving: false });
+    }
+  },
+  async toggle(e) {
+    const id = e.currentTarget.dataset.id;
+    const enabled = !!e.detail.value;
+    if (!id || this.data.busyId) return;
+    const shifts = this.data.shifts.map((s) => (s.id === id ? Object.assign({}, s, { enabled }) : s));
+    this.setData({ shifts, busyId: id });
+    try {
+      if (this.data.demo) mock.toggleShift(id, enabled);
+      else {
+        const r = await api.updateJobShift(id, { enabled });
+        if (r && r.ok === false) throw { status: 400, message: r.error || '开关失败' };
+      }
+      this.setData({ toggleNotice: '' });
+      wx.showToast({ title: enabled ? '已开启' : '已关闭', icon: 'success' });
+      this.load();
+    } catch (err) {
+      const revert = this.data.shifts.map((s) => (s.id === id ? Object.assign({}, s, { enabled: !enabled }) : s));
+      if ([404, 405].indexOf(Number(err && err.status)) >= 0) {
+        this.setData({ shifts: revert, toggleNotice: '后台尚未启用开关（PATCH /job-shifts/:id 未上线），本次更改已还原为原状态。' });
+        wx.showToast({ title: '后台尚未启用开关', icon: 'none', duration: 3000 });
+      } else {
+        this.setData({ shifts: revert });
+        util.toastError(err);
+      }
+    } finally {
+      this.setData({ busyId: '' });
+    }
+  },
+  retry() { this.load(); },
+});
+
+});
+__def("pages/skills/market/index.js",function(module,exports,require){
+const api = require('../../../utils/api');
+const util = require('../../../utils/util');
+const role = require('../../../utils/role');
+
+const RELATION = { owner: '主人', family: '家人', staff: '服务站', visitor: '访客' };
+const STORE_KEY = 'skillMarketMyRatings';
+const STAR_OPTIONS = [1, 2, 3, 4, 5];
+const ACTION_LABEL = { install: '已安装', uninstall: '已卸载', enable: '已启用', disable: '已禁用' };
+const VERSION_ACTION = {
+  seed: { text: '初始版本', tone: 'seed' },
+  update: { text: '更新', tone: 'update' },
+  rollback: { text: '回滚', tone: 'rollback' },
+};
+
+function two(n) { return String(n).padStart(2, '0'); }
+function clockText(ts) {
+  const d = ts ? new Date(Number(ts)) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+function versionTimeText(ts) {
+  const n = Number(ts);
+  if (!n) return '时间未知';
+  const d = new Date(n < 1e12 ? n * 1000 : n);
+  if (Number.isNaN(d.getTime())) return '时间未知';
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+function normalizeCurrentVersion(cur) {
+  if (!cur || typeof cur !== 'object') return null;
+  const version = String(cur.version || '').trim();
+  if (!version) return null;
+  return {
+    version,
+    changelog: typeof cur.changelog === 'string' ? cur.changelog : '',
+    compatibility: typeof cur.compatibility === 'string' ? cur.compatibility : '',
+    updatedAtText: cur.updatedAt ? versionTimeText(cur.updatedAt) : '',
+  };
+}
+function normalizeVersionRow(raw, idx, current) {
+  if (!raw || typeof raw !== 'object') return null;
+  const version = String(raw.version || '').trim();
+  if (!version) return null;
+  const action = String(raw.action || 'update');
+  const meta = VERSION_ACTION[action] || { text: action || '记录', tone: 'update' };
+  return {
+    id: raw.id !== undefined && raw.id !== null ? String(raw.id) : `${version}-${idx}`,
+    version,
+    action,
+    actionText: meta.text,
+    actionTone: meta.tone,
+    changelog: typeof raw.changelog === 'string' ? raw.changelog : '',
+    compatibility: typeof raw.compatibility === 'string' ? raw.compatibility : '',
+    createdAt: Number(raw.createdAt) || 0,
+    timeText: versionTimeText(raw.createdAt),
+    isCurrent: !!(current && current.version === version && idx === 0),
+  };
+}
+
+function normalizeItem(raw, myRating) {
+  const it = raw || {};
+  const rating = it.rating || { average: null, count: 0 };
+  const deviceRating = it.deviceRating || { average: null, count: 0 };
+  const installed = it.installed === true;
+  const deviceEnabled = it.deviceEnabled === true;
+  const globalEnabled = it.globalEnabled === true;
+  const effectiveEnabled = it.effectiveEnabled === true || (installed && deviceEnabled && globalEnabled);
+  let stateText = '未安装';
+  let stateTone = '';
+  if (installed) {
+    if (!globalEnabled) { stateText = '全局停用'; stateTone = 'copper'; }
+    else if (!deviceEnabled) { stateText = '已禁用'; stateTone = 'copper'; }
+    else if (effectiveEnabled) { stateText = '生效中'; stateTone = 'jade'; }
+    else { stateText = '未生效'; stateTone = 'copper'; }
+  }
+  const rc = Number(rating.count) || 0;
+  const dc = Number(deviceRating.count) || 0;
+  return Object.assign({}, it, {
+    skillKey: it.skillKey || it.code || '',
+    name: it.name || it.skillKey || '未命名技能',
+    description: it.description || '',
+    version: it.version || '1.0.0',
+    category: it.category || '未分类',
+    groupName: it.groupName || '',
+    iconLetter: it.iconLetter || it.icon || String(it.name || '技').slice(0, 1),
+    sourceText: it.source === 'builtin' ? '内置' : (it.source === 'registered' ? '已注册' : (it.source || '未知来源')),
+    installed,
+    deviceEnabled,
+    globalEnabled,
+    effectiveEnabled,
+    stateText,
+    stateTone,
+    ratingCount: rc,
+    ratingAverage: rc ? rating.average : null,
+    ratingText: rc ? (rating.average + ' 分 · ' + rc + ' 人') : '暂无评分',
+    deviceRatingCount: dc,
+    deviceRatingAverage: dc ? deviceRating.average : null,
+    deviceRatingText: dc ? (deviceRating.average + ' 分 · ' + dc + ' 人') : '本设备暂无评分',
+    myRating: myRating || null,
+    draftStars: myRating ? Number(myRating.rating) || 0 : 0,
+    draftComment: myRating ? (myRating.comment || '') : '',
+  });
+}
+
+Page({
+  goHome() { wx.reLaunch({ url: '/pages/home/index' }); },
+  data: {
+    loading: true,
+    error: '',
+    deviceId: 0,
+    devices: [],
+    deviceNames: [],
+    deviceIndex: 0,
+    deviceName: '',
+    relation: '',
+    relationLabel: '',
+    canWrite: false,
+    readOnlyText: '',
+    catalog: [],
+    filtered: [],
+    categories: [{ name: '全部', count: 0 }],
+    activeCategory: '全部',
+    searchKeyword: '',
+    stats: { total: 0, installed: 0, enabled: 0 },
+    actionBusyKey: '',
+    actionError: '',
+    lastFailedAction: null,
+    ratingBusyKey: '',
+    starOptions: STAR_OPTIONS,
+  },
+  onLoad(options) {
+    if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
+    if (!role.guardStaffPage(this)) return;
+    const user = wx.getStorageSync('appUser') || {};
+    this.userId = user.id || 0;
+    this.optionsDeviceId = Number(options && options.deviceId) || 0;
+    this.init();
+  },
+  onPullDownRefresh() {
+    this.loadCatalog().then(() => wx.stopPullDownRefresh());
+  },
+  async init() {
+    const app = getApp();
+    let devices = app.globalData.devices || [];
+    if (!devices.length) {
+      try {
+        const res = await api.devices();
+        devices = res.devices || [];
+        app.setDevices(devices);
+      } catch (e) { devices = []; }
+    }
+    const wantId = this.optionsDeviceId || app.globalData.deviceId || (devices[0] && devices[0].id) || 0;
+    let deviceIndex = devices.findIndex((d) => Number(d.id) === Number(wantId));
+    if (deviceIndex < 0) deviceIndex = 0;
+    const deviceId = devices[deviceIndex] ? devices[deviceIndex].id : wantId;
+    this.setData({
+      devices,
+      deviceNames: devices.map((d) => d.name || ('设备 ' + d.id)),
+      deviceIndex,
+      deviceId,
+    });
+    if (!deviceId) {
+      this.setData({ loading: false, error: '还没有绑定设备，无法查看技能市场' });
+      return;
+    }
+    await this.loadCatalog();
+  },
+  myKey(deviceId, skillKey) {
+    return (this.userId || 0) + ':' + Number(deviceId) + ':' + skillKey;
+  },
+  readMyRating(deviceId, skillKey) {
+    try {
+      const all = wx.getStorageSync(STORE_KEY) || {};
+      return all[this.myKey(deviceId, skillKey)] || null;
+    } catch (e) { return null; }
+  },
+  saveMyRating(deviceId, skillKey, rating) {
+    try {
+      const all = wx.getStorageSync(STORE_KEY) || {};
+      all[this.myKey(deviceId, skillKey)] = {
+        rating: Number(rating.rating) || 0,
+        comment: rating.comment || '',
+        updatedAt: Number(rating.updatedAt) || Date.now(),
+      };
+      wx.setStorageSync(STORE_KEY, all);
+    } catch (e) { /* ignore */ }
+  },
+  async loadCatalog(silent) {
+    const deviceId = this.data.deviceId;
+    if (!deviceId) {
+      this.setData({ loading: false, error: '还没有绑定设备，无法查看技能市场' });
+      return;
+    }
+    if (!silent) this.setData({ loading: true, error: '' });
+    try {
+      const res = await api.skillMarketCatalog(deviceId);
+      const sameDevice = this._loadedDeviceId === Number(deviceId);
+      const prevByKey = {};
+      if (sameDevice) (this.data.catalog || []).forEach((it) => { prevByKey[it.skillKey] = it; });
+      const catalog = (res.catalog || []).map((raw) => {
+        const norm = normalizeItem(raw, this.readMyRating(deviceId, raw.skillKey || raw.code));
+        const prev = prevByKey[norm.skillKey];
+        if (prev && prev.versionOpen) {
+          Object.assign(norm, {
+            versionOpen: true,
+            versionsLoading: prev.versionsLoading,
+            versionsError: prev.versionsError,
+            versionErrorCode: prev.versionErrorCode,
+            versions: prev.versions,
+            versionCurrent: prev.versionCurrent,
+            versionCount: prev.versionCount,
+            versionUpdatedText: prev.versionUpdatedText,
+          });
+        }
+        return norm;
+      });
+      const categories = [{ name: '全部', count: catalog.length }].concat(
+        (res.categories || []).filter((c) => c && c.name && c.name !== '全部')
+      );
+      const relation = res.relation || '';
+      const canWrite = relation === 'owner' || relation === 'family';
+      let activeCategory = this.data.activeCategory || '全部';
+      if (!categories.some((c) => c.name === activeCategory)) activeCategory = '全部';
+      const installed = catalog.filter((it) => it.installed).length;
+      const enabled = catalog.filter((it) => it.installed && it.effectiveEnabled).length;
+      this._loadedDeviceId = Number(deviceId);
+      this.setData({
+        loading: false,
+        error: '',
+        deviceName: res.deviceName || (this.data.devices[this.data.deviceIndex] && this.data.devices[this.data.deviceIndex].name) || ('设备 ' + deviceId),
+        relation,
+        relationLabel: RELATION[relation] || relation || '未知',
+        canWrite,
+        readOnlyText: canWrite ? '' : ('当前为' + (RELATION[relation] || relation || '只读') + '权限（只读），仅主人或家人可安装、启停技能与评分。'),
+        catalog,
+        categories,
+        activeCategory,
+        stats: { total: catalog.length, installed, enabled },
+        actionError: silent ? this.data.actionError : '',
+      });
+      this.applyFilters();
+    } catch (e) {
+      const msg = (e && (e.message || e.error)) || '技能目录加载失败';
+      if (silent && (this.data.catalog || []).length) {
+        this.setData({ actionError: '目录刷新失败：' + msg, lastFailedAction: { action: 'reload' } });
+      } else {
+        this.setData({ loading: false, error: msg });
+      }
+    }
+  },
+  applyFilters() {
+    const kw = String(this.data.searchKeyword || '').trim().toLowerCase();
+    const cat = this.data.activeCategory || '全部';
+    const filtered = (this.data.catalog || []).filter((it) => {
+      if (cat !== '全部' && it.category !== cat) return false;
+      if (!kw) return true;
+      const hay = [it.name, it.skillKey, it.code, it.description, it.category, it.groupName].join(' ').toLowerCase();
+      return hay.indexOf(kw) >= 0;
+    });
+    this.setData({ filtered });
+  },
+  recomputeStats(catalog) {
+    const list = catalog || this.data.catalog || [];
+    this.setData({
+      stats: {
+        total: list.length,
+        installed: list.filter((it) => it.installed).length,
+        enabled: list.filter((it) => it.installed && it.effectiveEnabled).length,
+      },
+    });
+  },
+  pickDevice(e) {
+    const idx = Number(e.detail.value) || 0;
+    const d = this.data.devices[idx];
+    if (!d) return;
+    try { getApp().setDevice(d.id); } catch (err) { /* ignore */ }
+    this._versionSeq = {};
+    this._loadedDeviceId = 0;
+    this.setData({
+      deviceIndex: idx,
+      deviceId: d.id,
+      activeCategory: '全部',
+      searchKeyword: '',
+      actionError: '',
+      lastFailedAction: null,
+    });
+    this.loadCatalog();
+  },
+  onSearch(e) {
+    this.setData({ searchKeyword: e.detail.value || '' });
+    this.applyFilters();
+  },
+  clearSearch() {
+    this.setData({ searchKeyword: '' });
+    this.applyFilters();
+  },
+  pickCategory(e) {
+    const name = e.currentTarget.dataset.name || '全部';
+    this.setData({ activeCategory: name });
+    this.applyFilters();
+  },
+  clearFilters() {
+    this.setData({ activeCategory: '全部', searchKeyword: '' });
+    this.applyFilters();
+  },
+  retryLoad() { this.loadCatalog(); },
+  findItem(skillKey) {
+    return (this.data.catalog || []).find((it) => it.skillKey === skillKey) || null;
+  },
+  updateItem(skillKey, patch) {
+    const catalog = (this.data.catalog || []).map((it) => (it.skillKey === skillKey ? Object.assign({}, it, patch) : it));
+    this.setData({ catalog });
+    this.applyFilters();
+  },
+  versionErrorText(err) {
+    const status = Number(err && err.status) || 0;
+    const code = (err && (err.code || (err.data && err.data.code))) || '';
+    const msg = (err && (err.message || err.error)) || '版本历史加载失败';
+    let prefix = '';
+    if (status === 403) prefix = '无权限查看版本历史（403）：';
+    else if (status === 404) prefix = '技能不存在或已下架（404）：';
+    return prefix + msg + (code ? ' [' + code + ']' : '');
+  },
+  toggleVersions(e) {
+    const key = e.currentTarget.dataset.key;
+    const item = this.findItem(key);
+    if (!item) return;
+    if (item.versionOpen) {
+      const seqMap = this._versionSeq || {};
+      seqMap[key] = (seqMap[key] || 0) + 1;
+      this._versionSeq = seqMap;
+      this.setData({
+        catalog: (this.data.catalog || []).map((it) => (it.skillKey === key ? Object.assign({}, it, { versionOpen: false, versionsLoading: false }) : it)),
+      });
+      this.applyFilters();
+      return;
+    }
+    this.updateItem(key, { versionOpen: true });
+    this.loadVersions(key);
+  },
+  refreshVersions(e) {
+    const key = e.currentTarget.dataset.key;
+    if (!this.findItem(key)) return;
+    this.loadVersions(key);
+  },
+  retryVersions(e) {
+    const key = e.currentTarget.dataset.key;
+    if (!this.findItem(key)) return;
+    this.loadVersions(key);
+  },
+  async loadVersions(skillKey) {
+    const deviceId = this.data.deviceId;
+    const item = this.findItem(skillKey);
+    if (!deviceId || !item) return;
+    const seqMap = this._versionSeq || {};
+    const seq = (seqMap[skillKey] || 0) + 1;
+    seqMap[skillKey] = seq;
+    this._versionSeq = seqMap;
+    this.updateItem(skillKey, {
+      versionOpen: true,
+      versionsLoading: true,
+      versionsError: '',
+      versionErrorCode: '',
+      versions: [],
+      versionCurrent: null,
+      versionCount: 0,
+      versionUpdatedText: '',
+    });
+    try {
+      const res = await api.skillMarketVersions(deviceId, skillKey);
+      if (this.data.deviceId !== deviceId || (this._versionSeq || {})[skillKey] !== seq) return;
+      const current = normalizeCurrentVersion(res && res.current);
+      const rows = (Array.isArray(res && res.versions) ? res.versions : [])
+        .map((v, idx) => normalizeVersionRow(v, idx, current))
+        .filter(Boolean);
+      this.updateItem(skillKey, {
+        versionsLoading: false,
+        versionsError: '',
+        versionErrorCode: '',
+        versionCurrent: current,
+        versions: rows,
+        versionCount: rows.length,
+        versionUpdatedText: clockText(),
+      });
+    } catch (err) {
+      if (this.data.deviceId !== deviceId || (this._versionSeq || {})[skillKey] !== seq) return;
+      const code = (err && (err.code || (err.data && err.data.code))) || '';
+      this.updateItem(skillKey, {
+        versionsLoading: false,
+        versionsError: this.versionErrorText(err),
+        versionErrorCode: code || String((err && err.status) || ''),
+        versions: [],
+        versionCurrent: null,
+        versionCount: 0,
+        versionUpdatedText: '',
+      });
+    }
+  },
+  onAction(e) {
+    const key = e.currentTarget.dataset.key;
+    const action = e.currentTarget.dataset.action;
+    const item = this.findItem(key);
+    if (!item || !action) return;
+    if (!this.data.canWrite) {
+      this.setData({ actionError: '当前为只读权限，仅主人或家人可管理技能。', lastFailedAction: null });
+      return;
+    }
+    if (this.data.actionBusyKey) return;
+    if (action === 'uninstall') {
+      wx.showModal({
+        title: '卸载技能',
+        content: '卸载「' + item.name + '」后本设备不再提供该技能，可稍后重新安装。',
+        confirmText: '卸载',
+        confirmColor: '#a8423a',
+        success: (r) => { if (r.confirm) this.doAction(item, action); },
+      });
+      return;
+    }
+    this.doAction(item, action);
+  },
+  async doAction(item, action) {
+    const deviceId = this.data.deviceId;
+    if (!deviceId || this.data.actionBusyKey) return;
+    this.setData({ actionBusyKey: item.skillKey, actionError: '', lastFailedAction: null });
+    try {
+      const res = await api.skillMarketAction(deviceId, item.skillKey, action);
+      if (res && res.ok === false) throw { message: res.error || '操作失败', code: res.code || '' };
+      if (res && res.state) {
+        const patched = normalizeItem(Object.assign({}, item, {
+          installed: !!res.state.installed,
+          deviceEnabled: !!res.state.deviceEnabled,
+          enabled: !!res.state.enabled,
+          effectiveEnabled: !!res.state.effectiveEnabled,
+          globalEnabled: res.state.globalEnabled !== undefined ? !!res.state.globalEnabled : item.globalEnabled,
+        }), this.readMyRating(deviceId, item.skillKey));
+        const catalog = (this.data.catalog || []).map((it) => (it.skillKey === item.skillKey ? patched : it));
+        this.setData({ catalog, actionBusyKey: '' });
+        this.applyFilters();
+        this.recomputeStats(catalog);
+      } else {
+        this.setData({ actionBusyKey: '' });
+      }
+      wx.showToast({ title: res && res.changed === false ? '状态未变化' : (ACTION_LABEL[action] || '已执行'), icon: 'success' });
+      await this.loadCatalog(true);
+    } catch (err) {
+      const code = (err && (err.code || (err.data && err.data.code))) || '';
+      const msg = (err && (err.message || err.error)) || '操作失败';
+      this.setData({
+        actionBusyKey: '',
+        actionError: msg + (code ? ' [' + code + ']' : ''),
+        lastFailedAction: { skillKey: item.skillKey, action },
+      });
+      util.toastError({ message: msg });
+    }
+  },
+  retryLastAction() {
+    const last = this.data.lastFailedAction;
+    if (!last) return;
+    if (last.action === 'reload' || !last.skillKey) {
+      this.setData({ actionError: '', lastFailedAction: null });
+      this.loadCatalog(true);
+      return;
+    }
+    const item = this.findItem(last.skillKey);
+    if (!item) {
+      this.setData({ actionError: '原技能已不在目录中，请刷新目录', lastFailedAction: { action: 'reload' } });
+      return;
+    }
+    if (last.action === 'rating') {
+      this.submitRatingForKey(item.skillKey);
+      return;
+    }
+    this.doAction(item, last.action);
+  },
+  refreshCatalog() {
+    this.setData({ actionError: '', lastFailedAction: null });
+    this.loadCatalog(true);
+  },
+  dismissError() {
+    this.setData({ actionError: '', lastFailedAction: null });
+  },
+  setStars(e) {
+    const key = e.currentTarget.dataset.key;
+    const star = Number(e.currentTarget.dataset.star) || 0;
+    const item = this.findItem(key);
+    if (!item || !this.data.canWrite || !item.installed) return;
+    this.updateItem(key, { draftStars: star });
+  },
+  onComment(e) {
+    const key = e.currentTarget.dataset.key;
+    this.updateItem(key, { draftComment: e.detail.value || '' });
+  },
+  submitRating(e) {
+    const key = e.currentTarget.dataset.key;
+    this.submitRatingForKey(key);
+  },
+  async submitRatingForKey(skillKey) {
+    const item = this.findItem(skillKey);
+    const deviceId = this.data.deviceId;
+    if (!item || !deviceId || this.data.ratingBusyKey) return;
+    if (!this.data.canWrite) {
+      this.setData({ actionError: '当前为只读权限，仅主人或家人可评分。', lastFailedAction: null });
+      return;
+    }
+    if (!item.installed) {
+      this.setData({ actionError: '请先安装技能后再评分。', lastFailedAction: null });
+      return;
+    }
+    const stars = Number(item.draftStars) || 0;
+    if (!(stars >= 1 && stars <= 5)) {
+      this.setData({ actionError: '请选择 1–5 星评分。', lastFailedAction: null });
+      util.toastError({ message: '请选择 1–5 星评分' });
+      return;
+    }
+    const comment = String(item.draftComment || '').trim();
+    if (comment.length > 500) {
+      this.setData({ actionError: '评论最多 500 字。', lastFailedAction: null });
+      util.toastError({ message: '评论最多 500 字' });
+      return;
+    }
+    this.setData({ ratingBusyKey: skillKey, actionError: '', lastFailedAction: null });
+    try {
+      const res = await api.rateSkill(deviceId, skillKey, stars, comment);
+      if (res && res.ok === false) throw { message: res.error || '评分失败', code: res.code || '' };
+      const rating = (res && res.rating) || {};
+      const aggregate = (res && res.aggregate) || {};
+      const deviceAgg = (res && res.deviceAggregate) || {};
+      const mine = {
+        rating: Number(rating.rating) || stars,
+        comment: rating.comment !== undefined ? (rating.comment || '') : comment,
+        updatedAt: Number(rating.updatedAt) || Date.now(),
+      };
+      this.saveMyRating(deviceId, skillKey, mine);
+      const normalizedAgg = { average: aggregate.average === undefined ? null : aggregate.average, count: Number(aggregate.count) || 0 };
+      const normalizedDev = { average: deviceAgg.average === undefined ? null : deviceAgg.average, count: Number(deviceAgg.count) || 0 };
+      this.updateItem(skillKey, {
+        rating: normalizedAgg,
+        deviceRating: normalizedDev,
+        myRating: mine,
+        draftStars: mine.rating,
+        draftComment: mine.comment,
+        ratingCount: normalizedAgg.count,
+        ratingAverage: normalizedAgg.count ? normalizedAgg.average : null,
+        ratingText: normalizedAgg.count ? (normalizedAgg.average + ' 分 · ' + normalizedAgg.count + ' 人') : '暂无评分',
+        deviceRatingCount: normalizedDev.count,
+        deviceRatingAverage: normalizedDev.count ? normalizedDev.average : null,
+        deviceRatingText: normalizedDev.count ? (normalizedDev.average + ' 分 · ' + normalizedDev.count + ' 人') : '本设备暂无评分',
+      });
+      wx.showToast({ title: rating.updated ? '评分已更新' : '评分已提交', icon: 'success' });
+      this.setData({ ratingBusyKey: '' });
+      await this.loadCatalog(true);
+    } catch (err) {
+      const code = (err && (err.code || (err.data && err.data.code))) || '';
+      const msg = (err && (err.message || err.error)) || '评分失败';
+      this.setData({
+        ratingBusyKey: '',
+        actionError: msg + (code ? ' [' + code + ']' : ''),
+        lastFailedAction: { skillKey, action: 'rating' },
+      });
+      util.toastError({ message: msg });
+    }
+  },
+});
+
+});
 
 __page("pages/home/index",{
 cfg:{"navigationBarTitleText":"云班长","enablePullDownRefresh":true,"usingComponents":{}},
-css:".hero-status {\r\n  margin-top: calc(var(--rpx) * 22);\r\n  padding-top: calc(var(--rpx) * 18);\r\n  border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\r\n  font-size: calc(var(--rpx) * 22);\r\n  color: #a9bdb3;\r\n}\r\n.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\r\n.mini-foot {\r\n  margin-top: calc(var(--rpx) * 14);\r\n  padding-top: calc(var(--rpx) * 12);\r\n  border-top: calc(var(--rpx) * 1) solid #edf0ea;\r\n  font-size: calc(var(--rpx) * 21);\r\n  color: #2f6b57;\r\n  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\r\n}\r\n.stat { text-align: center; padding: calc(var(--rpx) * 12) 0; background: #f7f5ee; border-radius: calc(var(--rpx) * 16); }\r\n.stat-value { font-size: calc(var(--rpx) * 32); font-weight: 700; color: #24483c; }\r\n.stat-label { font-size: calc(var(--rpx) * 21); color: #6b7a73; margin-top: calc(var(--rpx) * 2); }\r\n\r\n.staff-badge {\r\n  width: calc(var(--rpx) * 84); height: calc(var(--rpx) * 84); border-radius: calc(var(--rpx) * 24); flex: 0 0 calc(var(--rpx) * 84);\r\n  background: rgba(255, 255, 255, 0.12); border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.16);\r\n  display: flex; align-items: center; justify-content: center;\r\n}\r\n.staff-stats {\r\n  display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(var(--rpx) * 10);\r\n  margin-top: calc(var(--rpx) * 24); padding-top: calc(var(--rpx) * 20); border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\r\n}\r\n.staff-stat { text-align: center; }\r\n.staff-value { font-size: calc(var(--rpx) * 30); font-weight: 700; color: #f0d9b5; }\r\n.staff-label { font-size: calc(var(--rpx) * 19); color: #a9bdb3; margin-top: calc(var(--rpx) * 2); }\r\n.small-empty { padding: calc(var(--rpx) * 30) calc(var(--rpx) * 20); }\r\n.quick-card { padding: calc(var(--rpx) * 24) calc(var(--rpx) * 22); }\r\n.quick-line { display: flex; align-items: center; gap: calc(var(--rpx) * 12); }\r\n.quick-title { font-size: calc(var(--rpx) * 26); font-weight: 650; color: #24483c; }\r\n.quick-sub { font-size: calc(var(--rpx) * 21); color: #6b7a73; margin-top: calc(var(--rpx) * 8); }\r\n\r\n.care-card {\r\n  background: linear-gradient(180deg, #ffffff 0%, #fbf7ee 100%);\r\n  border: calc(var(--rpx) * 1) solid rgba(168, 115, 47, 0.18);\r\n  border-radius: calc(var(--rpx) * 26); padding: calc(var(--rpx) * 28);\r\n  box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 6) rgba(18, 36, 31, 0.03), 0 calc(var(--rpx) * 16) calc(var(--rpx) * 36) rgba(18, 36, 31, 0.05);\r\n}\r\n.care-date { font-size: calc(var(--rpx) * 21); color: #8a5f27; letter-spacing: calc(var(--rpx) * 1); }\r\n.care-title { font-size: calc(var(--rpx) * 36); font-weight: 700; margin-top: calc(var(--rpx) * 6); color: #1b3129; }\r\n.care-sub { font-size: calc(var(--rpx) * 23); color: #6b7a73; margin-top: calc(var(--rpx) * 4); }\r\n.care-icon {\r\n  width: calc(var(--rpx) * 96); height: calc(var(--rpx) * 96); border-radius: calc(var(--rpx) * 28); flex: 0 0 calc(var(--rpx) * 96);\r\n  background: #f5ead8; display: flex; align-items: center; justify-content: center;\r\n}\r\n.care-row { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 22); }\r\n.care-mini { background: rgba(255, 255, 255, 0.75); border: calc(var(--rpx) * 1) solid #efe8d8; border-radius: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 16); }\r\n.care-mini-label { font-size: calc(var(--rpx) * 19); color: #8a5f27; }\r\n.care-mini-value { font-size: calc(var(--rpx) * 24); font-weight: 600; color: #24483c; margin-top: calc(var(--rpx) * 4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\r\n.care-mini-sub { font-size: calc(var(--rpx) * 19); color: #98a39d; margin-top: calc(var(--rpx) * 2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\r\n\r\n.service {\r\n  background: #ffffff; border-radius: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 18) calc(var(--rpx) * 8);\r\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06); text-align: center;\r\n  box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.03);\r\n}\r\n.service-icon {\r\n  width: calc(var(--rpx) * 60); height: calc(var(--rpx) * 60); border-radius: calc(var(--rpx) * 18); margin: 0 auto calc(var(--rpx) * 8);\r\n  background: #e3efe9; display: flex; align-items: center; justify-content: center;\r\n}\r\n.service-label { font-size: calc(var(--rpx) * 23); font-weight: 600; color: #24483c; }\r\n.service-desc { font-size: calc(var(--rpx) * 18); color: #98a39d; margin-top: calc(var(--rpx) * 2); }\r\n\r\n.rec-scroll { white-space: nowrap; }\r\n.rec-card {\r\n  display: inline-block; width: calc(var(--rpx) * 214); margin-right: calc(var(--rpx) * 14); vertical-align: top;\r\n  background: #ffffff; border-radius: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 14);\r\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06); box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.03);\r\n}\r\n.rec-cover {\r\n  height: calc(var(--rpx) * 132); border-radius: calc(var(--rpx) * 16); display: flex; align-items: center; justify-content: center;\r\n}\r\n.cover-jade { background: linear-gradient(150deg, #2f6b57, #12241f); }\r\n.cover-copper { background: linear-gradient(150deg, #c69350, #7a5322); }\r\n.cover-ink { background: linear-gradient(150deg, #2c4a40, #101f1a); }\r\n.cover-sand { background: linear-gradient(150deg, #d9c9a6, #a8732f); }\r\n.rec-name { font-size: calc(var(--rpx) * 23); font-weight: 600; color: #24483c; margin-top: calc(var(--rpx) * 10); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\r\n.rec-meta { font-size: calc(var(--rpx) * 19); color: #98a39d; margin-top: calc(var(--rpx) * 2); }\r\n\r\n.health-grid { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--rpx) * 14); }\r\n.health-item { background: #f8f5ee; border-radius: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 18); }\r\n.health-label { font-size: calc(var(--rpx) * 19); color: #8a9a92; margin-top: calc(var(--rpx) * 8); }\r\n.health-value { font-size: calc(var(--rpx) * 23); font-weight: 600; color: #24483c; margin-top: calc(var(--rpx) * 2); }\r\n.last-answer {\r\n  font-size: calc(var(--rpx) * 23); color: #4d5d55; line-height: 1.6; margin-top: calc(var(--rpx) * 8);\r\n  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;\r\n}\r\n.ticket-entry { padding: calc(var(--rpx) * 22) calc(var(--rpx) * 24); }\r\n.ticket-entry-icon { width: calc(var(--rpx) * 72); height: calc(var(--rpx) * 72); border-radius: calc(var(--rpx) * 20); background: #e3efe9; display: flex; align-items: center; justify-content: center; flex: 0 0 calc(var(--rpx) * 72); }\r\n.market-home-icon { background: linear-gradient(150deg, #c69350, #a8732f); }\r\n.care-manage { text-align: center; font-size: calc(var(--rpx) * 21); color: #2f6b57; margin-top: calc(var(--rpx) * 10); }\r\n",
-render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["云"]),null),__h("view",{class:"empty-title"},__fl(["正在读取…"]),null)]),null)]),null) : ((__x[1](__d,{})) ? __fl([__h("view",{class:"hero staff-hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"hero-sub"},__fl([(__s(__x[23](__d,{})) + " · " + __s(__x[24](__d,{})))]),null),__h("view",{class:"hero-title mt-8"},__fl([(__s(__x[62](__d,{})))]),null),__h("view",{class:"hero-meta mt-8"},__fl([(__s(__x[60](__d,{})) + " · 服务站员工")]),null)]),null),__h("view",{class:"staff-badge"},__fl([__h("image",{class:"ico-md",src:"assets/icons/building-2-white.png"},__fl([]),null)]),null)]),null),__fl([((__x[63](__d,{})) ? __h("view",{class:"staff-stats"},__fl([__h("view",{class:"staff-stat"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[64](__d,{})) + "/" + __s(__x[65](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["在线设备"]),null)]),null),__h("view",{class:"staff-stat"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[66](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["待处理告警"]),null)]),null),__h("view",{class:"staff-stat"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[67](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["转人工"]),null)]),null),__h("view",{class:"staff-stat"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[68](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["今日对话"]),null)]),null)]),null) : null)])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["今日节目单"]),null),__h("view",{class:"section-more","onTap":"goStaff"},__fl(["全部"]),null)]),null),__fl([((__x[69](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[70](__d,{}),function(item,index,__s6){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[71](__d,__s6)) + " · " + __s(__x[72](__d,__s6)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[73](__d,__s6)) + " · " + __s(__x[74](__d,__s6)))]),null)]),null),__h("view",{class:"tag " + __s(__x[75](__d,__s6))},__fl([(__s(__x[76](__d,__s6)))]),null)]),String(item["id"]));},function(item,index,__s6){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["今天还没有排期"]),null),__h("view",{class:"empty-sub"},__fl(["在后台节目库新增定时节目单"]),null)]),null)]),null))])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["本站设备"]),null),__h("view",{class:"section-more","onTap":"goStaff"},__fl(["管理"]),null)]),null),__fl([((__x[77](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[78](__d,{}),function(item,index,__s7){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/" + __s(__x[79](__d,__s7)) + "-" + __s(__x[80](__d,__s7)) + ".png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[19](__d,__s7)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[81](__d,__s7)) + " · " + __s(__x[82](__d,__s7)) + " · " + __s(__x[83](__d,__s7)))]),null)]),null),__h("view",{class:"tag tag-jade","data-id":__x[18](__d,__s7),"onTap":"selectDevice"},__fl(["控制"]),null)]),String(item["id"]));},function(item,index,__s7){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["本站还没有设备"]),null)]),null)]),null))])]),null),__h("view",{class:"section grid-3"},__fl([__h("view",{class:"card quick-card","onTap":"goStaff"},__fl([__h("view",{class:"quick-line"},__fl([__h("image",{class:"ico-md",src:"assets/icons/ticket-jade.png"},__fl([]),null),__h("view",{class:"quick-title"},__fl(["发码 / 访客"]),null)]),null),__h("view",{class:"quick-sub"},__fl(["主人、家人、访客"]),null)]),null),__h("view",{class:"card quick-card","onTap":"goStaff"},__fl([__h("view",{class:"quick-line"},__fl([__h("image",{class:"ico-md",src:"assets/icons/alert-triangle-copper.png"},__fl([]),null),__h("view",{class:"quick-title"},__fl(["告警 / 工单"]),null)]),null),__h("view",{class:"quick-sub"},__fl([(__s(__x[84](__d,{})) + " 条待处理")]),null)]),null),__h("view",{class:"card quick-card","onTap":"goStaff"},__fl([__h("view",{class:"quick-line"},__fl([__h("image",{class:"ico-md",src:"assets/icons/users-jade.png"},__fl([]),null),__h("view",{class:"quick-title"},__fl(["排队叫号"]),null)]),null),__h("view",{class:"quick-sub"},__fl([(__s(__x[85](__d,{})) + " 人等待")]),null)]),null)]),null),__h("view",{class:"footer-note"},__fl([("服务站工作台 · " + __s(__x[60](__d,{})))]),null)]) : ((__x[2](__d,{})) ? __fl([__h("view",{class:"hero"},__fl([__h("view",{class:"hero-sub"},__fl([(__s(__x[23](__d,{})) + " · " + __s(__x[24](__d,{})))]),null),__h("view",{class:"hero-title mt-8"},__fl([("欢迎，" + __s(__x[60](__d,{})))]),null),__h("view",{class:"hero-meta mt-8"},__fl([(__s(__x[61](__d,{})))]),null)]),null),__h("view",{class:"card mt-24"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-xl",src:"assets/icons/plus-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有绑定机器人"]),null),__h("view",{class:"empty-sub"},__fl(["向服务站索取 6 位绑定码，或由员工在小程序内生成"]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"goBind"},__fl(["输入绑定码"]),null),__fl([((__x[56](__d,{})) ? __h("button",{class:"btn btn-ghost btn-block mt-16","onTap":"goStaff"},__fl(["进入服务站工作台"]),null) : null)])]),null)]) : __fl([__h("view",{class:"hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8"},__fl([__h("view",{class:"dot " + __s(__x[3](__d,{}))},__fl([]),null),__h("text",{class:"hero-meta"},__fl([(__s(__x[4](__d,{})))]),null),__h("text",{class:"tag tag-muted"},__fl([(__s(__x[5](__d,{})))]),null)]),null),__h("view",{class:"hero-title mt-12"},__fl([(__s(__x[6](__d,{})))]),null),__h("view",{class:"hero-sub"},__fl([(__s(__x[7](__d,{})) + " · " + __s(__x[8](__d,{})))]),null),__h("view",{class:"hero-meta mt-8"},__fl([(__s(__x[9](__d,{})) + " · " + __s(__x[10](__d,{})))]),null)]),null),__h("view",{class:"battery",style:"--deg: " + __s(__x[11](__d,{})) + "deg"},__fl([__h("view",{class:"battery-inner"},__fl([__h("view",{class:"battery-value"},__fl([(__s(__x[12](__d,{})))]),null),__h("view",{class:"battery-label"},__fl([(__s(__x[13](__d,{})))]),null)]),null)]),null)]),null),__fl([((__x[14](__d,{})) ? __h("view",{class:"hero-status"},__fl([(__s(__x[14](__d,{})))]),null) : null)])]),null),__fl([((__x[15](__d,{})) ? __h("scroll-view",{class:"chip-scroll mt-20",scrollX:true},__fl([__each(__x[16](__d,{}),function(item,index,__s1){return __h("view",{class:"chip " + __s(__x[17](__d,__s1)),"data-id":__x[18](__d,__s1),"onTap":"selectDevice"},__fl([(__s(__x[19](__d,__s1)))]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null) : null)]),__fl([((__x[20](__d,{})) ? __h("view",{class:"banner danger mt-20"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"bold"},__fl([(__s(__x[21](__d,{})))]),null),__h("view",{class:"tiny mt-8"},__fl([(__s(__x[22](__d,{})) + " · 需要关注")]),null)]),null),__h("view",{class:"tag tag-danger","onTap":"dismissAlert"},__fl(["知道了"]),null)]),null) : null)]),__h("view",{class:"care-card mt-24"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"care-date"},__fl([(__s(__x[23](__d,{})) + " · " + __s(__x[24](__d,{})))]),null),__h("view",{class:"care-title"},__fl([(__s(__x[25](__d,{})))]),null),__h("view",{class:"care-sub"},__fl([(__s(__x[26](__d,{})))]),null)]),null),__h("view",{class:"care-icon"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/" + __s(__x[27](__d,{})) + "-jade.png"},__fl([]),null)]),null)]),null),__h("view",{class:"care-row"},__fl([__h("view",{class:"care-mini"},__fl([__h("view",{class:"care-mini-label"},__fl(["下一个提醒"]),null),__h("view",{class:"care-mini-value"},__fl([(__s(__x[28](__d,{})))]),null),__h("view",{class:"care-mini-sub"},__fl([(__s(__x[29](__d,{})))]),null)]),null),__h("view",{class:"care-mini"},__fl([__h("view",{class:"care-mini-label"},__fl(["最近对话"]),null),__h("view",{class:"care-mini-value"},__fl([(__s(__x[30](__d,{})))]),null),__h("view",{class:"care-mini-sub"},__fl([(__s(__x[31](__d,{})))]),null)]),null)]),null),__fl([((__x[32](__d,{})) ? __h("button",{class:"btn btn-primary btn-block mt-16","onTap":"startRitual"},__fl([("开始" + __s(__x[25](__d,{})))]),null) : null)]),__fl([((__x[32](__d,{})) ? __h("view",{class:"care-manage","onTap":"goRituals"},__fl(["管理每日仪式 ›"]),null) : null)]),__fl([((__x[33](__d,{})) ? __h("view",{class:"tiny muted mt-12"},__fl(["访客可使用对话与节目预览；动作与仪式需主人授权。"]),null) : null)]),__fl([((__x[34](__d,{})) ? __h("view",{class:"tiny muted mt-8"},__fl([(__s(__x[35](__d,{})))]),null) : null)])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["直接办事"]),null),__h("view",{class:"section-more","onTap":"goChat"},__fl(["问云班长"]),null)]),null),__h("view",{class:"grid-4"},__fl([__each(__x[36](__d,{}),function(item,index,__s2){return __h("view",{class:"service","data-key":__x[37](__d,__s2),"onTap":"openService"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/" + __s(__x[38](__d,__s2)) + "-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl([(__s(__x[39](__d,__s2)))]),null),__h("view",{class:"service-desc"},__fl([(__s(__x[40](__d,__s2)))]),null)]),String(item["key"]));},function(item,index,__s2){return String(item["key"]);},{},"item","index")]),null)]),null),__h("view",{class:"card ticket-entry mt-16","onTap":"goTicket"},__fl([__h("view",{class:"row gap-16"},__fl([__h("view",{class:"ticket-entry-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/ticket-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"card-title"},__fl(["现场取号"]),null),__h("view",{class:"card-sub"},__fl(["政策、优待证、就业业务排队与叫号"]),null)]),null),__h("view",{class:"tag tag-copper"},__fl(["去取号"]),null)]),null)]),null),__h("view",{class:"card ticket-entry mt-16","onTap":"goAppointment"},__fl([__h("view",{class:"row gap-16"},__fl([__h("view",{class:"ticket-entry-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"card-title"},__fl(["预约服务"]),null),__h("view",{class:"card-sub"},__fl(["提前选日期和时段，到站签到少排队"]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["去预约"]),null)]),null)]),null),__h("view",{class:"card ticket-entry mt-16","onTap":"goMarket"},__fl([__h("view",{class:"row gap-16"},__fl([__h("view",{class:"ticket-entry-icon market-home-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/gift-white.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"card-title"},__fl(["内容市场"]),null),__h("view",{class:"card-sub"},__fl(["授权节目与音频，领取后在表演页使用"]),null)]),null),__h("view",{class:"tag tag-copper"},__fl(["去看看"]),null)]),null)]),null),__fl([((__x[32](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["快捷动作"]),null),__h("view",{class:"section-more","onTap":"goControl"},__fl(["全部控制"]),null)]),null),__h("view",{class:"grid-4"},__fl([__each(__x[41](__d,{}),function(item,index,__s3){return __h("view",{class:"quick","data-key":__x[37](__d,__s3),"onTap":"runQuick"},__fl([__h("view",{class:"quick-glyph " + __s(__x[42](__d,__s3))},__fl([__h("image",{class:"ico ico-md",src:"assets/icons/" + __s(__x[38](__d,__s3)) + "-white.png"},__fl([]),null)]),null),__h("view",{class:"quick-label"},__fl([(__s(__x[39](__d,__s3)))]),null)]),String(item["key"]));},function(item,index,__s3){return String(item["key"]);},{},"item","index")]),null)]),null) : null)]),__fl([((__x[33](__d,{})) ? __h("view",{class:"card mt-24"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"card-title"},__fl(["访客模式"]),null),__h("view",{class:"card-sub"},__fl(["可使用对话、节目预览；动作控制需主人授权"]),null)]),null),__h("view",{class:"tag tag-copper"},__fl([(__s(__x[43](__d,{})))]),null)]),null),__h("view",{class:"row gap-12 mt-16"},__fl([__h("button",{class:"btn btn-primary btn-sm flex1","onTap":"goChat"},__fl(["去对话"]),null),__h("button",{class:"btn btn-ghost btn-sm flex1","onTap":"goShows"},__fl(["看节目"]),null)]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["推荐节目"]),null),__h("view",{class:"section-more","onTap":"goShows"},__fl(["节目库"]),null)]),null),__h("scroll-view",{scrollX:true,class:"rec-scroll"},__fl([__each(__x[44](__d,{}),function(item,index,__s4){return __h("view",{class:"rec-card","data-item":__x[45](__d,__s4),"onTap":"openRecommended"},__fl([__h("view",{class:"rec-cover cover-" + __s(__x[46](__d,__s4))},__fl([__h("image",{class:"ico-lg",src:"assets/icons/" + __s(__x[38](__d,__s4)) + "-white.png"},__fl([]),null)]),null),__h("view",{class:"rec-name"},__fl([(__s(__x[19](__d,__s4)))]),null),__h("view",{class:"rec-meta"},__fl([(__s(__x[47](__d,__s4)) + " · " + __s(__x[48](__d,__s4)))]),null)]),String(item["id"]));},function(item,index,__s4){return String(item["id"]);},{},"item","index")]),null)]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"card-title"},__fl(["家人共同照护"]),null),__h("view",{class:"card-sub"},__fl([(__s(__x[49](__d,{})) + __s(__x[50](__d,{})))]),null)]),null),__fl([((__x[51](__d,{})) ? __h("view",{class:"tag tag-jade","onTap":"goMembers"},__fl(["管理"]),null) : null)])]),null),__fl([((__x[32](__d,{})) ? __h("view",{class:"row gap-12 mt-16"},__fl([__h("button",{class:"btn btn-primary btn-sm flex1","onTap":"goMessages"},__fl(["写一句留言"]),null),__h("button",{class:"btn btn-ghost btn-sm flex1","onTap":"goRituals"},__fl(["每日仪式"]),null)]),null) : null)])]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["设备健康"]),null),__h("view",{class:"section-more","onTap":"goControl"},__fl(["控制"]),null)]),null),__h("view",{class:"health-grid"},__fl([__each(__x[52](__d,{}),function(item,index,__s5){return __h("view",{class:"health-item"},__fl([__h("image",{class:"ico-md",src:"assets/icons/" + __s(__x[38](__d,__s5)) + "-" + __s(__x[42](__d,__s5)) + ".png"},__fl([]),null),__h("view",{class:"health-label"},__fl([(__s(__x[39](__d,__s5)))]),null),__h("view",{class:"health-value"},__fl([(__s(__x[53](__d,__s5)))]),null)]),String(item["label"]));},function(item,index,__s5){return String(item["label"]);},{},"item","index")]),null)]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"list-item","onTap":"goReminders"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/clock-3-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["提醒事项"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[54](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__fl([((__x[32](__d,{})) ? __h("view",{class:"list-item","onTap":"goFaces"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/scan-face-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["人脸记忆"]),null),__h("view",{class:"list-sub"},__fl(["让云班长认识家人，主动问候"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[51](__d,{})) ? __h("view",{class:"list-item","onTap":"goMembers"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/users-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["家人与访客"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[55](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[56](__d,{})) ? __h("view",{class:"list-item","onTap":"goStaff"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/building-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["服务站工作台"]),null),__h("view",{class:"list-sub"},__fl(["本站设备、告警、节目单"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__h("view",{class:"list-item","onTap":"goBind"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/plus-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["绑定新设备"]),null),__h("view",{class:"list-sub"},__fl(["输入 6 位绑定码"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__h("view",{class:"section card","onTap":"goChat"},__fl([__h("view",{class:"card-title"},__fl(["最近对话"]),null),__fl([((__x[57](__d,{})) ? __h("view",{class:"card-sub"},__fl([(__s(__x[58](__d,{})))]),null) : null)]),__fl([((__x[57](__d,{})) ? __h("view",{class:"last-answer"},__fl([(__s(__x[59](__d,{})))]),null) : __h("view",{class:"card-sub"},__fl(["还没有对话，问我政策、办事或陪您聊聊"]),null))])]),null),__h("view",{class:"footer-note"},__fl([("云班长 · " + __s(__x[60](__d,{})) + " · " + __s(__x[23](__d,{})))]),null)]))))]),__fl([((__x[86](__d,{})) ? __h("view",{class:"loading-mask"},__fl([__h("view",{class:"loading-card"},__fl([(__s(__x[86](__d,{})) + "…")]),null)]),null) : null)])]),null)]);},
-x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (mode === 'staff');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!current);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? 'dot-on' : 'dot-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? (current.companionOnline ? '伴侣在线' : '在线') : '离线');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relationText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.persona ? current.persona.name : '未配置角色');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.scene ? current.scene.name : '未配置场景');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.firmware || '固件未知');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.sn);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (degree);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.battery === null ? '—' : current.battery + '%');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.charging ? '充电中' : '电量');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices.length > 1);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id === current.id ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (alert);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (alert.message);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (alert.deviceName || current.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (dateText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (greeting);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ritual.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ritual.sub);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ritual.icon);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextReminder ? nextReminder.text : '还没有提醒');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextReminder ? nextReminder.timeText : '可以让我提醒您');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastTurn ? lastTurn.user : '还没有对话');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastTurn ? lastTurn.assistant : '问我政策、办事或陪您聊聊');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (mode !== 'visitor');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (mode === 'visitor');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (mode !== 'visitor' && !ritualEligible);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ritualReason);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (services);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.key);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.icon);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.label);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.desc);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (quick);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.tone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (expiresText ? '至 ' + expiresText : '临时');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (recommended);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.cover);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.durationText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.eligible ? '可开演' : '需充电');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (memberCount ? memberCount + ' 位成员' : '还没有家人加入');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (memberNames ? ' · ' + memberNames : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (mode === 'owner');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (health);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.value);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextReminder ? nextReminder.timeText : '吃药、活动、家人联络');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (memberCount ? memberCount + ' 位成员' : '生成邀请码、临时访客');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (isStaff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastTurn);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastTurn.user);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastTurn.assistant);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (user.nickname);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (user.roleLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff && staff.org ? staff.org.name : '服务站工作台');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.stats.online);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.devices.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.stats.openAlerts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.stats.pendingHandoffs);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.stats.todayTurns);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (schedules.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (schedules);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeOfDay);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.programName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusText || '待执行');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.lastStatus === 'blocked' ? 'tag-danger' : 'tag-jade');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.lastStatus === 'blocked' ? '未开演' : '排期');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff && staff.devices.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.devices);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.online ? 'cpu' : 'wifi-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.online ? 'jade' : 'muted');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.online ? '在线' : '离线');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.battery === null ? '电量未知' : item.battery + '%');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.persona ? item.persona.name : '未配置角色');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff ? staff.stats.openAlerts : 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff && staff.service ? staff.service.tickets.waiting : 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (busy);}}}catch(err){return '';}}]
+css:".hero-status {\r\n  margin-top: calc(var(--rpx) * 22);\r\n  padding-top: calc(var(--rpx) * 18);\r\n  border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\r\n  font-size: calc(var(--rpx) * 22);\r\n  color: #a9bdb3;\r\n}\r\n.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\r\n.mini-foot {\r\n  margin-top: calc(var(--rpx) * 14);\r\n  padding-top: calc(var(--rpx) * 12);\r\n  border-top: calc(var(--rpx) * 1) solid #edf0ea;\r\n  font-size: calc(var(--rpx) * 21);\r\n  color: #2f6b57;\r\n  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\r\n}\r\n.stat { text-align: center; padding: calc(var(--rpx) * 12) 0; background: #f7f5ee; border-radius: calc(var(--rpx) * 16); }\r\n.stat-value { font-size: calc(var(--rpx) * 32); font-weight: 700; color: #24483c; }\r\n.stat-label { font-size: calc(var(--rpx) * 21); color: #6b7a73; margin-top: calc(var(--rpx) * 2); }\r\n\r\n.staff-badge {\r\n  width: calc(var(--rpx) * 84); height: calc(var(--rpx) * 84); border-radius: calc(var(--rpx) * 24); flex: 0 0 calc(var(--rpx) * 84);\r\n  background: rgba(255, 255, 255, 0.12); border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.16);\r\n  display: flex; align-items: center; justify-content: center;\r\n}\r\n.staff-stats {\r\n  display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(var(--rpx) * 10);\r\n  margin-top: calc(var(--rpx) * 24); padding-top: calc(var(--rpx) * 20); border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\r\n}\r\n.staff-stat { text-align: center; }\r\n.staff-value { font-size: calc(var(--rpx) * 30); font-weight: 700; color: #f0d9b5; }\r\n.staff-label { font-size: calc(var(--rpx) * 19); color: #a9bdb3; margin-top: calc(var(--rpx) * 2); }\r\n.small-empty { padding: calc(var(--rpx) * 30) calc(var(--rpx) * 20); }\r\n.quick-card { padding: calc(var(--rpx) * 24) calc(var(--rpx) * 22); }\r\n.quick-line { display: flex; align-items: center; gap: calc(var(--rpx) * 12); }\r\n.quick-title { font-size: calc(var(--rpx) * 26); font-weight: 650; color: #24483c; }\r\n.quick-sub { font-size: calc(var(--rpx) * 21); color: #6b7a73; margin-top: calc(var(--rpx) * 8); }\r\n\r\n.care-card {\r\n  background: linear-gradient(180deg, #ffffff 0%, #fbf7ee 100%);\r\n  border: calc(var(--rpx) * 1) solid rgba(168, 115, 47, 0.18);\r\n  border-radius: calc(var(--rpx) * 26); padding: calc(var(--rpx) * 28);\r\n  box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 6) rgba(18, 36, 31, 0.03), 0 calc(var(--rpx) * 16) calc(var(--rpx) * 36) rgba(18, 36, 31, 0.05);\r\n}\r\n.care-date { font-size: calc(var(--rpx) * 21); color: #8a5f27; letter-spacing: calc(var(--rpx) * 1); }\r\n.care-title { font-size: calc(var(--rpx) * 36); font-weight: 700; margin-top: calc(var(--rpx) * 6); color: #1b3129; }\r\n.care-sub { font-size: calc(var(--rpx) * 23); color: #6b7a73; margin-top: calc(var(--rpx) * 4); }\r\n.care-icon {\r\n  width: calc(var(--rpx) * 96); height: calc(var(--rpx) * 96); border-radius: calc(var(--rpx) * 28); flex: 0 0 calc(var(--rpx) * 96);\r\n  background: #f5ead8; display: flex; align-items: center; justify-content: center;\r\n}\r\n.care-row { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 22); }\r\n.care-mini { background: rgba(255, 255, 255, 0.75); border: calc(var(--rpx) * 1) solid #efe8d8; border-radius: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 16); }\r\n.care-mini-label { font-size: calc(var(--rpx) * 19); color: #8a5f27; }\r\n.care-mini-value { font-size: calc(var(--rpx) * 24); font-weight: 600; color: #24483c; margin-top: calc(var(--rpx) * 4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\r\n.care-mini-sub { font-size: calc(var(--rpx) * 19); color: #98a39d; margin-top: calc(var(--rpx) * 2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\r\n\r\n.service {\r\n  background: #ffffff; border-radius: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 18) calc(var(--rpx) * 8);\r\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06); text-align: center;\r\n  box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.03);\r\n}\r\n.service-icon {\r\n  width: calc(var(--rpx) * 60); height: calc(var(--rpx) * 60); border-radius: calc(var(--rpx) * 18); margin: 0 auto calc(var(--rpx) * 8);\r\n  background: #e3efe9; display: flex; align-items: center; justify-content: center;\r\n}\r\n.service-label { font-size: calc(var(--rpx) * 23); font-weight: 600; color: #24483c; }\r\n.service-desc { font-size: calc(var(--rpx) * 18); color: #98a39d; margin-top: calc(var(--rpx) * 2); }\r\n\r\n.rec-scroll { white-space: nowrap; }\r\n.rec-card {\r\n  display: inline-block; width: calc(var(--rpx) * 214); margin-right: calc(var(--rpx) * 14); vertical-align: top;\r\n  background: #ffffff; border-radius: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 14);\r\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06); box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.03);\r\n}\r\n.rec-cover {\r\n  height: calc(var(--rpx) * 132); border-radius: calc(var(--rpx) * 16); display: flex; align-items: center; justify-content: center;\r\n}\r\n.cover-jade { background: linear-gradient(150deg, #2f6b57, #12241f); }\r\n.cover-copper { background: linear-gradient(150deg, #c69350, #7a5322); }\r\n.cover-ink { background: linear-gradient(150deg, #2c4a40, #101f1a); }\r\n.cover-sand { background: linear-gradient(150deg, #d9c9a6, #a8732f); }\r\n.rec-name { font-size: calc(var(--rpx) * 23); font-weight: 600; color: #24483c; margin-top: calc(var(--rpx) * 10); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\r\n.rec-meta { font-size: calc(var(--rpx) * 19); color: #98a39d; margin-top: calc(var(--rpx) * 2); }\r\n\r\n.health-grid { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--rpx) * 14); }\r\n.health-item { background: #f8f5ee; border-radius: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 18); }\r\n.health-label { font-size: calc(var(--rpx) * 19); color: #8a9a92; margin-top: calc(var(--rpx) * 8); }\r\n.health-value { font-size: calc(var(--rpx) * 23); font-weight: 600; color: #24483c; margin-top: calc(var(--rpx) * 2); }\r\n.last-answer {\r\n  font-size: calc(var(--rpx) * 23); color: #4d5d55; line-height: 1.6; margin-top: calc(var(--rpx) * 8);\r\n  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;\r\n}\r\n.ticket-entry { padding: calc(var(--rpx) * 22) calc(var(--rpx) * 24); }\r\n.ticket-entry-icon { width: calc(var(--rpx) * 72); height: calc(var(--rpx) * 72); border-radius: calc(var(--rpx) * 20); background: #e3efe9; display: flex; align-items: center; justify-content: center; flex: 0 0 calc(var(--rpx) * 72); }\r\n.market-home-icon { background: linear-gradient(150deg, #c69350, #a8732f); }\r\n.care-manage { text-align: center; font-size: calc(var(--rpx) * 21); color: #2f6b57; margin-top: calc(var(--rpx) * 10); }\r\n\r\n/* ---------- 服务站顾问工作台首页 ---------- */\r\n.text-center { text-align: center; }\r\n.staff-skeleton-hero { min-height: calc(var(--rpx) * 300); }\r\n.staff-skeleton-device {\r\n  margin-top: calc(var(--rpx) * 22); padding: calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 20);\r\n  background: rgba(255, 255, 255, 0.08); border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\r\n}\r\n.sk-line { height: calc(var(--rpx) * 24); border-radius: calc(var(--rpx) * 12); background: #eef1ec; }\r\n.sk-line.sk-light { background: rgba(255, 255, 255, 0.18); }\r\n.sk-line.sk-big { height: calc(var(--rpx) * 42); }\r\n.sk-w30 { width: 30%; }\r\n.sk-w40 { width: 40%; }\r\n.sk-w45 { width: 45%; }\r\n.sk-w50 { width: 50%; }\r\n.sk-w55 { width: 55%; }\r\n.sk-w70 { width: 70%; }\r\n.sk-w75 { width: 75%; }\r\n.sk-w80 { width: 80%; }\r\n.sk-w90 { width: 90%; }\r\n.staff-skeleton-card { padding: calc(var(--rpx) * 26); }\r\n.staff-skeleton-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(var(--rpx) * 12); }\r\n.sk-kpi { height: calc(var(--rpx) * 108); border-radius: calc(var(--rpx) * 16); background: #f1f4ef; }\r\n\r\n.staff-current-device {\r\n  margin-top: calc(var(--rpx) * 24); padding: calc(var(--rpx) * 20) calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 22);\r\n  background: rgba(255, 255, 255, 0.1); border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.14);\r\n}\r\n.staff-device-name { font-size: calc(var(--rpx) * 27); font-weight: 650; color: #f4f0e6; }\r\n.staff-device-meta { font-size: calc(var(--rpx) * 22); color: #f0d9ae; font-weight: 600; flex: none; margin-left: calc(var(--rpx) * 12); }\r\n.staff-device-sub { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 21); color: #b7c9c0; line-height: 1.5; }\r\n.staff-device-scroll { white-space: nowrap; }\r\n.staff-device-chip {\r\n  display: inline-flex; align-items: center; gap: calc(var(--rpx) * 8);\r\n  height: calc(var(--rpx) * 52); padding: 0 calc(var(--rpx) * 18); margin-right: calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 26);\r\n  font-size: calc(var(--rpx) * 22); color: #d8e4dd;\r\n  background: rgba(255, 255, 255, 0.1); border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.14);\r\n}\r\n.staff-device-chip.active { background: #f0d9ae; color: #24483c; border-color: #f0d9ae; font-weight: 650; }\r\n.staff-device-chip .dot-on { background: #7be0b5; }\r\n.staff-device-chip .dot-off { background: #d97068; }\r\n\r\n.staff-kpi-card { padding: calc(var(--rpx) * 20); }\r\n.staff-kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(var(--rpx) * 12); }\r\n.staff-kpi {\r\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 8); border-radius: calc(var(--rpx) * 18); text-align: center;\r\n  background: #f7f8f5; border: calc(var(--rpx) * 1) solid #edf0ea;\r\n}\r\n.staff-kpi-value { font-size: calc(var(--rpx) * 32); font-weight: 700; color: #24483c; line-height: 1.2; }\r\n.staff-kpi-label { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 19); color: #4d5d55; font-weight: 600; line-height: 1.3; }\r\n.staff-kpi-sub { margin-top: calc(var(--rpx) * 2); font-size: calc(var(--rpx) * 17); color: #98a39d; }\r\n.staff-kpi-alerts .staff-kpi-value { color: #a8423a; }\r\n.staff-kpi-approvals .staff-kpi-value { color: #8a5f27; }\r\n\r\n.staff-module-grid .service { padding: calc(var(--rpx) * 16) calc(var(--rpx) * 6); }\r\n.staff-module-grid .service-icon { width: calc(var(--rpx) * 54); height: calc(var(--rpx) * 54); border-radius: calc(var(--rpx) * 16); margin-bottom: calc(var(--rpx) * 6); }\r\n.staff-module-grid .service-label { font-size: calc(var(--rpx) * 21); }\r\n.staff-module-grid .service-desc { font-size: calc(var(--rpx) * 17); }\r\n\r\n.staff-todo-card { padding: calc(var(--rpx) * 22) calc(var(--rpx) * 22) calc(var(--rpx) * 12); }\r\n.staff-todo-item { padding: calc(var(--rpx) * 16) 0; border-bottom: calc(var(--rpx) * 1) solid #edf0ea; }\r\n.staff-todo-item .list-title { font-size: calc(var(--rpx) * 24); }\r\n.staff-todo-item .list-sub { font-size: calc(var(--rpx) * 21); }\r\n.staff-todo-card .list-item:last-child { border-bottom: none; }\r\n.staff-inline-empty {\r\n  padding: calc(var(--rpx) * 20) calc(var(--rpx) * 4) calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 22); color: #98a39d; text-align: center;\r\n}\r\n.staff-subhead { margin-top: calc(var(--rpx) * 14); font-size: calc(var(--rpx) * 21); font-weight: 600; color: #6b7a73; }\r\n.staff-more-link { padding: calc(var(--rpx) * 12) 0 calc(var(--rpx) * 6); text-align: center; font-size: calc(var(--rpx) * 22); color: #2f6b57; }\r\n\r\n.staff-schedule-item { padding: calc(var(--rpx) * 16) 0; border-bottom: calc(var(--rpx) * 1) solid #edf0ea; }\r\n.staff-schedule-item:last-child { border-bottom: none; }\r\n.staff-run-btn { flex: none; margin-left: calc(var(--rpx) * 10); padding: 0 calc(var(--rpx) * 18); font-size: calc(var(--rpx) * 21); }\r\n\r\n.staff-device-row { border-radius: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 10); }\r\n.staff-device-row.selected { background: #f1f6f2; }\r\n.staff-control-btn { flex: none; margin-left: calc(var(--rpx) * 10); }\r\n\r\n.staff-review-card { padding: calc(var(--rpx) * 22); }\r\n.staff-review-avg { font-size: calc(var(--rpx) * 38); font-weight: 700; color: #24483c; }\r\n.staff-review-item { padding: calc(var(--rpx) * 14) 0 calc(var(--rpx) * 2); }\r\n.staff-stars { font-size: calc(var(--rpx) * 26); color: #d9b071; letter-spacing: calc(var(--rpx) * 2); }\r\n.staff-review-text { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 22); line-height: 1.5; color: #5f6f66; word-break: break-all; }\r\n\r\n.staff-error-card { padding: calc(var(--rpx) * 30) calc(var(--rpx) * 24); }\r\n.staff-notice-entry { padding: calc(var(--rpx) * 22) calc(var(--rpx) * 24); border-color: rgba(168, 66, 58, 0.14); }\r\n.staff-notice-icon {\r\n  width: calc(var(--rpx) * 64); height: calc(var(--rpx) * 64); border-radius: calc(var(--rpx) * 18); flex: none;\r\n  display: flex; align-items: center; justify-content: center; background: #e3efe9;\r\n}\r\n.notif-home-alert {\r\n  margin-top: calc(var(--rpx) * 14); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 14);\r\n  font-size: calc(var(--rpx) * 22); font-weight: 600; color: #a8423a; background: #f8e7e4;\r\n  border: calc(var(--rpx) * 1) solid #f0d3cf;\r\n}\r\n.action-error {\r\n  display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 16);\r\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 18);\r\n  background: #f8e7e4; color: #8d332c; font-size: calc(var(--rpx) * 23); line-height: 1.5;\r\n}\r\n.action-error-ops { display: flex; align-items: center; gap: calc(var(--rpx) * 16); flex: none; }\r\n.action-link { color: #a8423a; font-weight: 650; font-size: calc(var(--rpx) * 23); }\r\n.muted-link { color: #6b7a73; font-weight: 500; }\r\n.control-notice {\r\n  padding: calc(var(--rpx) * 16) calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 16);\r\n  font-size: calc(var(--rpx) * 22); line-height: 1.5; color: #7b5a26; background: #f8f1e5;\r\n}\r\n",
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["云"]),null),__h("view",{class:"empty-title"},__fl(["正在读取…"]),null)]),null)]),null) : ((__x[1](__d,{})) ? __fl([__fl([((__x[63](__d,{})) ? __fl([__h("view",{class:"hero staff-hero staff-skeleton-hero"},__fl([__h("view",{class:"sk-line sk-light sk-w40"},__fl([]),null),__h("view",{class:"sk-line sk-light sk-w70 sk-big mt-16"},__fl([]),null),__h("view",{class:"sk-line sk-light sk-w55 mt-12"},__fl([]),null),__h("view",{class:"staff-skeleton-device mt-20"},__fl([__h("view",{class:"sk-line sk-light sk-w50"},__fl([]),null),__h("view",{class:"sk-line sk-light sk-w80 mt-12"},__fl([]),null)]),null)]),null),__h("view",{class:"card mt-16 staff-skeleton-card"},__fl([__h("view",{class:"sk-line sk-w30"},__fl([]),null),__h("view",{class:"staff-skeleton-kpis mt-16"},__fl([__each(__x[154](__d,{}),function(item,index,__s17){return __h("view",{class:"sk-kpi"},__fl([]),String(item));},function(item,index,__s17){return String(item);},{},"item","index")]),null)]),null),__h("view",{class:"card mt-16 staff-skeleton-card"},__fl([__h("view",{class:"sk-line sk-w45"},__fl([]),null),__h("view",{class:"sk-line sk-w90 mt-16"},__fl([]),null),__h("view",{class:"sk-line sk-w75 mt-12"},__fl([]),null)]),null),__h("view",{class:"tiny muted mt-16 text-center"},__fl(["正在读取服务站顾问工作台…"]),null)]) : ((__x[64](__d,{})) ? __fl([__h("view",{class:"card mt-16 staff-error-card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["顾问工作台暂不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[64](__d,{})))]),null),__h("button",{class:"btn btn-primary btn-block mt-16","onTap":"retryStaffHome"},__fl(["重新加载"]),null)]),null)]),null)]) : __fl([__h("view",{class:"hero staff-hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"hero-sub"},__fl([(__s(__x[23](__d,{})) + " · " + __s(__x[24](__d,{})))]),null),__h("view",{class:"hero-title mt-8"},__fl(["服务站顾问工作台"]),null),__h("view",{class:"hero-meta mt-8"},__fl([(__s(__x[65](__d,{})) + " · " + __s(__x[61](__d,{})) + " · 服务站顾问")]),null)]),null),__h("view",{class:"staff-badge"},__fl([__h("image",{class:"ico-md",src:"assets/icons/building-2-white.png"},__fl([]),null)]),null)]),null),__h("view",{class:"staff-current-device"},__fl([__fl([((__x[66](__d,{})) ? __fl([__h("view",{class:"between"},__fl([__h("view",{class:"row gap-8"},__fl([__h("view",{class:"dot " + __s(__x[67](__d,{}))},__fl([]),null),__h("text",{class:"staff-device-name"},__fl([(__s(__x[68](__d,{})))]),null),__h("text",{class:"tag tag-" + __s(__x[69](__d,{}))},__fl([(__s(__x[70](__d,{})))]),null)]),null),__h("text",{class:"staff-device-meta"},__fl([(__s(__x[71](__d,{})) + __s(__x[72](__d,{})))]),null)]),null),__h("view",{class:"staff-device-sub"},__fl([(__s(__x[73](__d,{})) + __s(__x[74](__d,{})) + __s(__x[75](__d,{})))]),null)]) : __h("view",{class:"staff-device-sub"},__fl(["本站暂无可切换设备"]),null))])]),null),__fl([((__x[76](__d,{})) ? __h("scroll-view",{class:"staff-device-scroll mt-16",scrollX:true},__fl([__each(__x[77](__d,{}),function(item,index,__s6){return __h("view",{class:"staff-device-chip " + __s(__x[78](__d,__s6)),"data-id":__x[18](__d,__s6),"onTap":"selectStaffHeroDevice"},__fl([__h("view",{class:"dot " + __s(__x[79](__d,__s6))},__fl([]),null),__h("text",{},__fl([(__s(__x[19](__d,__s6)))]),null)]),String(item["id"]));},function(item,index,__s6){return String(item["id"]);},{},"item","index")]),null) : null)])]),null),__fl([((__x[80](__d,{})) ? __h("view",{class:"action-error mt-16"},__fl([__h("view",{class:"flex1"},__fl([(__s(__x[80](__d,{})))]),null),__h("view",{class:"action-error-ops"},__fl([__h("text",{class:"action-link","onTap":"retryStaffAction"},__fl(["重试"]),null),__h("text",{class:"action-link muted-link","onTap":"dismissStaffAction"},__fl(["关闭"]),null)]),null)]),null) : null)]),__fl([((__x[81](__d,{})) ? __h("view",{class:"control-notice mt-16"},__fl([(__s(__x[81](__d,{})))]),null) : null)]),__h("view",{id:"home-staff-notices",class:"card staff-notice-entry mt-16","onTap":"goMessages"},__fl([__h("view",{class:"row gap-12"},__fl([__h("view",{class:"staff-notice-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/message-circle-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"card-title"},__fl(["消息通知"]),null),__h("view",{class:"card-sub"},__fl([(__s(__x[82](__d,{})))]),null)]),null),__h("view",{class:"tag " + __s(__x[83](__d,{}))},__fl([(__s(__x[84](__d,{})))]),null)]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["工作台概览"]),null),__h("view",{class:"section-more","onTap":"refreshStaffHome"},__fl([(__s(__x[85](__d,{})))]),null)]),null),__h("view",{class:"card staff-kpi-card"},__fl([__h("view",{class:"staff-kpi-grid"},__fl([__each(__x[86](__d,{}),function(item,index,__s7){return __h("view",{class:"staff-kpi staff-kpi-" + __s(__x[37](__d,__s7))},__fl([__h("view",{class:"staff-kpi-value"},__fl([(__s(__x[54](__d,__s7)))]),null),__h("view",{class:"staff-kpi-label"},__fl([(__s(__x[39](__d,__s7)))]),null),__h("view",{class:"staff-kpi-sub"},__fl([(__s(__x[87](__d,__s7)))]),null)]),String(item["key"]));},function(item,index,__s7){return String(item["key"]);},{},"item","index")]),null)]),null)]),null),__h("view",{id:"home-staff-quick",class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["功能模块"]),null),__h("view",{class:"section-more","onTap":"goStaff"},__fl(["服务台 ›"]),null)]),null),__h("view",{class:"grid-4 staff-module-grid"},__fl([__h("view",{class:"service","onTap":"goJobs"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/clipboard-list-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["岗位中心"]),null),__h("view",{class:"service-desc"},__fl(["岗位启动"]),null)]),null),__h("view",{class:"service","onTap":"goApprovals"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["审批中心"]),null),__h("view",{class:"service-desc"},__fl(["待审批"]),null)]),null),__h("view",{class:"service","onTap":"goSchedule"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["排班管理"]),null),__h("view",{class:"service-desc"},__fl(["班次日历"]),null)]),null),__h("view",{class:"service","onTap":"goReports"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/history-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["执行记录"]),null),__h("view",{class:"service-desc"},__fl(["会话证据"]),null)]),null),__h("view",{class:"service","onTap":"goSkills"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/sparkles-copper.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["技能市场"]),null),__h("view",{class:"service-desc"},__fl(["安装启停"]),null)]),null),__h("view",{class:"service","onTap":"goStaff"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/building-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["服务台"]),null),__h("view",{class:"service-desc"},__fl(["站内运营"]),null)]),null),__h("view",{class:"service","onTap":"goStaff"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/ticket-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["取号叫号"]),null),__h("view",{class:"service-desc"},__fl(["排队队列"]),null)]),null),__h("view",{class:"service","onTap":"goStaff"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["预约窗口"]),null),__h("view",{class:"service-desc"},__fl(["今日预约"]),null)]),null),__h("view",{class:"service","onTap":"goStaff"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/heart-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["评价看板"]),null),__h("view",{class:"service-desc"},__fl(["服务评价"]),null)]),null),__h("view",{class:"service","onTap":"goControl"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/gamepad-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["设备运维"]),null),__h("view",{class:"service-desc"},__fl(["遥控画面"]),null)]),null),__h("view",{class:"service","onTap":"goStaff"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["发放绑定码"]),null),__h("view",{class:"service-desc"},__fl(["主人家人访客"]),null)]),null),__h("view",{class:"service","onTap":"goStaff"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/users-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl(["家人访客"]),null),__h("view",{class:"service-desc"},__fl(["授权管理"]),null)]),null)]),null)]),null),__h("view",{id:"home-staff-todos",class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["今日待办 · 实时"]),null),__h("view",{class:"section-more","onTap":"goStaff"},__fl(["服务台 ›"]),null)]),null),__h("view",{class:"card staff-todo-card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl(["进行中岗位"]),null),__h("view",{class:"tag " + __s(__x[88](__d,{}))},__fl([(__s(__x[89](__d,{})) + " 个")]),null)]),null),__fl([((__x[89](__d,{})) ? __h("view",{},__fl([__each(__x[90](__d,{}),function(item,index,__s8){return __h("view",{class:"list-item staff-todo-item","data-id":__x[18](__d,__s8),"onTap":"openStaffSession"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/clipboard-list-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[91](__d,__s8)))]),null),__h("view",{class:"tag tag-" + __s(__x[92](__d,__s8))},__fl([(__s(__x[93](__d,__s8)))]),null)]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[94](__d,__s8)) + " · 步骤 " + __s(__x[95](__d,__s8)))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),String(item["id"]));},function(item,index,__s8){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"staff-inline-empty"},__fl(["当前没有进行中的岗位会话"]),null))])]),null),__h("view",{class:"card staff-todo-card mt-16"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl(["待审批"]),null),__h("view",{class:"tag " + __s(__x[96](__d,{}))},__fl([(__s(__x[97](__d,{})) + " 条")]),null)]),null),__fl([((__x[98](__d,{})) ? __h("view",{},__fl([__each(__x[99](__d,{}),function(item,index,__s9){return __h("view",{class:"list-item staff-todo-item","onTap":"goApprovals"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[100](__d,__s9)))]),null),__fl([((__x[101](__d,__s9)) ? __h("view",{class:"tag tag-" + __s(__x[102](__d,__s9))},__fl([(__s(__x[101](__d,__s9)))]),null) : null)])]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[103](__d,__s9)) + __s(__x[104](__d,__s9)) + " · " + __s(__x[105](__d,__s9)))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),String(item["id"]));},function(item,index,__s9){return String(item["id"]);},{},"item","index"),__h("view",{class:"staff-more-link","onTap":"goApprovals"},__fl(["查看全部待审批 ›"]),null)]),null) : __h("view",{class:"staff-inline-empty"},__fl(["暂无待审批动作"]),null))])]),null),__h("view",{class:"card staff-todo-card mt-16"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl(["取号叫号"]),null),__h("view",{class:"section-more","onTap":"goStaff"},__fl(["进入服务台 ›"]),null)]),null),__fl([((__x[106](__d,{})) ? __h("view",{},__fl([__each(__x[107](__d,{}),function(item,index,__s10){return __h("view",{class:"list-item staff-todo-item","onTap":"goStaff"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/ticket-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[108](__d,__s10)) + " · " + __s(__x[109](__d,__s10)))]),null),__h("view",{class:"tag tag-" + __s(__x[92](__d,__s10))},__fl([(__s(__x[93](__d,__s10)))]),null)]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[110](__d,__s10)) + __s(__x[104](__d,__s10)) + __s(__x[111](__d,__s10)))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),String(item["id"]));},function(item,index,__s10){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"staff-inline-empty"},__fl(["当前无人排队"]),null))])]),null),__h("view",{class:"card staff-todo-card mt-16"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl(["告警与转人工"]),null),__h("view",{class:"section-more","onTap":"goStaff"},__fl(["服务台处理 ›"]),null)]),null),__h("view",{class:"staff-subhead"},__fl([("待处理告警 · " + __s(__x[112](__d,{})))]),null),__fl([((__x[113](__d,{})) ? __h("view",{},__fl([__each(__x[114](__d,{}),function(item,index,__s11){return __h("view",{class:"list-item staff-todo-item","onTap":"goStaff"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/alert-triangle-copper.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[115](__d,__s11)))]),null),__h("view",{class:"tag tag-" + __s(__x[116](__d,__s11))},__fl([(__s(__x[117](__d,__s11)))]),null)]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[118](__d,__s11)) + " · " + __s(__x[119](__d,__s11)))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),String(item["id"]));},function(item,index,__s11){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"staff-inline-empty"},__fl(["暂无待处理告警"]),null))]),__h("view",{class:"divider"},__fl([]),null),__h("view",{class:"staff-subhead"},__fl([("转人工 · " + __s(__x[120](__d,{})))]),null),__fl([((__x[121](__d,{})) ? __h("view",{},__fl([__each(__x[122](__d,{}),function(item,index,__s12){return __h("view",{class:"list-item staff-todo-item","onTap":"goStaff"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/user-round-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[123](__d,__s12)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[118](__d,__s12)) + " · " + __s(__x[119](__d,__s12)))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),String(item["id"]));},function(item,index,__s12){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"staff-inline-empty"},__fl(["暂无待转人工工单"]),null))])]),null),__h("view",{class:"card staff-todo-card mt-16"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl(["今日预约"]),null),__h("view",{class:"tag " + __s(__x[124](__d,{}))},__fl([(__s(__x[125](__d,{})) + " 人")]),null)]),null),__fl([((__x[126](__d,{})) ? __h("view",{},__fl([__each(__x[127](__d,{}),function(item,index,__s13){return __h("view",{class:"list-item staff-todo-item","onTap":"goStaff"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[128](__d,__s13)) + " · " + __s(__x[129](__d,__s13)) + " · " + __s(__x[130](__d,__s13)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[93](__d,__s13)) + __s(__x[104](__d,__s13)))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),String(item["id"]));},function(item,index,__s13){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"staff-inline-empty"},__fl(["今天还没有预约"]),null))])]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["今日节目单"]),null),__h("view",{class:"section-more","onTap":"goStaff"},__fl(["全部 ›"]),null)]),null),__fl([((__x[131](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[132](__d,{}),function(item,index,__s14){return __h("view",{class:"list-item staff-schedule-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[133](__d,__s14)) + " · " + __s(__x[134](__d,__s14)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[94](__d,__s14)) + " · " + __s(__x[93](__d,__s14)))]),null)]),null),__h("button",{class:"btn btn-primary btn-sm staff-run-btn","data-id":__x[18](__d,__s14),loading:__x[135](__d,__s14),disabled:__x[136](__d,__s14),"onTap":"runStaffProgram"},__fl(["立即开演"]),null)]),String(item["id"]));},function(item,index,__s14){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["今天还没有排期"]),null),__h("view",{class:"empty-sub"},__fl(["在后台节目库新增定时节目单"]),null)]),null)]),null))])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["本站设备"]),null),__h("view",{class:"section-more","onTap":"goStaff"},__fl(["管理 ›"]),null)]),null),__fl([((__x[137](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[77](__d,{}),function(item,index,__s15){return __h("view",{class:"list-item staff-device-row " + __s(__x[138](__d,__s15)),"data-id":__x[18](__d,__s15),"onTap":"selectStaffHeroDevice"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/" + __s(__x[139](__d,__s15)) + "-" + __s(__x[140](__d,__s15)) + ".png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[19](__d,__s15)))]),null),__h("view",{class:"tag tag-" + __s(__x[141](__d,__s15))},__fl([(__s(__x[142](__d,__s15)))]),null)]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[143](__d,__s15)) + " · " + __s(__x[144](__d,__s15)) + __s(__x[145](__d,__s15)) + __s(__x[146](__d,__s15)))]),null)]),null),__h("view",{class:"tag tag-jade staff-control-btn","data-id":__x[18](__d,__s15),"onTap":"controlStaffDevice",stop:true},__fl(["控制"]),null)]),String(item["id"]));},function(item,index,__s15){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["本站还没有设备"]),null)]),null)]),null))])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["最近评价"]),null),__h("view",{class:"section-more","onTap":"goStaff"},__fl(["评价看板 ›"]),null)]),null),__h("view",{class:"card staff-review-card"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"staff-review-avg"},__fl([(__s(__x[147](__d,{})))]),null),__h("view",{class:"tiny muted mt-8"},__fl([(__s(__x[148](__d,{})) + " 条评价 · 近 7 天")]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["服务满意度"]),null)]),null),__fl([((__x[149](__d,{})) ? __h("view",{},__fl([__h("view",{class:"divider"},__fl([]),null),__each(__x[150](__d,{}),function(item,index,__s16){return __h("view",{class:"staff-review-item"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"staff-stars"},__fl([(__s(__x[151](__d,__s16)))]),null),__h("view",{class:"tiny muted"},__fl([(__s(__x[119](__d,__s16)))]),null)]),null),__h("view",{class:"staff-review-text"},__fl([(__s(__x[152](__d,__s16)))]),null)]),String(item["id"]));},function(item,index,__s16){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"staff-inline-empty"},__fl(["近 7 天暂无评价"]),null))])]),null)]),null),__h("view",{class:"footer-note"},__fl([("服务站顾问工作台 · " + __s(__x[61](__d,{})) + __s(__x[153](__d,{})))]),null)])))])]) : ((__x[2](__d,{})) ? __fl([__h("view",{class:"hero"},__fl([__h("view",{class:"hero-sub"},__fl([(__s(__x[23](__d,{})) + " · " + __s(__x[24](__d,{})))]),null),__h("view",{class:"hero-title mt-8"},__fl([("欢迎，" + __s(__x[61](__d,{})))]),null),__h("view",{class:"hero-meta mt-8"},__fl([(__s(__x[62](__d,{})))]),null)]),null),__h("view",{class:"card mt-24"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-xl",src:"assets/icons/plus-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有绑定机器人"]),null),__h("view",{class:"empty-sub"},__fl(["向服务站索取 6 位绑定码，或由员工在小程序内生成"]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"goBind"},__fl(["输入绑定码"]),null),__fl([((__x[57](__d,{})) ? __h("button",{class:"btn btn-ghost btn-block mt-16","onTap":"goStaff"},__fl(["进入服务站顾问工作台"]),null) : null)])]),null)]) : __fl([__h("view",{class:"hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8"},__fl([__h("view",{class:"dot " + __s(__x[3](__d,{}))},__fl([]),null),__h("text",{class:"hero-meta"},__fl([(__s(__x[4](__d,{})))]),null),__h("text",{class:"tag tag-muted"},__fl([(__s(__x[5](__d,{})))]),null)]),null),__h("view",{class:"hero-title mt-12"},__fl([(__s(__x[6](__d,{})))]),null),__h("view",{class:"hero-sub"},__fl([(__s(__x[7](__d,{})) + " · " + __s(__x[8](__d,{})))]),null),__h("view",{class:"hero-meta mt-8"},__fl([(__s(__x[9](__d,{})) + " · " + __s(__x[10](__d,{})))]),null)]),null),__h("view",{class:"battery",style:"--deg: " + __s(__x[11](__d,{})) + "deg"},__fl([__h("view",{class:"battery-inner"},__fl([__h("view",{class:"battery-value"},__fl([(__s(__x[12](__d,{})))]),null),__h("view",{class:"battery-label"},__fl([(__s(__x[13](__d,{})))]),null)]),null)]),null)]),null),__fl([((__x[14](__d,{})) ? __h("view",{class:"hero-status"},__fl([(__s(__x[14](__d,{})))]),null) : null)])]),null),__fl([((__x[15](__d,{})) ? __h("scroll-view",{class:"chip-scroll mt-20",scrollX:true},__fl([__each(__x[16](__d,{}),function(item,index,__s1){return __h("view",{class:"chip " + __s(__x[17](__d,__s1)),"data-id":__x[18](__d,__s1),"onTap":"selectDevice"},__fl([(__s(__x[19](__d,__s1)))]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null) : null)]),__fl([((__x[20](__d,{})) ? __h("view",{class:"banner danger mt-20"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"bold"},__fl([(__s(__x[21](__d,{})))]),null),__h("view",{class:"tiny mt-8"},__fl([(__s(__x[22](__d,{})) + " · 需要关注")]),null)]),null),__h("view",{class:"tag tag-danger","onTap":"dismissAlert"},__fl(["知道了"]),null)]),null) : null)]),__h("view",{class:"care-card mt-24"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"care-date"},__fl([(__s(__x[23](__d,{})) + " · " + __s(__x[24](__d,{})))]),null),__h("view",{class:"care-title"},__fl([(__s(__x[25](__d,{})))]),null),__h("view",{class:"care-sub"},__fl([(__s(__x[26](__d,{})))]),null)]),null),__h("view",{class:"care-icon"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/" + __s(__x[27](__d,{})) + "-jade.png"},__fl([]),null)]),null)]),null),__h("view",{class:"care-row"},__fl([__h("view",{class:"care-mini"},__fl([__h("view",{class:"care-mini-label"},__fl(["下一个提醒"]),null),__h("view",{class:"care-mini-value"},__fl([(__s(__x[28](__d,{})))]),null),__h("view",{class:"care-mini-sub"},__fl([(__s(__x[29](__d,{})))]),null)]),null),__h("view",{class:"care-mini"},__fl([__h("view",{class:"care-mini-label"},__fl(["最近对话"]),null),__h("view",{class:"care-mini-value"},__fl([(__s(__x[30](__d,{})))]),null),__h("view",{class:"care-mini-sub"},__fl([(__s(__x[31](__d,{})))]),null)]),null)]),null),__fl([((__x[32](__d,{})) ? __h("button",{class:"btn btn-primary btn-block mt-16","onTap":"startRitual"},__fl([("开始" + __s(__x[25](__d,{})))]),null) : null)]),__fl([((__x[32](__d,{})) ? __h("view",{class:"care-manage","onTap":"goRituals"},__fl(["管理每日仪式 ›"]),null) : null)]),__fl([((__x[33](__d,{})) ? __h("view",{class:"tiny muted mt-12"},__fl(["访客可使用对话与节目预览；动作与仪式需主人授权。"]),null) : null)]),__fl([((__x[34](__d,{})) ? __h("view",{class:"tiny muted mt-8"},__fl([(__s(__x[35](__d,{})))]),null) : null)])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["直接办事"]),null),__h("view",{class:"section-more","onTap":"goChat"},__fl(["问云班长"]),null)]),null),__h("view",{class:"grid-4"},__fl([__each(__x[36](__d,{}),function(item,index,__s2){return __h("view",{class:"service","data-key":__x[37](__d,__s2),"onTap":"openService"},__fl([__h("view",{class:"service-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/" + __s(__x[38](__d,__s2)) + "-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-label"},__fl([(__s(__x[39](__d,__s2)))]),null),__h("view",{class:"service-desc"},__fl([(__s(__x[40](__d,__s2)))]),null)]),String(item["key"]));},function(item,index,__s2){return String(item["key"]);},{},"item","index")]),null)]),null),__h("view",{class:"card ticket-entry mt-16","onTap":"goTicket"},__fl([__h("view",{class:"row gap-16"},__fl([__h("view",{class:"ticket-entry-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/ticket-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"card-title"},__fl(["现场取号"]),null),__h("view",{class:"card-sub"},__fl(["政策、优待证、就业业务排队与叫号"]),null)]),null),__h("view",{class:"tag tag-copper"},__fl(["去取号"]),null)]),null)]),null),__h("view",{class:"card ticket-entry mt-16","onTap":"goAppointment"},__fl([__h("view",{class:"row gap-16"},__fl([__h("view",{class:"ticket-entry-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"card-title"},__fl(["预约服务"]),null),__h("view",{class:"card-sub"},__fl(["提前选日期和时段，到站签到少排队"]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["去预约"]),null)]),null)]),null),__h("view",{class:"card ticket-entry mt-16","onTap":"goMarket"},__fl([__h("view",{class:"row gap-16"},__fl([__h("view",{class:"ticket-entry-icon market-home-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/gift-white.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"card-title"},__fl(["内容市场"]),null),__h("view",{class:"card-sub"},__fl(["授权节目与音频，领取后在表演页使用"]),null)]),null),__h("view",{class:"tag tag-copper"},__fl(["去看看"]),null)]),null)]),null),__fl([((__x[32](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["快捷动作"]),null),__h("view",{class:"section-more","onTap":"goControl"},__fl(["全部控制"]),null)]),null),__h("view",{class:"grid-4"},__fl([__each(__x[41](__d,{}),function(item,index,__s3){return __h("view",{class:"quick","data-key":__x[37](__d,__s3),"onTap":"runQuick"},__fl([__h("view",{class:"quick-glyph " + __s(__x[42](__d,__s3))},__fl([__h("image",{class:"ico ico-md",src:"assets/icons/" + __s(__x[38](__d,__s3)) + "-white.png"},__fl([]),null)]),null),__h("view",{class:"quick-label"},__fl([(__s(__x[39](__d,__s3)))]),null)]),String(item["key"]));},function(item,index,__s3){return String(item["key"]);},{},"item","index")]),null)]),null) : null)]),__fl([((__x[33](__d,{})) ? __h("view",{class:"card mt-24"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"card-title"},__fl(["访客模式"]),null),__h("view",{class:"card-sub"},__fl(["可使用对话、节目预览；动作控制需主人授权"]),null)]),null),__h("view",{class:"tag tag-copper"},__fl([(__s(__x[43](__d,{})))]),null)]),null),__h("view",{class:"row gap-12 mt-16"},__fl([__h("button",{class:"btn btn-primary btn-sm flex1","onTap":"goChat"},__fl(["去对话"]),null),__h("button",{class:"btn btn-ghost btn-sm flex1","onTap":"goShows"},__fl(["看节目"]),null)]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["推荐节目"]),null),__h("view",{class:"section-more","onTap":"goShows"},__fl(["节目库"]),null)]),null),__h("scroll-view",{scrollX:true,class:"rec-scroll"},__fl([__each(__x[44](__d,{}),function(item,index,__s4){return __h("view",{class:"rec-card","data-item":__x[45](__d,__s4),"onTap":"openRecommended"},__fl([__h("view",{class:"rec-cover cover-" + __s(__x[46](__d,__s4))},__fl([__h("image",{class:"ico-lg",src:"assets/icons/" + __s(__x[38](__d,__s4)) + "-white.png"},__fl([]),null)]),null),__h("view",{class:"rec-name"},__fl([(__s(__x[19](__d,__s4)))]),null),__h("view",{class:"rec-meta"},__fl([(__s(__x[47](__d,__s4)) + " · " + __s(__x[48](__d,__s4)))]),null)]),String(item["id"]));},function(item,index,__s4){return String(item["id"]);},{},"item","index")]),null)]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"card-title"},__fl(["家人共同照护"]),null),__h("view",{class:"card-sub"},__fl([(__s(__x[49](__d,{})) + __s(__x[50](__d,{})))]),null)]),null),__fl([((__x[51](__d,{})) ? __h("view",{class:"tag tag-jade","onTap":"goMembers"},__fl(["管理"]),null) : null)])]),null),__fl([((__x[52](__d,{})) ? __h("view",{class:"notif-home-alert","onTap":"goMessages"},__fl([("紧急呼叫通知 " + __s(__x[52](__d,{})) + " 条未读 ›")]),null) : null)]),__fl([((__x[32](__d,{})) ? __h("view",{class:"row gap-12 mt-16"},__fl([__h("button",{class:"btn btn-primary btn-sm flex1","onTap":"goMessages"},__fl(["写一句留言"]),null),__h("button",{class:"btn btn-ghost btn-sm flex1","onTap":"goRituals"},__fl(["每日仪式"]),null)]),null) : null)])]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["设备健康"]),null),__h("view",{class:"section-more","onTap":"goControl"},__fl(["控制"]),null)]),null),__h("view",{class:"health-grid"},__fl([__each(__x[53](__d,{}),function(item,index,__s5){return __h("view",{class:"health-item"},__fl([__h("image",{class:"ico-md",src:"assets/icons/" + __s(__x[38](__d,__s5)) + "-" + __s(__x[42](__d,__s5)) + ".png"},__fl([]),null),__h("view",{class:"health-label"},__fl([(__s(__x[39](__d,__s5)))]),null),__h("view",{class:"health-value"},__fl([(__s(__x[54](__d,__s5)))]),null)]),String(item["label"]));},function(item,index,__s5){return String(item["label"]);},{},"item","index")]),null)]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"list-item","onTap":"goReminders"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/clock-3-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["提醒事项"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[55](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__fl([((__x[32](__d,{})) ? __h("view",{class:"list-item","onTap":"goFaces"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/scan-face-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["人脸记忆"]),null),__h("view",{class:"list-sub"},__fl(["让云班长认识家人，主动问候"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[51](__d,{})) ? __h("view",{class:"list-item","onTap":"goMembers"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/users-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["家人与访客"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[56](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[57](__d,{})) ? __h("view",{class:"list-item","onTap":"goStaff"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/building-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["服务站顾问工作台"]),null),__h("view",{class:"list-sub"},__fl(["岗位、排班、服务台与设备"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__h("view",{class:"list-item","onTap":"goBind"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/plus-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["绑定新设备"]),null),__h("view",{class:"list-sub"},__fl(["输入 6 位绑定码"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__h("view",{class:"section card","onTap":"goChat"},__fl([__h("view",{class:"card-title"},__fl(["最近对话"]),null),__fl([((__x[58](__d,{})) ? __h("view",{class:"card-sub"},__fl([(__s(__x[59](__d,{})))]),null) : null)]),__fl([((__x[58](__d,{})) ? __h("view",{class:"last-answer"},__fl([(__s(__x[60](__d,{})))]),null) : __h("view",{class:"card-sub"},__fl(["还没有对话，问我政策、办事或陪您聊聊"]),null))])]),null),__h("view",{class:"footer-note"},__fl([("云班长 · " + __s(__x[61](__d,{})) + " · " + __s(__x[23](__d,{})))]),null)]))))]),__fl([((__x[155](__d,{})) ? __h("view",{class:"loading-mask"},__fl([__h("view",{class:"loading-card"},__fl([(__s(__x[155](__d,{})) + "…")]),null)]),null) : null)])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (mode === 'staff');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!current);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? 'dot-on' : 'dot-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? (current.companionOnline ? '伴侣在线' : '在线') : '离线');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relationText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.persona ? current.persona.name : '未配置角色');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.scene ? current.scene.name : '未配置场景');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.firmware || '固件未知');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.sn);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (degree);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.battery === null ? '—' : current.battery + '%');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.charging ? '充电中' : '电量');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices.length > 1);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id === current.id ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (alert);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (alert.message);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (alert.deviceName || current.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (dateText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (greeting);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ritual.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ritual.sub);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ritual.icon);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextReminder ? nextReminder.text : '还没有提醒');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextReminder ? nextReminder.timeText : '可以让我提醒您');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastTurn ? lastTurn.user : '还没有对话');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastTurn ? lastTurn.assistant : '问我政策、办事或陪您聊聊');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (mode !== 'visitor');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (mode === 'visitor');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (mode !== 'visitor' && !ritualEligible);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ritualReason);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (services);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.key);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.icon);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.label);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.desc);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (quick);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.tone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (expiresText ? '至 ' + expiresText : '临时');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (recommended);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.cover);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.durationText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.eligible ? '可开演' : '需充电');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (memberCount ? memberCount + ' 位成员' : '还没有家人加入');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (memberNames ? ' · ' + memberNames : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (mode === 'owner');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (unreadNotifications);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (health);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.value);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextReminder ? nextReminder.timeText : '吃药、活动、家人联络');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (memberCount ? memberCount + ' 位成员' : '生成邀请码、临时访客');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (isStaff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastTurn);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastTurn.user);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastTurn.assistant);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (user.nickname);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (user.roleLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffHomeLoading && !staff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffHomeError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffOrgName || '服务站');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffCurrentDevice);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffCurrentDevice.online ? 'dot-on' : 'dot-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffCurrentDevice.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffCurrentDevice.dutyTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffCurrentDevice.dutyText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffCurrentDevice.batteryText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffCurrentDevice.charging ? ' · 充电中' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffCurrentDevice.onlineText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffCurrentDevice.personaName ? ' · ' + staffCurrentDevice.personaName : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffCurrentDevice.activeCount ? ' · ' + staffCurrentDevice.activeCount + ' 个岗位进行中' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffDevices.length > 1);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffDevices);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id === staffSelectedDeviceId ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.online ? 'dot-on' : 'dot-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffActionError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffActionNotice);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (unreadNotifications ? unreadNotifications + ' 条未读紧急通知' : '紧急呼叫与站内通知');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (unreadNotifications ? 'tag-danger' : 'tag-jade');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (unreadNotifications ? unreadNotifications + ' 未读' : '查看');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffHomeUpdatedText ? '更新于 ' + staffHomeUpdatedText + ' · 刷新' : '刷新');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffKpis);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.sub);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffSessions.length ? 'tag-jade' : 'tag-muted');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffSessions.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffSessions);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.jobName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.progressText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffApprovals.length ? 'tag-copper' : 'tag-muted');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffStats.pendingApprovals || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffApprovals.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffApprovals);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.riskText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.riskTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.jobName || '岗位动作');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceName ? ' · ' + item.deviceName : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.requestedText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffTickets.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffTickets);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.ticketNo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.serviceLabel || '现场取号');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.personName || '未留姓名');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.positionText ? ' · ' + item.positionText : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffStats.openAlerts || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffAlerts.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffAlerts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.message);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.severityTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.severityLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceName || '设备');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffStats.pendingHandoffs || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffHandoffs.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffHandoffs);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.reason);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffAppointments.length ? 'tag-jade' : 'tag-muted');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffStats.todayAppointments || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffAppointments.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffAppointments);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.slot);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name || '未留姓名');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.serviceLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffSchedules.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffSchedules);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeOfDay);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.programName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffRunBusy === item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!!staffRunBusy);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffDevices.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id === staffSelectedDeviceId ? 'selected' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.online ? 'cpu' : 'wifi-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.online ? 'jade' : 'muted');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.dutyTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.dutyText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.onlineText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.batteryText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.charging ? ' · 充电中' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.personaName ? ' · ' + item.personaName : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffReviewSummary.avgText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffReviewSummary.count);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffRecentReviews.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffRecentReviews);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.stars);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.comment);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staffHomeSource === 'fallback' ? ' · 兼容聚合' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (skeletonKpis);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (busy);}}}catch(err){return '';}}]
 });
 __page("pages/chat/index",{
 cfg:{"navigationBarTitleText":"云班长","navigationBarBackgroundColor":"#ededed","navigationBarTextStyle":"black","backgroundColor":"#ededed","usingComponents":{}},
@@ -5032,9 +10758,9 @@ x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceName || '云�
 });
 __page("pages/control/index",{
 cfg:{"navigationBarTitleText":"遥控","usingComponents":{}},
-css:".sensor-row {\r\n  display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(var(--rpx) * 10);\r\n  margin-top: calc(var(--rpx) * 20); padding-top: calc(var(--rpx) * 18); border-top: calc(var(--rpx) * 1) solid #edf0ea;\r\n}\r\n.sensor-item { text-align: center; }\r\n.sensor-label { display: block; font-size: calc(var(--rpx) * 20); color: #8fa096; }\r\n.sensor-value { display: block; font-size: calc(var(--rpx) * 23); color: #24483c; font-weight: 600; margin-top: calc(var(--rpx) * 2); }\r\n\r\n.step-chip {\r\n  height: calc(var(--rpx) * 48); padding: 0 calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 24); font-size: calc(var(--rpx) * 21);\r\n  background: #f1f3ef; color: #6b7a73; display: flex; align-items: center;\r\n}\r\n.step-chip.active { background: #24483c; color: #f4f0e6; }\r\n\r\n.dpad {\r\n  width: calc(var(--rpx) * 420); height: calc(var(--rpx) * 420); margin: calc(var(--rpx) * 24) auto calc(var(--rpx) * 6);\r\n  display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: calc(var(--rpx) * 10);\r\n}\r\n.pad-btn {\r\n  border-radius: calc(var(--rpx) * 24);\r\n  background: linear-gradient(180deg, #f7f5ee, #ece9df);\r\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.08);\r\n  color: #24483c; font-size: calc(var(--rpx) * 30); font-weight: 650;\r\n  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--rpx) * 2);\r\n  box-shadow: 0 calc(var(--rpx) * 6) calc(var(--rpx) * 14) rgba(18, 36, 31, 0.05);\r\n}\r\n.pad-btn:active { background: #e3efe9; transform: translateY(calc(var(--rpx) * 2)); }\r\n.pad-ico { width: calc(var(--rpx) * 48); height: calc(var(--rpx) * 48); }\r\n.pad-label { font-size: calc(var(--rpx) * 19); line-height: 1.2; color: #6b7a73; font-weight: 500; }\r\n.center .pad-ico { width: calc(var(--rpx) * 52); height: calc(var(--rpx) * 52); }\r\n.title-ico { width: calc(var(--rpx) * 34); height: calc(var(--rpx) * 34); }\r\n.tab-ico { width: calc(var(--rpx) * 32); height: calc(var(--rpx) * 32); margin-right: calc(var(--rpx) * 8); }\r\n.pad-btn.up { grid-column: 2; grid-row: 1; }\r\n.pad-btn.left { grid-column: 1; grid-row: 2; }\r\n.pad-btn.center { grid-column: 2; grid-row: 2; background: linear-gradient(180deg, #b4843f, #a8732f); color: #fff; border: none; }\r\n.pad-btn.right { grid-column: 3; grid-row: 2; }\r\n.pad-btn.down { grid-column: 2; grid-row: 3; }\r\n\r\n.turn-bar {\r\n  display: flex; justify-content: space-between; align-items: center;\r\n  margin-top: calc(var(--rpx) * 18); padding-top: calc(var(--rpx) * 16); border-top: calc(var(--rpx) * 1) solid #edf0ea;\r\n}\r\n.turn-title { font-size: calc(var(--rpx) * 23); font-weight: 600; color: #24483c; }\r\n.stage-link { display: flex; align-items: center; gap: calc(var(--rpx) * 16); }\r\n\r\n.tab-btn {\r\n  flex: 1; height: calc(var(--rpx) * 70); border-radius: calc(var(--rpx) * 18); background: #ffffff;\r\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.08); color: #4d5d55; font-size: calc(var(--rpx) * 26);\r\n  display: flex; align-items: center; justify-content: center;\r\n}\r\n.tab-btn.active { background: #24483c; color: #f4f0e6; border-color: #24483c; }\r\n\r\n.expr-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(var(--rpx) * 14); }\r\n.expr-card {\r\n  background: #ffffff; border-radius: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 18) calc(var(--rpx) * 12);\r\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06); text-align: center;\r\n  box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.03);\r\n}\r\n.expr-card:active { background: #f1f6f2; }\r\n.expr-img { width: 100%; height: calc(var(--rpx) * 100); margin: 0 auto calc(var(--rpx) * 8); display: block; border-radius: calc(var(--rpx) * 12); background: #f4f2ec; }\r\n.expr-empty { height: calc(var(--rpx) * 100); margin: 0 auto calc(var(--rpx) * 8); display: flex; align-items: center; justify-content: center; border-radius: calc(var(--rpx) * 12); background: #f4f2ec; color: #a8b2ac; font-size: calc(var(--rpx) * 19); }\r\n.expr-name { font-size: calc(var(--rpx) * 21); color: #33463d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\r\n.expr-meta { font-size: calc(var(--rpx) * 19); color: #98a39d; margin-top: calc(var(--rpx) * 2); }\r\n\n.body-banner {\n  display: flex; align-items: flex-start; gap: calc(var(--rpx) * 14);\n  padding: calc(var(--rpx) * 20) calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 18);\n  background: #f8e7e4; color: #8d332c; border: calc(var(--rpx) * 1) solid #f0d3cf;\n}\n.body-banner-icon { width: calc(var(--rpx) * 36); height: calc(var(--rpx) * 36); flex: 0 0 calc(var(--rpx) * 36); margin-top: calc(var(--rpx) * 2); }\n.body-banner-title { font-size: calc(var(--rpx) * 25); font-weight: 700; }\n.body-banner-sub { font-size: calc(var(--rpx) * 21); line-height: 1.65; margin-top: calc(var(--rpx) * 4); color: #8d5a54; }\n\n.video-stage {\n  margin-top: calc(var(--rpx) * 18); height: calc(var(--rpx) * 420); border-radius: calc(var(--rpx) * 22);\n  background: #12241f; overflow: hidden; display: flex; align-items: center; justify-content: center;\n}\n.video-frame { width: 100%; height: 100%; }\n.video-empty { text-align: center; padding: calc(var(--rpx) * 30); color: #a9bdb3; }\n.video-empty-icon { width: calc(var(--rpx) * 64); height: calc(var(--rpx) * 64); opacity: .7; }\n.video-empty-title { font-size: calc(var(--rpx) * 24); color: #dce8e1; margin-top: calc(var(--rpx) * 14); }\n.video-empty-sub { font-size: calc(var(--rpx) * 19); color: #8fa69a; margin-top: calc(var(--rpx) * 6); line-height: 1.5; }\n.video-foot { display: flex; align-items: center; justify-content: space-between; margin-top: calc(var(--rpx) * 14); }\n.video-refresh { font-size: calc(var(--rpx) * 22); color: #2f6b57; }\n\n.disabled-card { border-color: #eadfda; }\n.step-chip.disabled { opacity: .45; }\n.dpad.disabled { opacity: .45; }\n.pad-btn.disabled { background: #f0f0ec; color: #9aa39d; box-shadow: none; }\n.pad-btn.disabled:active { transform: none; background: #f0f0ec; }\n.turn-bar.disabled { opacity: .45; }\n",
-render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["＋"]),null),__h("view",{class:"empty-title"},__fl(["未绑定设备"]),null),__h("view",{class:"empty-sub"},__fl(["绑定后可查看画面、调节音量与字幕"]),null)]),null)]),null) : __fl([__h("view",{class:"card"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"card-title"},__fl([(__s(__x[1](__d,{})))]),null),__h("view",{class:"card-sub"},__fl([(__s(__x[2](__d,{})) + " · " + __s(__x[3](__d,{})) + __s(__x[4](__d,{})))]),null)]),null),__h("view",{class:"tag " + __s(__x[5](__d,{}))},__fl([(__s(__x[2](__d,{})))]),null)]),null)]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/scan-face-jade.png"},__fl([]),null),"设备画面"]),null),__h("view",{class:"tag " + __s(__x[6](__d,{}))},__fl([(__s(__x[7](__d,{})))]),null)]),null),__h("view",{class:"video-stage"},__fl([__fl([((__x[8](__d,{})) ? __h("image",{class:"video-frame",src:__x[8](__d,{}),mode:"aspectFit","onError":"noop"},__fl([]),null) : __h("view",{class:"video-empty"},__fl([__h("image",{class:"video-empty-icon",src:"assets/icons/camera-white.png"},__fl([]),null),__h("view",{class:"video-empty-title"},__fl([(__s(__x[9](__d,{})))]),null),__h("view",{class:"video-empty-sub"},__fl(["画面由服务站机器人实时提供，不会下发机器人令牌"]),null)]),null))])]),null),__h("view",{class:"video-foot"},__fl([__h("text",{class:"tiny muted"},__fl([(__s(__x[10](__d,{})))]),null),__h("text",{class:"video-refresh","onTap":"refreshFrame"},__fl(["刷新画面"]),null)]),null)]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl(["移动与转向"]),null),__h("view",{class:"tag tag-jade"},__fl(["可用"]),null)]),null),__h("view",{class:"row gap-8 mt-12"},__fl([__h("text",{class:"tiny muted"},__fl(["步数"]),null),__each(__x[11](__d,{}),function(item,index,__s1){return __h("view",{class:"step-chip " + __s(__x[12](__d,__s1)),"data-step":__x[13](__d,__s1),"onTap":"pickStep"},__fl([(__s(__x[13](__d,__s1)) + " 步")]),String(item));},function(item,index,__s1){return String(item);},{},"item","index")]),null),__h("view",{class:"dpad"},__fl([__h("view",{class:"pad-btn up","data-dir":"forward","onTap":"move"},__fl([__h("image",{class:"pad-ico",src:"assets/icons/arrow-up-ink.png"},__fl([]),null),__h("text",{class:"pad-label"},__fl(["前进"]),null)]),null),__h("view",{class:"pad-btn left","data-dir":"left","onTap":"turn"},__fl([__h("image",{class:"pad-ico",src:"assets/icons/arrow-left-ink.png"},__fl([]),null),__h("text",{class:"pad-label"},__fl(["左转"]),null)]),null),__h("view",{class:"pad-btn center","onTap":"stop"},__fl([__h("image",{class:"pad-ico",src:"assets/icons/square-white.png"},__fl([]),null)]),null),__h("view",{class:"pad-btn right","data-dir":"right","onTap":"turn"},__fl([__h("image",{class:"pad-ico",src:"assets/icons/arrow-right-ink.png"},__fl([]),null),__h("text",{class:"pad-label"},__fl(["右转"]),null)]),null),__h("view",{class:"pad-btn down","data-dir":"backward","onTap":"move"},__fl([__h("image",{class:"pad-ico",src:"assets/icons/arrow-down-ink.png"},__fl([]),null),__h("text",{class:"pad-label"},__fl(["后退"]),null)]),null)]),null),__h("view",{class:"turn-bar"},__fl([__h("view",{class:"row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/refresh-cw-jade.png"},__fl([]),null),__h("text",{class:"turn-title"},__fl(["原地转向"]),null)]),null),__h("view",{class:"row gap-8"},__fl([__each(__x[14](__d,{}),function(item,index,__s2){return __h("view",{class:"step-chip " + __s(__x[15](__d,__s2)),"data-step":__x[16](__d,__s2),"onTap":"pickTurnStep"},__fl([(__s(__x[17](__d,__s2)))]),String(item["step"]));},function(item,index,__s2){return String(item["step"]);},{},"item","index")]),null)]),null),__h("view",{class:"tiny muted mt-12"},__fl(["每次按所选步数执行一次；随时可点中间停止。移动与转向走 Companion 本地通道。"]),null)]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/volume-2-ink.png"},__fl([]),null),"语音与音量"]),null),__h("view",{class:"tag tag-copper"},__fl([(__s(__x[18](__d,{})) + "%")]),null)]),null),__h("slider",{class:"mt-16",min:"0",max:"100",step:"5",value:__x[18](__d,{}),activeColor:"#2f6b57",backgroundColor:"#e3e8e2",blockSize:"22","onChanging":"onVolume","onChange":"commitVolume"},__fl([]),null),__h("view",{class:"divider"},__fl([]),null),__h("view",{class:"card-title row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/mic-2-jade.png"},__fl([]),null),"语音播报"]),null),__h("view",{class:"row gap-12 mt-12"},__fl([__h("input",{class:"input flex1",value:__x[19](__d,{}),maxlength:"120",placeholder:"输入让云班长说的话","onInput":"onVoiceText"},__fl([]),null),__h("button",{class:"btn btn-ghost btn-field","onTap":"sendSay"},__fl(["播报"]),null)]),null),__h("view",{class:"divider"},__fl([]),null),__h("view",{class:"card-title row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/monitor-ink.png"},__fl([]),null),"屏幕字幕"]),null),__h("view",{class:"row gap-12 mt-12"},__fl([__h("input",{class:"input flex1",value:__x[20](__d,{}),maxlength:"40",placeholder:"屏幕字幕（最多40字）","onInput":"onScreen"},__fl([]),null),__h("button",{class:"btn btn-ghost btn-field","onTap":"sendScreen"},__fl(["显示"]),null)]),null),__h("button",{class:"btn btn-ghost btn-block mt-16","onTap":"stop"},__fl(["停止当前语音 / 动作"]),null),__h("view",{class:"tiny muted mt-8"},__fl(["语音、播报、字幕与停止均由 Companion 本地通道执行。"]),null)]),null),__h("view",{class:"footer-note"},__fl(["动作、表情、人脸与移动均由 Companion 本地通道执行；画面失败时如实提示，不伪造。"]),null)]))]),__fl([((__x[21](__d,{})) ? __h("view",{class:"loading-mask"},__fl([__h("view",{class:"loading-card"},__fl([(__s(__x[21](__d,{})) + "…")]),null)]),null) : null)])]),null)]);},
-x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (!device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.online ? '在线' : '离线');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.battery === null ? '电量未知' : device.battery + '%');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.charging ? ' · 充电中' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.online ? 'tag-jade' : 'tag-danger');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (frameError ? 'tag-copper' : 'tag-jade');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (frameError ? '重连中' : '画面');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (framePath);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (frameError || '正在连接机器人画面…');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (frameError || (frameUpdatedText ? '最近更新：' + frameUpdatedText : '等待画面'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (steps);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (step === item ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (turnSteps);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (turnStep === item.step ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.step);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.label);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (volume);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (screenText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (busy);}}}catch(err){return '';}}]
+css:".sensor-row {\r\n  display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(var(--rpx) * 10);\r\n  margin-top: calc(var(--rpx) * 20); padding-top: calc(var(--rpx) * 18); border-top: calc(var(--rpx) * 1) solid #edf0ea;\r\n}\r\n.sensor-item { text-align: center; }\r\n.sensor-label { display: block; font-size: calc(var(--rpx) * 20); color: #8fa096; }\r\n.sensor-value { display: block; font-size: calc(var(--rpx) * 23); color: #24483c; font-weight: 600; margin-top: calc(var(--rpx) * 2); }\r\n\r\n.device-card { border-color: rgba(47, 107, 87, 0.18); }\r\n.device-actions { flex: none; flex-direction: column; align-items: flex-end; gap: calc(var(--rpx) * 4); white-space: nowrap; }\r\n.device-actions .tag { white-space: nowrap; }\r\n.device-refresh { font-size: calc(var(--rpx) * 21); color: #2f6b57; padding: calc(var(--rpx) * 6) calc(var(--rpx) * 10); white-space: nowrap; }\r\n.device-grid {\r\n  display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(var(--rpx) * 10);\r\n  margin-top: calc(var(--rpx) * 20); padding-top: calc(var(--rpx) * 16); border-top: calc(var(--rpx) * 1) solid #edf0ea;\r\n}\r\n.device-cell { padding: calc(var(--rpx) * 10) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 14); background: #f6f8f3; }\r\n.device-label { font-size: calc(var(--rpx) * 19); color: #8b9890; }\r\n.device-value { margin-top: calc(var(--rpx) * 3); font-size: calc(var(--rpx) * 23); font-weight: 620; color: #24483c; }\r\n.device-music {\r\n  display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 16);\r\n  margin-top: calc(var(--rpx) * 10); padding: calc(var(--rpx) * 10) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 14); background: #f6f8f3;\r\n}\r\n.device-error {\r\n  margin-top: calc(var(--rpx) * 12); padding: calc(var(--rpx) * 12) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 12);\r\n  font-size: calc(var(--rpx) * 21); line-height: 1.5; color: #8f352e; background: #fbf1ef;\r\n}\r\n.control-notice {\r\n  margin-top: calc(var(--rpx) * 12); padding: calc(var(--rpx) * 12) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 12);\r\n  font-size: calc(var(--rpx) * 21); line-height: 1.5; color: #7b5a26; background: #f8f1e5;\r\n}\r\n.retry-link { color: #2f6b57; margin-left: calc(var(--rpx) * 10); }\r\n.shortcut-row { display: flex; gap: calc(var(--rpx) * 12); margin-top: calc(var(--rpx) * 18); }\r\n.shortcut-btn {\r\n  flex: 1; height: calc(var(--rpx) * 70); border-radius: calc(var(--rpx) * 16); font-size: calc(var(--rpx) * 24);\r\n  color: #24483c; background: #eef4f0; border: calc(var(--rpx) * 1) solid rgba(47, 107, 87, 0.12);\r\n}\r\n.shortcut-btn::after { border: none; }\r\n.shortcut-line {\r\n  display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 18);\r\n  margin-top: calc(var(--rpx) * 16); padding-top: calc(var(--rpx) * 14); border-top: calc(var(--rpx) * 1) solid #edf0ea;\r\n}\r\n.shortcut-label { font-size: calc(var(--rpx) * 23); font-weight: 600; color: #24483c; }\r\n.shortcut-pending { margin-left: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 18); color: #a8732f; }\r\n.shortcut-chips { display: flex; gap: calc(var(--rpx) * 8); }\r\n\r\n.step-chip {\r\n  height: calc(var(--rpx) * 48); padding: 0 calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 24); font-size: calc(var(--rpx) * 21);\r\n  background: #f1f3ef; color: #6b7a73; display: flex; align-items: center;\r\n}\r\n.step-chip.active { background: #24483c; color: #f4f0e6; }\r\n\r\n.dpad {\r\n  width: calc(var(--rpx) * 420); height: calc(var(--rpx) * 420); margin: calc(var(--rpx) * 24) auto calc(var(--rpx) * 6);\r\n  display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: calc(var(--rpx) * 10);\r\n}\r\n.pad-btn {\r\n  border-radius: calc(var(--rpx) * 24);\r\n  background: linear-gradient(180deg, #f7f5ee, #ece9df);\r\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.08);\r\n  color: #24483c; font-size: calc(var(--rpx) * 30); font-weight: 650;\r\n  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--rpx) * 2);\r\n  box-shadow: 0 calc(var(--rpx) * 6) calc(var(--rpx) * 14) rgba(18, 36, 31, 0.05);\r\n}\r\n.pad-btn:active { background: #e3efe9; transform: translateY(calc(var(--rpx) * 2)); }\r\n.pad-ico { width: calc(var(--rpx) * 48); height: calc(var(--rpx) * 48); }\r\n.pad-label { font-size: calc(var(--rpx) * 19); line-height: 1.2; color: #6b7a73; font-weight: 500; }\r\n.center .pad-ico { width: calc(var(--rpx) * 52); height: calc(var(--rpx) * 52); }\r\n.title-ico { width: calc(var(--rpx) * 34); height: calc(var(--rpx) * 34); }\r\n.tab-ico { width: calc(var(--rpx) * 32); height: calc(var(--rpx) * 32); margin-right: calc(var(--rpx) * 8); }\r\n.pad-btn.up { grid-column: 2; grid-row: 1; }\r\n.pad-btn.left { grid-column: 1; grid-row: 2; }\r\n.pad-btn.center { grid-column: 2; grid-row: 2; background: linear-gradient(180deg, #b4843f, #a8732f); color: #fff; border: none; }\r\n.pad-btn.right { grid-column: 3; grid-row: 2; }\r\n.pad-btn.down { grid-column: 2; grid-row: 3; }\r\n\r\n.turn-bar {\r\n  display: flex; justify-content: space-between; align-items: center;\r\n  margin-top: calc(var(--rpx) * 18); padding-top: calc(var(--rpx) * 16); border-top: calc(var(--rpx) * 1) solid #edf0ea;\r\n}\r\n.turn-title { font-size: calc(var(--rpx) * 23); font-weight: 600; color: #24483c; }\r\n.stage-link { display: flex; align-items: center; gap: calc(var(--rpx) * 16); }\r\n\r\n.tab-btn {\r\n  flex: 1; height: calc(var(--rpx) * 70); border-radius: calc(var(--rpx) * 18); background: #ffffff;\r\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.08); color: #4d5d55; font-size: calc(var(--rpx) * 26);\r\n  display: flex; align-items: center; justify-content: center;\r\n}\r\n.tab-btn.active { background: #24483c; color: #f4f0e6; border-color: #24483c; }\r\n\r\n.expr-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(var(--rpx) * 14); }\r\n.expr-card {\r\n  background: #ffffff; border-radius: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 18) calc(var(--rpx) * 12);\r\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06); text-align: center;\r\n  box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.03);\r\n}\r\n.expr-card:active { background: #f1f6f2; }\r\n.expr-img { width: 100%; height: calc(var(--rpx) * 100); margin: 0 auto calc(var(--rpx) * 8); display: block; border-radius: calc(var(--rpx) * 12); background: #f4f2ec; }\r\n.expr-empty { height: calc(var(--rpx) * 100); margin: 0 auto calc(var(--rpx) * 8); display: flex; align-items: center; justify-content: center; border-radius: calc(var(--rpx) * 12); background: #f4f2ec; color: #a8b2ac; font-size: calc(var(--rpx) * 19); }\r\n.expr-name { font-size: calc(var(--rpx) * 21); color: #33463d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\r\n.expr-meta { font-size: calc(var(--rpx) * 19); color: #98a39d; margin-top: calc(var(--rpx) * 2); }\r\n\r\n.body-banner {\r\n  display: flex; align-items: flex-start; gap: calc(var(--rpx) * 14);\r\n  padding: calc(var(--rpx) * 20) calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 18);\r\n  background: #f8e7e4; color: #8d332c; border: calc(var(--rpx) * 1) solid #f0d3cf;\r\n}\r\n.body-banner-icon { width: calc(var(--rpx) * 36); height: calc(var(--rpx) * 36); flex: 0 0 calc(var(--rpx) * 36); margin-top: calc(var(--rpx) * 2); }\r\n.body-banner-title { font-size: calc(var(--rpx) * 25); font-weight: 700; }\r\n.body-banner-sub { font-size: calc(var(--rpx) * 21); line-height: 1.65; margin-top: calc(var(--rpx) * 4); color: #8d5a54; }\r\n\r\n.video-stage {\r\n  margin-top: calc(var(--rpx) * 18); height: calc(var(--rpx) * 420); border-radius: calc(var(--rpx) * 22);\r\n  background: #12241f; overflow: hidden; display: flex; align-items: center; justify-content: center;\r\n}\r\n.video-frame { width: 100%; height: 100%; }\r\n.video-empty { text-align: center; padding: calc(var(--rpx) * 30); color: #a9bdb3; }\r\n.video-off { flex-direction: column; text-align: center; padding: calc(var(--rpx) * 30); }\r\n.video-off .btn { background: #f0d9b5; color: #3a2a15; }\r\n.video-empty-icon { width: calc(var(--rpx) * 64); height: calc(var(--rpx) * 64); opacity: .7; }\r\n.video-empty-title { font-size: calc(var(--rpx) * 24); color: #dce8e1; margin-top: calc(var(--rpx) * 14); }\r\n.video-empty-sub { font-size: calc(var(--rpx) * 19); color: #8fa69a; margin-top: calc(var(--rpx) * 6); line-height: 1.5; }\r\n.video-foot { display: flex; align-items: center; justify-content: space-between; margin-top: calc(var(--rpx) * 14); }\r\n.video-refresh { font-size: calc(var(--rpx) * 22); color: #2f6b57; }\r\n.video-close { font-size: calc(var(--rpx) * 22); color: #a8732f; }\r\n\r\n.disabled-card { border-color: #eadfda; }\r\n.step-chip.disabled { opacity: .45; }\r\n.dpad.disabled { opacity: .45; }\r\n.pad-btn.disabled { background: #f0f0ec; color: #9aa39d; box-shadow: none; }\r\n.pad-btn.disabled:active { transform: none; background: #f0f0ec; }\r\n.turn-bar.disabled { opacity: .45; }\r\n\r\n.ops-row {\r\n  display: flex; align-items: flex-start; justify-content: space-between; gap: calc(var(--rpx) * 16);\r\n  padding: calc(var(--rpx) * 18) 0; border-bottom: calc(var(--rpx) * 1) solid #edf0ea;\r\n}\r\n.ops-row:last-child { border-bottom: none; padding-bottom: calc(var(--rpx) * 6); }\r\n.ops-name { font-size: calc(var(--rpx) * 25); font-weight: 650; color: #24483c; }\r\n.ops-sub { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 21); line-height: 1.55; color: #6b7a73; }\r\n.ops-alt { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 20); line-height: 1.55; color: #8a5f27; }\r\n.ops-row .tag { flex: none; margin-top: calc(var(--rpx) * 4); }\r\n\r\n.voice-loading {\r\n  margin-top: calc(var(--rpx) * 14); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 14);\r\n  font-size: calc(var(--rpx) * 22); color: #5f7268; background: #f4f7f3;\r\n}\r\n.voice-summary {\r\n  display: flex; align-items: stretch; gap: calc(var(--rpx) * 16); margin-top: calc(var(--rpx) * 16);\r\n}\r\n.voice-state-main {\r\n  flex: 0 0 calc(var(--rpx) * 200); padding: calc(var(--rpx) * 16) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\r\n  background: linear-gradient(180deg, #f7f5ee, #eef2ec); border: calc(var(--rpx) * 1) solid rgba(47, 107, 87, 0.12);\r\n  display: flex; flex-direction: column; justify-content: center;\r\n}\r\n.voice-state-value { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 34); font-weight: 680; color: #24483c; }\r\n.voice-flags { flex: 1; display: grid; grid-template-columns: repeat(2, 1fr); gap: calc(var(--rpx) * 8); }\r\n.voice-flag {\r\n  display: flex; flex-direction: column; justify-content: center; gap: calc(var(--rpx) * 2);\r\n  padding: calc(var(--rpx) * 8) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 12); background: #f6f8f3;\r\n}\r\n.voice-flag-k { font-size: calc(var(--rpx) * 18); color: #8b9890; }\r\n.voice-flag-v { font-size: calc(var(--rpx) * 22); font-weight: 600; color: #24483c; }\r\n.voice-readonly {\r\n  margin-top: calc(var(--rpx) * 12); padding: calc(var(--rpx) * 12) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 12);\r\n  font-size: calc(var(--rpx) * 21); line-height: 1.5; color: #7b5a26; background: #f8f1e5;\r\n}\r\n.voice-empty {\r\n  margin-top: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 26) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\r\n  text-align: center; background: #f7f8f5;\r\n}\r\n.privacy-summary { margin-top: calc(var(--rpx) * 14); font-size: calc(var(--rpx) * 20); color: #8b9890; }\r\n.privacy-list { margin-top: calc(var(--rpx) * 10); }\r\n.privacy-event {\r\n  margin-top: calc(var(--rpx) * 10); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 14);\r\n  background: #f6f8f3; border: calc(var(--rpx) * 1) solid #edf0ea;\r\n}\r\n.privacy-type { font-size: calc(var(--rpx) * 24); font-weight: 650; color: #24483c; }\r\n.privacy-time { flex: none; margin-left: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 20); color: #8b9890; }\r\n.privacy-meta { margin-top: calc(var(--rpx) * 5); font-size: calc(var(--rpx) * 21); line-height: 1.5; color: #6b7a73; word-break: break-all; }\r\n.privacy-readonly { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 21); color: #7b5a26; }\r\n.privacy-actions { margin-top: calc(var(--rpx) * 4); }\r\n",
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["＋"]),null),__h("view",{class:"empty-title"},__fl(["未绑定设备"]),null),__h("view",{class:"empty-sub"},__fl(["绑定后可查看画面、调节音量与字幕"]),null)]),null)]),null) : __fl([__h("view",{id:"device-status",class:"card device-card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"card-title"},__fl([(__s(__x[1](__d,{})))]),null),__h("view",{class:"card-sub mono"},__fl([("SN " + __s(__x[2](__d,{})) + " · " + __s(__x[3](__d,{})))]),null)]),null),__h("view",{class:"row gap-8 device-actions"},__fl([__h("view",{class:"tag " + __s(__x[4](__d,{}))},__fl([(__s(__x[5](__d,{})))]),null),__h("text",{class:"device-refresh","onTap":"refreshAll"},__fl(["刷新"]),null)]),null)]),null),__h("view",{class:"device-grid"},__fl([__h("view",{class:"device-cell"},__fl([__h("view",{class:"device-label"},__fl(["电量"]),null),__h("view",{class:"device-value"},__fl([(__s(__x[6](__d,{})))]),null)]),null),__h("view",{class:"device-cell"},__fl([__h("view",{class:"device-label"},__fl(["充电"]),null),__h("view",{class:"device-value"},__fl([(__s(__x[7](__d,{})))]),null)]),null),__h("view",{class:"device-cell"},__fl([__h("view",{class:"device-label"},__fl(["语音"]),null),__h("view",{class:"device-value"},__fl([(__s(__x[8](__d,{})))]),null)]),null),__h("view",{class:"device-cell"},__fl([__h("view",{class:"device-label"},__fl(["动作"]),null),__h("view",{class:"device-value"},__fl([(__s(__x[9](__d,{})))]),null)]),null),__h("view",{class:"device-cell"},__fl([__h("view",{class:"device-label"},__fl(["隐私"]),null),__h("view",{class:"device-value"},__fl([(__s(__x[10](__d,{})))]),null)]),null),__h("view",{class:"device-cell"},__fl([__h("view",{class:"device-label"},__fl(["灯光"]),null),__h("view",{class:"device-value"},__fl([(__s(__x[11](__d,{})) + __s(__x[12](__d,{})))]),null)]),null),__h("view",{class:"device-cell"},__fl([__h("view",{class:"device-label"},__fl(["网络 / 连接"]),null),__h("view",{class:"device-value"},__fl([(__s(__x[13](__d,{})))]),null)]),null),__h("view",{class:"device-cell"},__fl([__h("view",{class:"device-label"},__fl(["最近心跳"]),null),__h("view",{class:"device-value"},__fl([(__s(__x[14](__d,{})))]),null)]),null)]),null),__h("view",{class:"device-music","onTap":"goMusic"},__fl([__h("view",{},__fl([__h("text",{class:"device-label"},__fl(["音乐"]),null),__h("text",{class:"device-value"},__fl([(" " + __s(__x[15](__d,{})))]),null)]),null),__h("text",{class:"retry-link"},__fl(["音乐页 ›"]),null)]),null),__fl([((__x[16](__d,{})) ? __h("view",{id:"device-wifi-entry",class:"device-music","onTap":"goWifi"},__fl([__h("view",{},__fl([__h("text",{class:"device-label"},__fl(["网络设置"]),null),__h("text",{class:"device-value"},__fl([" WiFi 在线配置 / 无屏扫码配网"]),null)]),null),__h("text",{class:"retry-link"},__fl(["去设置 ›"]),null)]),null) : null)]),__fl([((__x[17](__d,{})) ? __h("view",{class:"device-error"},__fl([(__s(__x[17](__d,{})) + " "),__h("text",{class:"retry-link","onTap":"refreshDeviceStatus"},__fl(["重试"]),null)]),null) : null)])]),null),__h("view",{id:"device-video",class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/scan-face-jade.png"},__fl([]),null),"设备画面"]),null),__h("view",{class:"tag " + __s(__x[18](__d,{}))},__fl([(__s(__x[19](__d,{})))]),null)]),null),__fl([((__x[20](__d,{})) ? __h("view",{class:"video-stage"},__fl([__fl([((__x[21](__d,{})) ? __h("image",{class:"video-frame",src:__x[21](__d,{}),mode:"aspectFit","onError":"noop"},__fl([]),null) : __h("view",{class:"video-empty"},__fl([__h("image",{class:"video-empty-icon",src:"assets/icons/camera-white.png"},__fl([]),null),__h("view",{class:"video-empty-title"},__fl([(__s(__x[22](__d,{})))]),null),__h("view",{class:"video-empty-sub"},__fl(["画面由服务站机器人实时提供，不会下发机器人令牌"]),null)]),null))])]),null) : __h("view",{class:"video-stage video-off"},__fl([__h("image",{class:"video-empty-icon",src:"assets/icons/camera-white.png"},__fl([]),null),__h("view",{class:"video-empty-title"},__fl(["画面未开启"]),null),__h("view",{class:"video-empty-sub"},__fl(["点击“查看画面”后才开始拉流，不会自动打开摄像头"]),null),__h("button",{class:"btn btn-primary btn-sm mt-12","onTap":"startVideo"},__fl(["查看画面"]),null)]),null))]),__h("view",{class:"video-foot"},__fl([__h("text",{class:"tiny muted"},__fl([(__s(__x[23](__d,{})))]),null),__fl([((__x[20](__d,{})) ? __h("view",{class:"row gap-12"},__fl([__h("text",{class:"video-refresh","onTap":"refreshFrame"},__fl(["刷新画面"]),null),__h("text",{class:"video-close","onTap":"stopVideo"},__fl(["关闭画面"]),null)]),null) : null)])]),null),__h("view",{class:"tiny muted mt-8"},__fl(["默认关闭；开启后每 2.5 秒刷新，失败显示原因，可随时刷新或关闭。"]),null)]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl(["移动与转向"]),null),__h("view",{class:"tag tag-jade"},__fl(["可用"]),null)]),null),__h("view",{class:"row gap-8 mt-12"},__fl([__h("text",{class:"tiny muted"},__fl(["步数"]),null),__each(__x[24](__d,{}),function(item,index,__s1){return __h("view",{class:"step-chip " + __s(__x[25](__d,__s1)),"data-step":__x[26](__d,__s1),"onTap":"pickStep"},__fl([(__s(__x[26](__d,__s1)) + " 步")]),String(item));},function(item,index,__s1){return String(item);},{},"item","index")]),null),__h("view",{class:"dpad"},__fl([__h("view",{class:"pad-btn up","data-dir":"forward","onTap":"move"},__fl([__h("image",{class:"pad-ico",src:"assets/icons/arrow-up-ink.png"},__fl([]),null),__h("text",{class:"pad-label"},__fl(["前进"]),null)]),null),__h("view",{class:"pad-btn left","data-dir":"left","onTap":"turn"},__fl([__h("image",{class:"pad-ico",src:"assets/icons/arrow-left-ink.png"},__fl([]),null),__h("text",{class:"pad-label"},__fl(["左转"]),null)]),null),__h("view",{class:"pad-btn center","onTap":"stop"},__fl([__h("image",{class:"pad-ico",src:"assets/icons/square-white.png"},__fl([]),null)]),null),__h("view",{class:"pad-btn right","data-dir":"right","onTap":"turn"},__fl([__h("image",{class:"pad-ico",src:"assets/icons/arrow-right-ink.png"},__fl([]),null),__h("text",{class:"pad-label"},__fl(["右转"]),null)]),null),__h("view",{class:"pad-btn down","data-dir":"backward","onTap":"move"},__fl([__h("image",{class:"pad-ico",src:"assets/icons/arrow-down-ink.png"},__fl([]),null),__h("text",{class:"pad-label"},__fl(["后退"]),null)]),null)]),null),__h("view",{class:"turn-bar"},__fl([__h("view",{class:"row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/refresh-cw-jade.png"},__fl([]),null),__h("text",{class:"turn-title"},__fl(["原地转向"]),null)]),null),__h("view",{class:"row gap-8"},__fl([__each(__x[27](__d,{}),function(item,index,__s2){return __h("view",{class:"step-chip " + __s(__x[28](__d,__s2)),"data-step":__x[29](__d,__s2),"onTap":"pickTurnStep"},__fl([(__s(__x[30](__d,__s2)))]),String(item["step"]));},function(item,index,__s2){return String(item["step"]);},{},"item","index")]),null)]),null),__h("view",{class:"tiny muted mt-12"},__fl(["每次按所选步数执行一次；随时可点中间停止。移动与转向走 Companion 本地通道。"]),null)]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl(["快捷控制"]),null),__h("view",{class:"tag tag-jade"},__fl(["真实设备"]),null)]),null),__h("view",{class:"shortcut-row"},__fl([__h("button",{class:"shortcut-btn","data-action":"cer_wave","onTap":"quickAction"},__fl(["挥手"]),null),__h("button",{class:"shortcut-btn","data-action":"cer_salute","onTap":"quickAction"},__fl(["敬礼"]),null),__h("button",{class:"shortcut-btn","data-action":"011","onTap":"quickAction"},__fl(["点头"]),null)]),null),__h("view",{class:"shortcut-line"},__fl([__h("view",{},__fl([__h("text",{class:"shortcut-label"},__fl(["灯光"]),null),__h("text",{class:"shortcut-pending"},__fl(["控制待接入（设备忙碌）"]),null)]),null),__h("view",{class:"shortcut-chips"},__fl([__h("view",{class:"step-chip " + __s(__x[31](__d,{})),"data-mode":"normal","onTap":"setLight"},__fl(["正常"]),null),__h("view",{class:"step-chip " + __s(__x[32](__d,{})),"data-mode":"breath","onTap":"setLight"},__fl(["呼吸"]),null),__h("view",{class:"step-chip " + __s(__x[33](__d,{})),"data-mode":"off","onTap":"setLight"},__fl(["关闭"]),null)]),null)]),null),__h("view",{class:"shortcut-line"},__fl([__h("view",{},__fl([__h("view",{class:"shortcut-label"},__fl(["本地隐私"]),null),__h("view",{class:"tiny muted"},__fl(["开启后停麦、停相机并显示标识"]),null)]),null),__h("switch",{checked:__x[34](__d,{}),color:"#2f6b57",disabled:__x[35](__d,{}),"onChange":"togglePrivacy"},__fl([]),null)]),null),__h("button",{class:"btn btn-danger btn-block mt-16","onTap":"stopAll"},__fl(["一键全停"]),null),__fl([((__x[36](__d,{})) ? __h("view",{class:"control-notice"},__fl([(__s(__x[36](__d,{})))]),null) : null)]),__fl([((__x[37](__d,{})) ? __h("view",{class:"device-error"},__fl([(__s(__x[37](__d,{})))]),null) : null)])]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/volume-2-ink.png"},__fl([]),null),"语音与音量"]),null),__h("view",{class:"tag tag-copper"},__fl([("目标 " + __s(__x[38](__d,{})) + "%")]),null)]),null),__h("slider",{class:"mt-16",min:"0",max:"100",step:"5",value:__x[38](__d,{}),activeColor:"#2f6b57",backgroundColor:"#e3e8e2",blockSize:"22","onChanging":"onVolume","onChange":"commitVolume"},__fl([]),null),__h("view",{class:"tiny muted mt-8"},__fl([("当前语音状态：" + __s(__x[8](__d,{})) + " · 设备未回读实际音量，滑块为下发的目标值（0–100%）。")]),null),__h("view",{class:"divider"},__fl([]),null),__h("view",{class:"card-title row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/mic-2-jade.png"},__fl([]),null),"语音播报"]),null),__h("view",{class:"row gap-12 mt-12"},__fl([__h("input",{class:"input flex1",value:__x[39](__d,{}),maxlength:"120",placeholder:"输入让云班长说的话","onInput":"onVoiceText"},__fl([]),null),__h("button",{class:"btn btn-ghost btn-field","onTap":"sendSay"},__fl(["播报"]),null)]),null),__h("view",{class:"divider"},__fl([]),null),__h("view",{class:"card-title row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/monitor-ink.png"},__fl([]),null),"屏幕字幕"]),null),__h("view",{class:"row gap-12 mt-12"},__fl([__h("input",{class:"input flex1",value:__x[40](__d,{}),maxlength:"40",placeholder:"屏幕字幕（最多40字）","onInput":"onScreen"},__fl([]),null),__h("button",{class:"btn btn-ghost btn-field","onTap":"sendScreen"},__fl(["显示"]),null)]),null),__h("button",{class:"btn btn-ghost btn-block mt-16","onTap":"stop"},__fl(["停止当前语音 / 动作"]),null),__h("view",{class:"tiny muted mt-8"},__fl(["语音、播报、字幕与停止均由 Companion 本地通道执行。"]),null)]),null),__h("view",{id:"device-voice",class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/mic-2-jade.png"},__fl([]),null),"语音状态与静音"]),null),__h("view",{class:"row gap-12"},__fl([__h("view",{class:"tag " + __s(__x[41](__d,{}))},__fl([(__s(__x[42](__d,{})))]),null),__h("text",{class:"device-refresh",id:"voice-refresh","onTap":"refreshVoice"},__fl(["刷新"]),null)]),null)]),null),__fl([((__x[43](__d,{})) ? __h("view",{class:"voice-loading"},__fl(["正在读取设备语音状态…"]),null) : __fl([__h("view",{class:"voice-summary"},__fl([__h("view",{class:"voice-state-main"},__fl([__h("view",{class:"device-label"},__fl(["当前语音"]),null),__h("view",{class:"voice-state-value"},__fl([(__s(__x[42](__d,{})))]),null)]),null),__h("view",{class:"voice-flags"},__fl([__h("view",{class:"voice-flag"},__fl([__h("text",{class:"voice-flag-k"},__fl(["静音"]),null),__h("text",{class:"voice-flag-v"},__fl([(__s(__x[44](__d,{})))]),null)]),null),__h("view",{class:"voice-flag"},__fl([__h("text",{class:"voice-flag-k"},__fl(["隐私模式"]),null),__h("text",{class:"voice-flag-v"},__fl([(__s(__x[10](__d,{})))]),null)]),null),__h("view",{class:"voice-flag"},__fl([__h("text",{class:"voice-flag-k"},__fl(["实时会话"]),null),__h("text",{class:"voice-flag-v"},__fl([(__s(__x[45](__d,{})))]),null)]),null),__h("view",{class:"voice-flag"},__fl([__h("text",{class:"voice-flag-k"},__fl(["唤醒"]),null),__h("text",{class:"voice-flag-v"},__fl([(__s(__x[46](__d,{})))]),null)]),null)]),null)]),null),__h("view",{class:"shortcut-line"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"shortcut-label"},__fl(["静音开关"]),null),__h("view",{class:"tiny muted"},__fl([(__s(__x[47](__d,{})))]),null)]),null),__h("switch",{id:"voice-silence-switch",checked:__x[48](__d,{}),color:"#2f6b57",disabled:__x[49](__d,{}),"onChange":"toggleSilence"},__fl([]),null)]),null),__fl([((__x[50](__d,{})) ? __h("view",{class:"voice-loading"},__fl(["正在切换静音状态…"]),null) : null)]),__fl([((__x[51](__d,{})) ? __h("view",{class:"voice-readonly"},__fl([(__s(__x[52](__d,{})))]),null) : null)]),__fl([((__x[53](__d,{})) ? __h("view",{class:"control-notice"},__fl([(__s(__x[53](__d,{})))]),null) : null)]),__fl([((__x[54](__d,{})) ? __h("view",{class:"device-error"},__fl([("\r\n          " + __s(__x[54](__d,{})) + "\r\n          "),__h("text",{class:"retry-link",id:"silence-retry","onTap":"retrySilence"},__fl(["重试"]),null)]),null) : null)]),__fl([((__x[55](__d,{})) ? __h("view",{class:"device-error"},__fl([("\r\n          " + __s(__x[55](__d,{})) + "\r\n          "),__h("text",{class:"retry-link",id:"voice-retry","onTap":"refreshVoice"},__fl(["重试"]),null)]),null) : null)]),__h("view",{class:"tiny muted mt-8"},__fl([(__s(__x[56](__d,{})) + "版本 " + __s(__x[57](__d,{})) + "。静音仅调用 Companion 静音接口，不修改隐私模式；主人/家人可操作，其他关系只读。")]),null)]))])]),null),__h("view",{id:"device-privacy-audit",class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/shield-check-jade.png"},__fl([]),null),"隐私审计"]),null),__h("view",{class:"row gap-12"},__fl([__h("view",{class:"tag " + __s(__x[58](__d,{}))},__fl([(__s(__x[59](__d,{})))]),null),__fl([((__x[60](__d,{})) ? __h("text",{class:"device-refresh",id:"privacy-refresh","onTap":"refreshPrivacy"},__fl(["刷新"]),null) : null)])]),null)]),null),__h("view",{class:"tiny muted mt-8"},__fl(["来自设备 Companion 的隐私事件（开启/关闭隐私、拒绝取帧等），新事件在前；仅展示类型、路径、时间、会话等安全字段。"]),null),__fl([((__x[61](__d,{})) ? __h("view",{class:"voice-loading"},__fl(["正在加载隐私审计事件…"]),null) : ((__x[62](__d,{})) ? __h("view",{class:"device-error privacy-error"},__fl([__h("view",{},__fl([(__s(__x[62](__d,{})))]),null),__fl([((__x[73](__d,{})) ? __h("view",{class:"privacy-readonly"},__fl(["当前关系只读：仅主人或家人可查看隐私审计事件"]),null) : __h("view",{class:"privacy-actions"},__fl([__h("text",{class:"retry-link",id:"privacy-retry","onTap":"refreshPrivacy"},__fl(["重试"]),null)]),null))])]),null) : ((__x[63](__d,{})) ? __h("view",{class:"voice-empty"},__fl([__h("view",{class:"empty-title"},__fl(["暂无隐私审计事件"]),null),__h("view",{class:"empty-sub"},__fl(["开启/关闭隐私模式或拒绝取帧后，相关事件会记录在这里。"]),null),__h("button",{class:"btn btn-ghost btn-sm mt-12","onTap":"refreshPrivacy"},__fl(["刷新"]),null)]),null) : __fl([__h("view",{class:"privacy-summary"},__fl([("共 " + __s(__x[64](__d,{})) + " 条 · 更新于 " + __s(__x[65](__d,{})) + "（最近在前）")]),null),__h("view",{class:"privacy-list"},__fl([__each(__x[66](__d,{}),function(item,index,__s3){return __h("view",{class:"privacy-event"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"privacy-type"},__fl([(__s(__x[67](__d,__s3)))]),null),__h("view",{class:"privacy-time"},__fl([(__s(__x[68](__d,__s3)))]),null)]),null),__h("view",{class:"privacy-meta"},__fl([("路径：" + __s(__x[69](__d,__s3))),__fl([((__x[70](__d,__s3)) ? __h("text",{},__fl([(" · 动作：" + __s(__x[70](__d,__s3)))]),null) : null)]),__fl([((__x[71](__d,__s3)) ? __h("text",{},__fl([(" · 来源：" + __s(__x[71](__d,__s3)))]),null) : null)])]),null),__h("view",{class:"privacy-meta"},__fl([("会话：" + __s(__x[72](__d,__s3)))]),null)]),String(item["key"]));},function(item,index,__s3){return String(item["key"]);},{},"item","index")]),null)]))))])]),null),__h("view",{id:"device-ops",class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl(["设备运维核查"]),null),__h("view",{class:"tag tag-jade"},__fl(["逐项"]),null)]),null),__h("view",{class:"ops-row"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"ops-name"},__fl(["状态 / 电量 / 充电"]),null),__h("view",{class:"ops-sub"},__fl(["读取设备健康；失败显示原因与重试"]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["可用"]),null)]),null),__h("view",{class:"ops-row"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"ops-name"},__fl(["网络 / 连接 / 心跳"]),null),__h("view",{class:"ops-sub"},__fl([(__s(__x[13](__d,{})) + " · 最近心跳 " + __s(__x[14](__d,{})))]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["可用"]),null)]),null),__h("view",{class:"ops-row"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"ops-name"},__fl(["摄像头画面"]),null),__h("view",{class:"ops-sub"},__fl(["默认关闭，手动开启，2.5 秒刷新，失败提示可重试/关闭"]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["可用"]),null)]),null),__h("view",{class:"ops-row"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"ops-name"},__fl(["隐私模式"]),null),__h("view",{class:"ops-sub"},__fl(["停麦停相机；开启后取帧返回 403「隐私模式已开启，禁止取帧」，拒绝修改时显示权限错误并还原；隐私事件见上方“隐私审计”"]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["可用"]),null)]),null),__h("view",{class:"ops-row"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"ops-name"},__fl(["音量调节"]),null),__h("view",{class:"ops-sub"},__fl(["滑块下发 0–100%；设备未回读，失败显示原因可重试"]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["可用"]),null)]),null),__h("view",{class:"ops-row"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"ops-name"},__fl(["语音状态 / 静音（silence）"]),null),__h("view",{class:"ops-sub"},__fl([("GET voice 展示真实语音状态（" + __s(__x[42](__d,{})) + "）；主人/家人可用静音开关调用 POST voice/silence，请求中禁用，失败持久提示可重试")]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["可用"]),null)]),null),__h("view",{class:"ops-row"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"ops-name"},__fl(["停止 / 急停"]),null),__h("view",{class:"ops-sub"},__fl(["停止当前语音/动作、一键全停（语音/动作/音乐）"]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["可用"]),null)]),null),__h("view",{class:"ops-row"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"ops-name"},__fl(["重启设备"]),null),__h("view",{class:"ops-sub"},__fl(["系统不允许小程序远程重启，不提供该操作，避免伪造成功"]),null),__h("view",{class:"ops-alt"},__fl(["替代：联系服务站或现场断电重启，并检查电源与网络连接。"]),null)]),null),__h("view",{class:"tag tag-copper"},__fl(["N/A"]),null)]),null)]),null),__h("view",{class:"footer-note"},__fl(["动作、表情、人脸与移动均由 Companion 本地通道执行；画面失败时如实提示，不伪造。"]),null)]))]),__fl([((__x[74](__d,{})) ? __h("view",{class:"loading-mask"},__fl([__h("view",{class:"loading-card"},__fl([(__s(__x[74](__d,{})) + "…")]),null)]),null) : null)])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (!device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.sn);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.firmware || '固件未知');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.online ? 'tag-jade' : 'tag-danger');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.online ? '在线' : '离线');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.battery === null ? '未知' : device.battery + '%');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.charging ? '充电中' : '未充电');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceStateText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (motionStateText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (privacyText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lightText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lightControlPending ? ' · 控制待接入（设备忙碌）' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (connectionText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastSeenText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (musicText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (canWifi);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceStatusError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (videoOn ? (frameError ? 'tag-copper' : 'tag-jade') : 'tag-copper');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (videoOn ? (frameError ? '画面异常' : '画面开启中') : '已关闭');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (videoOn);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (framePath);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (frameError || '正在连接机器人画面…');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (videoOn ? (frameError || (frameUpdatedText ? '最近更新：' + frameUpdatedText : '等待画面')) : '画面已关闭，不占用摄像头');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (steps);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (step === item ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (turnSteps);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (turnStep === item.step ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.step);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.label);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lightMode === 'normal' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lightMode === 'breath' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lightMode === 'off' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (privacyOn);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!!busy);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (controlNotice);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (controlError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (volume);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (screenText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceError ? 'tag-copper' : (silenceOn || voicePaused ? 'tag-copper' : 'tag-jade'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceStatusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceLoading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (silenceOn ? '已静音' : '未静音');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceRealtime === null ? '未知' : (voiceRealtime ? '进行中' : '未进行'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceWake === null ? '未知' : (voiceWake ? '已启用' : '未启用'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (silenceOn ? '已静音：设备语音播报暂停' : '未静音：设备可正常播报');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (silenceOn);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceBusy || !canOperateVoice || voiceLoading || voiceAvailable === false);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceBusy);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!canOperateVoice);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceReadOnlyText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (silenceNotice);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (silenceError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceUpdatedText ? '最近更新：' + voiceUpdatedText + ' · ' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceVersion || '未知');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (privacyForbidden ? 'tag-copper' : 'tag-jade');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (privacyForbidden ? '只读 / 无权限' : '仅主人 · 家人');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!privacyForbidden);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (privacyLoading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (privacyError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (privacyEvents.length === 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (privacyEventCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (privacyUpdatedText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (privacyEvents);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.typeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.tsText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.pathText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.actionText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.sourceText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.sessionText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (privacyForbidden);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (busy);}}}catch(err){return '';}}]
 });
 __page("pages/shows/index",{
 cfg:{"navigationBarTitleText":"表演","usingComponents":{}},
@@ -5045,7 +10771,7 @@ x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (device);}}}catch(er
 __page("pages/market/index",{
 cfg:{"navigationBarTitleText":"内容市场","enablePullDownRefresh":true,"backgroundTextStyle":"dark","usingComponents":{}},
 css:".market-page { padding-bottom: calc(var(--rpx) * 40); }\n.market-hero {\n  position: relative; overflow: hidden; border-radius: calc(var(--rpx) * 32);\n  padding: calc(var(--rpx) * 34) calc(var(--rpx) * 32) calc(var(--rpx) * 28); color: #f4f0e6;\n  background:\n    radial-gradient(calc(var(--rpx) * 460) calc(var(--rpx) * 260) at 92% -10%, rgba(217, 176, 113, 0.28), rgba(217, 176, 113, 0) 62%),\n    linear-gradient(155deg, #101f1a 0%, #17332a 56%, #285541 100%);\n  box-shadow: 0 calc(var(--rpx) * 20) calc(var(--rpx) * 50) rgba(18, 36, 31, 0.24);\n}\n.market-orb { position: absolute; border-radius: 50%; pointer-events: none; }\n.market-orb-a { width: calc(var(--rpx) * 230); height: calc(var(--rpx) * 230); right: calc(var(--rpx) * -80); bottom: calc(var(--rpx) * -110); border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.24); }\n.market-orb-b { width: calc(var(--rpx) * 110); height: calc(var(--rpx) * 110); right: calc(var(--rpx) * 90); bottom: calc(var(--rpx) * 16); border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.12); }\n.market-top { position: relative; z-index: 2; display: flex; align-items: flex-start; gap: calc(var(--rpx) * 20); }\n.market-eyebrow { font-size: calc(var(--rpx) * 19); letter-spacing: calc(var(--rpx) * 4); color: #c69350; font-weight: 700; }\n.market-title { font-size: calc(var(--rpx) * 46); font-weight: 800; letter-spacing: calc(var(--rpx) * 2); margin-top: calc(var(--rpx) * 10); }\n.market-sub { font-size: calc(var(--rpx) * 23); line-height: 1.65; color: #b7c9c0; margin-top: calc(var(--rpx) * 10); }\n.market-hero-icon {\n  width: calc(var(--rpx) * 92); height: calc(var(--rpx) * 92); border-radius: calc(var(--rpx) * 26); flex: 0 0 calc(var(--rpx) * 92);\n  background: rgba(255, 255, 255, 0.12); display: flex; align-items: center; justify-content: center;\n}\n.market-device {\n  position: relative; z-index: 2; display: flex; align-items: center; gap: calc(var(--rpx) * 10);\n  margin-top: calc(var(--rpx) * 24); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\n  background: rgba(255, 255, 255, 0.08); font-size: calc(var(--rpx) * 22); color: #e8e0cf;\n}\n.market-device-meta { font-size: calc(var(--rpx) * 20); color: #a7bbb0; }\n.market-switch { margin-left: auto; font-size: calc(var(--rpx) * 21); color: #e2c796; }\n\n.market-summary { display: flex; align-items: center; gap: calc(var(--rpx) * 8); padding: calc(var(--rpx) * 20) calc(var(--rpx) * 16); }\n.summary-stat { flex: 1; text-align: center; border-right: calc(var(--rpx) * 1) solid #edf0ea; }\n.summary-stat:nth-child(3) { border-right: none; }\n.summary-value { font-size: calc(var(--rpx) * 34); font-weight: 750; color: #24483c; line-height: 1.2; }\n.summary-label { font-size: calc(var(--rpx) * 19); color: #8a9a92; margin-top: calc(var(--rpx) * 2); }\n.summary-refresh {\n  flex: 0 0 auto; display: flex; align-items: center; gap: calc(var(--rpx) * 4);\n  padding: 0 calc(var(--rpx) * 8) 0 calc(var(--rpx) * 16); font-size: calc(var(--rpx) * 21); color: #2f6b57;\n}\n\n.scope-tabs {\n  display: flex; gap: calc(var(--rpx) * 8); padding: calc(var(--rpx) * 8); border-radius: calc(var(--rpx) * 20); background: #e9ebe5;\n}\n.scope-tab {\n  flex: 1; height: calc(var(--rpx) * 64); border-radius: calc(var(--rpx) * 15);\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 22); color: #5d6b63;\n}\n.scope-tab.active {\n  background: #ffffff; color: #17332a; font-weight: 650;\n  box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.08);\n}\n\n.pkg-list { margin-top: calc(var(--rpx) * 18); }\n.pkg-card {\n  display: flex; gap: calc(var(--rpx) * 22); padding: calc(var(--rpx) * 22); margin-bottom: calc(var(--rpx) * 18);\n  background: #ffffff; border-radius: calc(var(--rpx) * 24);\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06);\n  box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 6) rgba(18, 36, 31, 0.03), 0 calc(var(--rpx) * 14) calc(var(--rpx) * 32) rgba(18, 36, 31, 0.045);\n}\n.pkg-card:active { background: #f6f8f4; }\n.pkg-cover {\n  position: relative; flex: 0 0 calc(var(--rpx) * 150); width: calc(var(--rpx) * 150); height: calc(var(--rpx) * 168); border-radius: calc(var(--rpx) * 20);\n  display: flex; align-items: center; justify-content: center; overflow: hidden;\n}\n.cover-jade { background: linear-gradient(150deg, #2f6b57, #12241f); }\n.cover-ink { background: linear-gradient(150deg, #2c4a40, #101f1a); }\n.cover-copper { background: linear-gradient(150deg, #c69350, #7a5322); }\n.cover-sand { background: linear-gradient(150deg, #d9c9a6, #a8732f); }\n.pkg-ico { width: calc(var(--rpx) * 56); height: calc(var(--rpx) * 56); }\n.pkg-count {\n  position: absolute; right: calc(var(--rpx) * 10); bottom: calc(var(--rpx) * 10);\n  font-size: calc(var(--rpx) * 18); color: #fff; background: rgba(0, 0, 0, 0.32);\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 10);\n}\n.pkg-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }\n.pkg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: calc(var(--rpx) * 10); }\n.pkg-title { font-size: calc(var(--rpx) * 28); font-weight: 700; line-height: 1.35; color: #17332a; }\n.pkg-sub { font-size: calc(var(--rpx) * 21); color: #6b7a73; margin-top: calc(var(--rpx) * 4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.pkg-meta { font-size: calc(var(--rpx) * 20); color: #8a9a92; margin-top: calc(var(--rpx) * 6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.pkg-foot { display: flex; align-items: center; gap: calc(var(--rpx) * 10); margin-top: auto; padding-top: calc(var(--rpx) * 12); }\n.pkg-free { font-size: calc(var(--rpx) * 20); color: #2f6b57; background: #e3efe9; padding: calc(var(--rpx) * 2) calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 8); flex: 0 0 auto; }\n.pkg-items { font-size: calc(var(--rpx) * 19); color: #9aa69f; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.pkg-open { font-size: calc(var(--rpx) * 20); color: #8a5f27; flex: 0 0 auto; }\n.market-note {\n  margin: calc(var(--rpx) * 24) calc(var(--rpx) * 8) 0; font-size: calc(var(--rpx) * 21); line-height: 1.7;\n  color: #8a958f; text-align: center;\n}\n\n.modal-mask {\n  position: fixed; inset: 0; z-index: 70; background: rgba(18, 36, 31, 0.5);\n  display: flex; align-items: flex-end; justify-content: center;\n}\n.detail-sheet {\n  width: 100%; max-height: 88vh; box-sizing: border-box;\n  background: #f4f0e6; border-radius: calc(var(--rpx) * 32) calc(var(--rpx) * 32) 0 0;\n  padding: calc(var(--rpx) * 28) calc(var(--rpx) * 28) calc(calc(var(--rpx) * 20) + env(safe-area-inset-bottom));\n  display: flex; flex-direction: column;\n}\n.detail-head { display: flex; align-items: center; gap: calc(var(--rpx) * 16); flex: 0 0 auto; }\n.detail-cover {\n  width: calc(var(--rpx) * 78); height: calc(var(--rpx) * 78); border-radius: calc(var(--rpx) * 20); flex: 0 0 calc(var(--rpx) * 78);\n  display: flex; align-items: center; justify-content: center;\n}\n.detail-title { font-size: calc(var(--rpx) * 32); font-weight: 750; color: #17332a; line-height: 1.3; }\n.detail-sub { font-size: calc(var(--rpx) * 20); color: #7c8b83; margin-top: calc(var(--rpx) * 3); }\n.detail-close { flex: 0 0 auto; font-size: calc(var(--rpx) * 22); color: #6b7a73; padding: calc(var(--rpx) * 8) calc(var(--rpx) * 10); }\n.detail-scroll { height: 54vh; margin-top: calc(var(--rpx) * 18); }\n.detail-tags { display: flex; flex-wrap: wrap; gap: calc(var(--rpx) * 8); }\n.detail-desc { font-size: calc(var(--rpx) * 24); line-height: 1.7; color: #4d5d55; margin-top: calc(var(--rpx) * 16); }\n.detail-section-title { font-size: calc(var(--rpx) * 23); font-weight: 700; color: #17332a; margin: calc(var(--rpx) * 24) 0 calc(var(--rpx) * 10); }\n.license-card { background: #ffffff; border-radius: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 8) calc(var(--rpx) * 20); border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06); }\n.license-row { display: flex; align-items: flex-start; justify-content: space-between; gap: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 14) 0; border-bottom: calc(var(--rpx) * 1) solid #f0f2ed; font-size: calc(var(--rpx) * 22); color: #6b7a73; }\n.license-row:last-child { border-bottom: none; }\n.license-row text:last-child { color: #33463d; text-align: right; max-width: 70%; }\n.item-list { background: #ffffff; border-radius: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 4) calc(var(--rpx) * 20); border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06); }\n.item-row { display: flex; align-items: center; gap: calc(var(--rpx) * 14); padding: calc(var(--rpx) * 16) 0; border-bottom: calc(var(--rpx) * 1) solid #f0f2ed; }\n.item-row:last-child { border-bottom: none; }\n.item-icon { width: calc(var(--rpx) * 52); height: calc(var(--rpx) * 52); border-radius: calc(var(--rpx) * 14); background: #e3efe9; display: flex; align-items: center; justify-content: center; flex: 0 0 calc(var(--rpx) * 52); }\n.item-icon.copper { background: #f5ead8; }\n.item-name { font-size: calc(var(--rpx) * 24); font-weight: 600; color: #24483c; }\n.item-sub { font-size: calc(var(--rpx) * 20); color: #8a9a92; margin-top: calc(var(--rpx) * 2); }\n.license-note { margin-top: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 16) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 14); background: #f7f3e9; color: #7a6242; font-size: calc(var(--rpx) * 21); line-height: 1.6; }\n.payment-note { margin: calc(var(--rpx) * 18) 0 calc(var(--rpx) * 8); text-align: center; font-size: calc(var(--rpx) * 20); color: #98a39d; }\n.detail-actions { flex: 0 0 auto; padding-top: calc(var(--rpx) * 16); border-top: calc(var(--rpx) * 1) solid #e5e8e0; }\n.detail-actions-row { display: flex; gap: calc(var(--rpx) * 12); }\n.detail-actions-row .btn { flex: 1; }\n.detail-disabled, .detail-readonly {\n  text-align: center; padding: calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\n  font-size: calc(var(--rpx) * 22); line-height: 1.5;\n}\n.detail-disabled { background: #f8e7e4; color: #a8423a; }\n.detail-readonly { background: #f1f3ef; color: #6b7a73; }\n",
-render:function(__d){return __fl([__h("view",{class:"page market-page"},__fl([__h("view",{class:"market-hero"},__fl([__h("view",{class:"market-orb market-orb-a"},__fl([]),null),__h("view",{class:"market-orb market-orb-b"},__fl([]),null),__h("view",{class:"market-top"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"market-eyebrow"},__fl(["CONTENT MARKET"]),null),__h("view",{class:"market-title"},__fl(["内容市场"]),null),__h("view",{class:"market-sub"},__fl(["授权节目与音频，领取后在“表演”页使用。当前为免费授权内容，支付未接入。"]),null)]),null),__h("view",{class:"market-hero-icon"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/gift-white.png"},__fl([]),null)]),null)]),null),__fl([((__x[0](__d,{})) ? __h("view",{class:"market-device"},__fl([__h("view",{class:"dot " + __s(__x[1](__d,{}))},__fl([]),null),__h("text",{},__fl([(__s(__x[2](__d,{})))]),null),__h("text",{class:"market-device-meta"},__fl([(__s(__x[3](__d,{})) + " · " + __s(__x[4](__d,{})))]),null),__fl([((__x[5](__d,{})) ? __h("text",{class:"market-switch","onTap":"chooseDevice",stop:true},__fl(["切换"]),null) : null)])]),null) : null)])]),null),__fl([((__x[6](__d,{})) ? __h("view",{class:"card mt-20"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["市"]),null),__h("view",{class:"empty-title"},__fl(["正在读取内容市场…"]),null)]),null)]),null) : ((__x[7](__d,{})) ? __h("view",{class:"card mt-20"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/gift-white.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有绑定设备"]),null),__h("view",{class:"empty-sub"},__fl(["绑定后即可查看本站已授权的内容包"]),null),__h("button",{class:"btn btn-primary btn-block mt-16","onTap":"goBind"},__fl(["去绑定"]),null)]),null)]),null) : __fl([__h("view",{class:"market-summary card"},__fl([__h("view",{class:"summary-stat"},__fl([__h("view",{class:"summary-value"},__fl([(__s(__x[8](__d,{})))]),null),__h("view",{class:"summary-label"},__fl(["内容包"]),null)]),null),__h("view",{class:"summary-stat"},__fl([__h("view",{class:"summary-value"},__fl([(__s(__x[9](__d,{})))]),null),__h("view",{class:"summary-label"},__fl(["可领取"]),null)]),null),__h("view",{class:"summary-stat"},__fl([__h("view",{class:"summary-value"},__fl([(__s(__x[10](__d,{})))]),null),__h("view",{class:"summary-label"},__fl(["已领取"]),null)]),null),__h("view",{class:"summary-refresh","onTap":"refresh"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/refresh-cw-jade.png"},__fl([]),null),"刷新"]),null)]),null),__h("view",{class:"scope-tabs mt-16"},__fl([__h("view",{id:"mkt-scope-all",class:"scope-tab " + __s(__x[11](__d,{})),"data-scope":"all","onTap":"pickScope"},__fl([("全部 " + __s(__x[8](__d,{})))]),null),__h("view",{id:"mkt-scope-unclaimed",class:"scope-tab " + __s(__x[12](__d,{})),"data-scope":"unclaimed","onTap":"pickScope"},__fl([("可领取 " + __s(__x[9](__d,{})))]),null),__h("view",{id:"mkt-scope-claimed",class:"scope-tab " + __s(__x[13](__d,{})),"data-scope":"claimed","onTap":"pickScope"},__fl([("已领取 " + __s(__x[10](__d,{})))]),null)]),null),__h("view",{class:"pkg-list"},__fl([__each(__x[14](__d,{}),function(item,index,__s1){return __h("view",{id:"pkg-" + __s(__x[15](__d,__s1)),class:"pkg-card","data-item":__x[16](__d,__s1),"onTap":"openDetail"},__fl([__h("view",{class:"pkg-cover cover-" + __s(__x[17](__d,__s1))},__fl([__h("image",{class:"pkg-ico",src:"assets/icons/" + __s(__x[18](__d,__s1)) + "-white.png"},__fl([]),null),__h("view",{class:"pkg-count"},__fl([(__s(__x[19](__d,__s1)) + " 项")]),null)]),null),__h("view",{class:"pkg-body"},__fl([__h("view",{class:"pkg-head"},__fl([__h("view",{class:"pkg-title"},__fl([(__s(__x[20](__d,__s1)))]),null),__h("view",{class:"tag tag-" + __s(__x[21](__d,__s1))},__fl([(__s(__x[22](__d,__s1)))]),null)]),null),__h("view",{class:"pkg-sub"},__fl([(__s(__x[23](__d,__s1)))]),null),__h("view",{class:"pkg-meta"},__fl([(__s(__x[24](__d,__s1)))]),null),__h("view",{class:"pkg-meta"},__fl([(__s(__x[25](__d,__s1)) + " · " + __s(__x[26](__d,__s1)))]),null),__h("view",{class:"pkg-foot"},__fl([__h("text",{class:"pkg-free"},__fl(["免费"]),null),__h("text",{class:"pkg-items"},__fl([(__s(__x[27](__d,__s1)))]),null),__h("text",{class:"pkg-open"},__fl(["详情 ›"]),null)]),null)]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null),__fl([((__x[28](__d,{})) ? __h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/drama-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl([(__s(__x[29](__d,{})))]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[30](__d,{})))]),null)]),null)]),null) : null)]),__h("view",{class:"market-note"},__fl(["内容包由服务站统一授权；当前为免费授权内容，支付未接入。内容包下架或授权到期后，节目会立即从表演页隐藏。"]),null)])))]),__fl([((__x[31](__d,{})) ? __h("view",{class:"modal-mask","onTap":"closeDetail"},__fl([__h("view",{class:"detail-sheet","onTap":"noop",stop:true},__fl([__h("view",{class:"detail-head"},__fl([__h("view",{class:"detail-cover cover-" + __s(__x[32](__d,{}))},__fl([__h("image",{class:"ico-md",src:"assets/icons/" + __s(__x[33](__d,{})) + "-white.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"detail-title"},__fl([(__s(__x[34](__d,{})))]),null),__h("view",{class:"detail-sub"},__fl([(__s(__x[35](__d,{})) + " · " + __s(__x[36](__d,{})) + " 项 · " + __s(__x[37](__d,{})))]),null)]),null),__h("view",{class:"detail-close","onTap":"closeDetail"},__fl(["关闭"]),null)]),null),__h("scroll-view",{scrollY:true,class:"detail-scroll",style:"height: 54vh;"},__fl([__h("view",{class:"detail-tags"},__fl([__h("view",{class:"tag tag-" + __s(__x[38](__d,{}))},__fl([(__s(__x[39](__d,{})))]),null),__h("view",{class:"tag"},__fl([(__s(__x[40](__d,{})))]),null),__h("view",{class:"tag tag-copper"},__fl(["免费"]),null)]),null),__h("view",{class:"detail-desc"},__fl([(__s(__x[41](__d,{})))]),null),__h("view",{class:"detail-section-title"},__fl(["授权信息"]),null),__h("view",{class:"license-card"},__fl([__h("view",{class:"license-row"},__fl([__h("text",{},__fl(["授权名称"]),null),__h("text",{},__fl([(__s(__x[40](__d,{})))]),null)]),null),__h("view",{class:"license-row"},__fl([__h("text",{},__fl(["授权到期"]),null),__h("text",{class:__x[42](__d,{})},__fl([(__s(__x[43](__d,{})))]),null)]),null),__h("view",{class:"license-row"},__fl([__h("text",{},__fl(["适用范围"]),null),__h("text",{},__fl([(__s(__x[37](__d,{})))]),null)]),null),__h("view",{class:"license-row"},__fl([__h("text",{},__fl(["费用"]),null),__h("text",{},__fl(["免费 · 支付未接入"]),null)]),null)]),null),__h("view",{class:"detail-section-title"},__fl(["内容条目"]),null),__h("view",{class:"item-list"},__fl([__each(__x[44](__d,{}),function(item,index,__s2){return __h("view",{class:"item-row"},__fl([__h("view",{class:"item-icon " + __s(__x[45](__d,__s2))},__fl([__h("image",{class:"ico-sm",src:"assets/icons/" + __s(__x[18](__d,__s2))},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"item-name"},__fl([(__s(__x[46](__d,__s2)))]),null),__h("view",{class:"item-sub"},__fl([(__s(__x[47](__d,__s2)) + __s(__x[48](__d,__s2)))]),null)]),null),__h("view",{class:"tag tag-jade"},__fl([(__s(__x[47](__d,__s2)))]),null)]),String(item["id"]));},function(item,index,__s2){return String(item["id"]);},{},"item","index")]),null),__fl([((__x[49](__d,{})) ? __h("view",{class:"license-note"},__fl([(__s(__x[49](__d,{})))]),null) : null)]),__h("view",{class:"payment-note"},__fl(["当前内容包为免费授权内容，支付/订单功能未接入。"]),null)]),null),__h("view",{class:"detail-actions"},__fl([__fl([((__x[50](__d,{})) ? __h("view",{class:"detail-disabled"},__fl(["授权已到期，请联系服务站续期"]),null) : ((__x[51](__d,{})) ? __h("view",{class:"detail-readonly"},__fl(["家庭/访客只读，领取需设备主人或服务站员工"]),null) : ((__x[52](__d,{})) ? __h("view",{class:"detail-actions-row"},__fl([__h("button",{class:"btn btn-ghost","onTap":"closeDetail"},__fl(["关闭"]),null),__h("button",{class:"btn btn-primary","onTap":"goShows"},__fl(["去表演页使用"]),null)]),null) : __h("button",{class:"btn btn-primary btn-block",loading:__x[53](__d,{}),"onTap":"claim"},__fl(["领取授权（免费）"]),null))))])]),null)]),null)]),null) : null)])]),null)]);},
+render:function(__d){return __fl([__h("view",{class:"page market-page"},__fl([__h("view",{class:"market-hero"},__fl([__h("view",{class:"market-orb market-orb-a"},__fl([]),null),__h("view",{class:"market-orb market-orb-b"},__fl([]),null),__h("view",{class:"market-top"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"market-eyebrow"},__fl(["CONTENT MARKET"]),null),__h("view",{class:"market-title"},__fl(["内容市场"]),null),__h("view",{class:"market-sub"},__fl(["授权节目与音频，领取后在“表演”页使用。当前为免费授权内容，支付未接入。"]),null)]),null),__h("view",{class:"market-hero-icon"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/gift-white.png"},__fl([]),null)]),null)]),null),__fl([((__x[0](__d,{})) ? __h("view",{class:"market-device"},__fl([__h("view",{class:"dot " + __s(__x[1](__d,{}))},__fl([]),null),__h("text",{},__fl([(__s(__x[2](__d,{})))]),null),__h("text",{class:"market-device-meta"},__fl([(__s(__x[3](__d,{})) + " · " + __s(__x[4](__d,{})))]),null),__fl([((__x[5](__d,{})) ? __h("text",{class:"market-switch","onTap":"chooseDevice",stop:true},__fl(["切换"]),null) : null)])]),null) : null)])]),null),__fl([((__x[6](__d,{})) ? __h("view",{class:"card mt-20"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["市"]),null),__h("view",{class:"empty-title"},__fl(["正在读取内容市场…"]),null)]),null)]),null) : ((__x[7](__d,{})) ? __h("view",{class:"card mt-20"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/gift-white.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有绑定设备"]),null),__h("view",{class:"empty-sub"},__fl(["绑定后即可查看本站已授权的内容包"]),null),__h("button",{class:"btn btn-primary btn-block mt-16","onTap":"goBind"},__fl(["去绑定"]),null)]),null)]),null) : __fl([__h("view",{class:"market-summary card"},__fl([__h("view",{class:"summary-stat"},__fl([__h("view",{class:"summary-value"},__fl([(__s(__x[8](__d,{})))]),null),__h("view",{class:"summary-label"},__fl(["内容包"]),null)]),null),__h("view",{class:"summary-stat"},__fl([__h("view",{class:"summary-value"},__fl([(__s(__x[9](__d,{})))]),null),__h("view",{class:"summary-label"},__fl(["可领取"]),null)]),null),__h("view",{class:"summary-stat"},__fl([__h("view",{class:"summary-value"},__fl([(__s(__x[10](__d,{})))]),null),__h("view",{class:"summary-label"},__fl(["已领取"]),null)]),null),__h("view",{class:"summary-refresh","onTap":"refresh"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/refresh-cw-jade.png"},__fl([]),null),"刷新"]),null)]),null),__h("view",{class:"scope-tabs mt-16"},__fl([__h("view",{id:"mkt-scope-all",class:"scope-tab " + __s(__x[11](__d,{})),"data-scope":"all","onTap":"pickScope"},__fl([("全部 " + __s(__x[8](__d,{})))]),null),__h("view",{id:"mkt-scope-unclaimed",class:"scope-tab " + __s(__x[12](__d,{})),"data-scope":"unclaimed","onTap":"pickScope"},__fl([("可领取 " + __s(__x[9](__d,{})))]),null),__h("view",{id:"mkt-scope-claimed",class:"scope-tab " + __s(__x[13](__d,{})),"data-scope":"claimed","onTap":"pickScope"},__fl([("已领取 " + __s(__x[10](__d,{})))]),null)]),null),__h("view",{class:"pkg-list"},__fl([__each(__x[14](__d,{}),function(item,index,__s1){return __h("view",{id:"pkg-" + __s(__x[15](__d,__s1)),class:"pkg-card","data-item":__x[16](__d,__s1),"onTap":"openDetail"},__fl([__h("view",{class:"pkg-cover cover-" + __s(__x[17](__d,__s1))},__fl([__h("image",{class:"pkg-ico",src:"assets/icons/" + __s(__x[18](__d,__s1)) + "-white.png"},__fl([]),null),__h("view",{class:"pkg-count"},__fl([(__s(__x[19](__d,__s1)) + " 项")]),null)]),null),__h("view",{class:"pkg-body"},__fl([__h("view",{class:"pkg-head"},__fl([__h("view",{class:"pkg-title"},__fl([(__s(__x[20](__d,__s1)))]),null),__h("view",{class:"tag tag-" + __s(__x[21](__d,__s1))},__fl([(__s(__x[22](__d,__s1)))]),null)]),null),__h("view",{class:"pkg-sub"},__fl([(__s(__x[23](__d,__s1)))]),null),__h("view",{class:"pkg-meta"},__fl([(__s(__x[24](__d,__s1)))]),null),__h("view",{class:"pkg-meta"},__fl([(__s(__x[25](__d,__s1)) + " · " + __s(__x[26](__d,__s1)))]),null),__h("view",{class:"pkg-foot"},__fl([__h("text",{class:"pkg-free"},__fl(["免费"]),null),__h("text",{class:"pkg-items"},__fl([(__s(__x[27](__d,__s1)))]),null),__h("text",{class:"pkg-open"},__fl(["详情 ›"]),null)]),null)]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null),__fl([((__x[28](__d,{})) ? __h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/drama-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl([(__s(__x[29](__d,{})))]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[30](__d,{})))]),null)]),null)]),null) : null)]),__h("view",{class:"market-note"},__fl(["内容包由服务站统一授权；当前为免费授权内容，支付未接入。内容包下架或授权到期后，节目会立即从表演页隐藏。"]),null)])))]),__fl([((__x[31](__d,{})) ? __h("view",{class:"modal-mask","onTap":"closeDetail"},__fl([__h("view",{class:"detail-sheet","onTap":"noop",stop:true},__fl([__h("view",{class:"detail-head"},__fl([__h("view",{class:"detail-cover cover-" + __s(__x[32](__d,{}))},__fl([__h("image",{class:"ico-md",src:"assets/icons/" + __s(__x[33](__d,{})) + "-white.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"detail-title"},__fl([(__s(__x[34](__d,{})))]),null),__h("view",{class:"detail-sub"},__fl([(__s(__x[35](__d,{})) + " · " + __s(__x[36](__d,{})) + " 项 · " + __s(__x[37](__d,{})))]),null)]),null),__h("view",{class:"detail-close","onTap":"closeDetail"},__fl(["关闭"]),null)]),null),__h("scroll-view",{scrollY:true,class:"detail-scroll",style:"height: 54vh;"},__fl([__h("view",{class:"detail-tags"},__fl([__h("view",{class:"tag tag-" + __s(__x[38](__d,{}))},__fl([(__s(__x[39](__d,{})))]),null),__h("view",{class:"tag"},__fl([(__s(__x[40](__d,{})))]),null),__h("view",{class:"tag tag-copper"},__fl(["免费"]),null)]),null),__h("view",{class:"detail-desc"},__fl([(__s(__x[41](__d,{})))]),null),__h("view",{class:"detail-section-title"},__fl(["授权信息"]),null),__h("view",{class:"license-card"},__fl([__h("view",{class:"license-row"},__fl([__h("text",{},__fl(["授权名称"]),null),__h("text",{},__fl([(__s(__x[40](__d,{})))]),null)]),null),__h("view",{class:"license-row"},__fl([__h("text",{},__fl(["授权到期"]),null),__h("text",{class:__x[42](__d,{})},__fl([(__s(__x[43](__d,{})))]),null)]),null),__h("view",{class:"license-row"},__fl([__h("text",{},__fl(["适用范围"]),null),__h("text",{},__fl([(__s(__x[37](__d,{})))]),null)]),null),__h("view",{class:"license-row"},__fl([__h("text",{},__fl(["费用"]),null),__h("text",{},__fl(["免费 · 支付未接入"]),null)]),null)]),null),__h("view",{class:"detail-section-title"},__fl(["内容条目"]),null),__h("view",{class:"item-list"},__fl([__each(__x[44](__d,{}),function(item,index,__s2){return __h("view",{class:"item-row"},__fl([__h("view",{class:"item-icon " + __s(__x[45](__d,__s2))},__fl([__h("image",{class:"ico-sm",src:"assets/icons/" + __s(__x[18](__d,__s2))},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"item-name"},__fl([(__s(__x[46](__d,__s2)))]),null),__h("view",{class:"item-sub"},__fl([(__s(__x[47](__d,__s2)) + __s(__x[48](__d,__s2)))]),null)]),null),__h("view",{class:"tag tag-jade"},__fl([(__s(__x[47](__d,__s2)))]),null)]),String(item["id"]));},function(item,index,__s2){return String(item["id"]);},{},"item","index")]),null),__fl([((__x[49](__d,{})) ? __h("view",{class:"license-note"},__fl([(__s(__x[49](__d,{})))]),null) : null)]),__h("view",{class:"payment-note"},__fl(["当前内容包为免费授权内容，支付/订单功能未接入。"]),null)]),null),__h("view",{class:"detail-actions"},__fl([__fl([((__x[50](__d,{})) ? __h("view",{class:"detail-disabled"},__fl(["授权已到期，请联系服务站续期"]),null) : ((__x[51](__d,{})) ? __h("view",{class:"detail-readonly"},__fl(["家庭/访客只读，领取需设备主人或服务站顾问"]),null) : ((__x[52](__d,{})) ? __h("view",{class:"detail-actions-row"},__fl([__h("button",{class:"btn btn-ghost","onTap":"closeDetail"},__fl(["关闭"]),null),__h("button",{class:"btn btn-primary","onTap":"goShows"},__fl(["去表演页使用"]),null)]),null) : __h("button",{class:"btn btn-primary btn-block",loading:__x[53](__d,{}),"onTap":"claim"},__fl(["领取授权（免费）"]),null))))])]),null)]),null)]),null) : null)])]),null)]);},
 x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.online ? 'dot-on' : 'dot-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (orgLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relationText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices.length > 1);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (allCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (unclaimedCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (claimedCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (scope === 'all' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (scope === 'unclaimed' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (scope === 'claimed' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (visible);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.cover);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.icon);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.itemCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.subtitle || item.category);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.licenseName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.licenseText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.orgLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.itemNames);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!visible.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (scope === 'claimed' ? '还没有领取内容包' : scope === 'unclaimed' ? '当前没有可领取内容包' : '内容市场暂时为空');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (scope === 'claimed' ? '领取后，授权节目会出现在表演页' : '内容包由服务站统一授权，上架后会显示在这里');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (detailVisible && selected);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.cover);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.icon);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.category);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.itemCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.orgLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.statusTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.licenseName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.description || selected.subtitle || '该内容包包含已授权的节目与音频。');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.expired ? 'danger-text' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.licenseText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.items);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.type === 'audio' ? 'copper' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.typeLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.durationText ? ' · ' + item.durationText : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.licenseNote);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.expired);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!canClaim && !selected.claimed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selected.claimed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (claiming);}}}catch(err){return '';}}]
 });
 __page("pages/ticket/index",{
@@ -5056,9 +10782,9 @@ x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (device);}}}catch(er
 });
 __page("pages/messages/index",{
 cfg:{"navigationBarTitleText":"家人留言","usingComponents":{}},
-css:".msg-hero {\r\n  border-radius: calc(var(--rpx) * 28); padding: calc(var(--rpx) * 32); color: #f4f0e6;\r\n  background: linear-gradient(155deg, #12241f 0%, #1c3a2f 60%, #24503f 100%);\r\n  box-shadow: 0 calc(var(--rpx) * 18) calc(var(--rpx) * 44) rgba(18, 36, 31, 0.22);\r\n}\r\n.msg-eyebrow { font-size: calc(var(--rpx) * 19); letter-spacing: calc(var(--rpx) * 4); color: #b9a37d; }\r\n.msg-title { font-size: calc(var(--rpx) * 44); font-weight: 700; margin-top: calc(var(--rpx) * 8); }\r\n.msg-sub { font-size: calc(var(--rpx) * 22); color: #a9bdb3; margin-top: calc(var(--rpx) * 6); }\r\n.msg-hero-icon { width: calc(var(--rpx) * 88); height: calc(var(--rpx) * 88); border-radius: calc(var(--rpx) * 24); background: rgba(255,255,255,.12); display: flex; align-items: center; justify-content: center; }\r\n.msg-device { margin-top: calc(var(--rpx) * 22); padding-top: calc(var(--rpx) * 16); border-top: calc(var(--rpx) * 1) solid rgba(255,255,255,.1); font-size: calc(var(--rpx) * 21); color: #b7c9c0; }\r\n.voice-entry { margin: calc(var(--rpx) * 20) calc(var(--rpx) * 24) 0; padding: calc(var(--rpx) * 22) calc(var(--rpx) * 24); display: flex; align-items: center; gap: calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 22); background: #fff; border: calc(var(--rpx) * 1) solid #ece6d8; box-shadow: 0 calc(var(--rpx) * 8) calc(var(--rpx) * 24) rgba(18,36,31,.05); }\r\n.voice-entry-main { flex: 1; }\r\n.voice-entry-title { font-size: calc(var(--rpx) * 26); font-weight: 700; color: #24483c; }\r\n.voice-entry-sub { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 21); color: #8a958f; }\r\n\r\n.message-item { display: flex; gap: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 22) 0; border-bottom: calc(var(--rpx) * 1) solid #edf0ea; }\r\n.message-item:last-child { border-bottom: none; }\r\n.message-avatar { width: calc(var(--rpx) * 68); height: calc(var(--rpx) * 68); border-radius: calc(var(--rpx) * 18); background: #e3efe9; color: #2f6b57; font-size: calc(var(--rpx) * 28); font-weight: 700; display: flex; align-items: center; justify-content: center; flex: 0 0 calc(var(--rpx) * 68); }\r\n.message-from { font-size: calc(var(--rpx) * 26); font-weight: 600; color: #24483c; }\r\n.message-time { font-size: calc(var(--rpx) * 20); color: #98a39d; }\r\n.message-text { font-size: calc(var(--rpx) * 26); color: #33463d; line-height: 1.55; margin-top: calc(var(--rpx) * 8); }\r\n.message-foot { display: flex; align-items: center; gap: calc(var(--rpx) * 10); margin-top: calc(var(--rpx) * 12); flex-wrap: wrap; }\r\n.tag-muted-light { background: #eef2ee; color: #6b7a73; }\r\n.message-play { margin-left: auto; display: flex; align-items: center; gap: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 21); color: #2f6b57; }\r\n.msg-composer { padding: calc(var(--rpx) * 26); }\r\n.composer-actions { display: flex; gap: calc(var(--rpx) * 12); align-items: center; margin-top: calc(var(--rpx) * 14); }\r\n.record-btn { flex: 1; height: calc(var(--rpx) * 68); border-radius: calc(var(--rpx) * 14); background: #24483c; color: #f4f0e6; display: flex; align-items: center; justify-content: center; gap: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 24); }\r\n.record-btn.on { background: #a8423a; }\r\n.reply-ref { font-size: calc(var(--rpx) * 21); color: #8a5f27; background: #f5ead8; padding: calc(var(--rpx) * 6) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 8); display: inline-block; margin-top: calc(var(--rpx) * 6); }\r\n.message-reply { margin-left: auto; font-size: calc(var(--rpx) * 21); color: #2f6b57; }\r\n.message-play { margin-left: calc(var(--rpx) * 12); }\r\n.reply-bar { font-size: calc(var(--rpx) * 21); color: #8a5f27; background: #f5ead8; border-radius: calc(var(--rpx) * 10); padding: calc(var(--rpx) * 10) calc(var(--rpx) * 14); margin-bottom: calc(var(--rpx) * 10); display: flex; justify-content: space-between; }\r\n.reply-cancel { color: #a8423a; }\r\n",
-render:function(__d){return __fl([__h("view",{class:"page"},__fl([__h("view",{class:"msg-hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"msg-eyebrow"},__fl(["FAMILY VOICE"]),null),__h("view",{class:"msg-title"},__fl(["家人留言"]),null),__h("view",{class:"msg-sub"},__fl(["说一句话或录一段声音，让云班长转达给家人"]),null)]),null),__h("view",{class:"msg-hero-icon"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/mic-2-white.png"},__fl([]),null)]),null)]),null),__fl([((__x[0](__d,{})) ? __h("view",{class:"msg-device"},__fl([(__s(__x[1](__d,{})) + " · " + __s(__x[2](__d,{})))]),null) : null)])]),null),__fl([((__x[3](__d,{})) ? __h("view",{id:"msg-voice",class:"voice-entry","onTap":"goVoice"},__fl([__h("view",{class:"voice-entry-main"},__fl([__h("view",{class:"voice-entry-title"},__fl(["我的声音"]),null),__h("view",{class:"voice-entry-sub"},__fl([(__s(__x[4](__d,{})))]),null)]),null),__h("view",{class:"tag tag-" + __s(__x[5](__d,{}))},__fl([(__s(__x[6](__d,{})))]),null)]),null) : null)]),__fl([((__x[7](__d,{})) ? __h("view",{class:"card mt-24"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-title"},__fl(["正在读取…"]),null)]),null)]),null) : ((__x[8](__d,{})) ? __h("view",{class:"card mt-24"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-xl",src:"assets/icons/mic-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有绑定设备"]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"goBind"},__fl(["去绑定"]),null)]),null) : __fl([__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["最近留言"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[9](__d,{})) + " 条")]),null)]),null),__fl([((__x[9](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[10](__d,{}),function(item,index,__s1){return __h("view",{class:"message-item"},__fl([__h("view",{class:"message-avatar"},__fl([(__s(__x[11](__d,__s1)))]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"message-from"},__fl([(__s(__x[12](__d,__s1)))]),null),__h("view",{class:"message-time"},__fl([(__s(__x[13](__d,__s1)))]),null)]),null),__fl([((__x[14](__d,__s1)) ? __h("view",{class:"reply-ref"},__fl([("回复 " + __s(__x[14](__d,__s1)))]),null) : null)]),__fl([((__x[15](__d,__s1)) ? __h("view",{class:"message-text"},__fl([(__s(__x[15](__d,__s1)))]),null) : null)]),__h("view",{class:"message-foot"},__fl([__h("view",{class:"tag " + __s(__x[16](__d,__s1))},__fl([(__s(__x[17](__d,__s1)))]),null),__fl([((__x[18](__d,__s1)) ? __h("view",{class:"tag tag-muted-light"},__fl(["语音"]),null) : null)]),__h("view",{class:"message-reply","data-item":__x[19](__d,__s1),"onTap":"replyTo"},__fl(["回复"]),null),__h("view",{class:"message-play","data-item":__x[19](__d,__s1),"onTap":"play"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/play-jade.png"},__fl([]),null),("\r\n                " + __s(__x[20](__d,__s1)) + "\r\n              ")]),null)]),null)]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/mic-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有留言"]),null),__h("view",{class:"empty-sub"},__fl(["录一段声音，让云班长替您说出来"]),null)]),null)]),null))])]),null),__h("view",{class:"card msg-composer"},__fl([__fl([((__x[21](__d,{})) ? __h("view",{class:"reply-bar"},__fl([("回复 " + __s(__x[22](__d,{})) + " "),__h("text",{class:"reply-cancel","onTap":"cancelReply"},__fl(["取消"]),null)]),null) : null)]),__h("view",{class:"field-label"},__fl(["写一句想说的话"]),null),__h("textarea",{class:"textarea",value:__x[23](__d,{}),maxlength:"200",placeholder:"例如：爸，今天降温，记得多穿点。","onInput":"onText"},__fl([]),null),__h("view",{class:"composer-actions"},__fl([__h("view",{class:"record-btn " + __s(__x[24](__d,{})),"onTap":"toggleRecord"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/mic-2-white.png"},__fl([]),null),("\r\n          " + __s(__x[25](__d,{})) + "\r\n        ")]),null),__h("button",{class:"btn btn-primary btn-sm",loading:__x[26](__d,{}),"onTap":"sendText"},__fl(["发送"]),null)]),null),__h("view",{class:"tiny muted mt-12"},__fl(["文字会由云班长播报；录音会保存并由机器人播放给家人听。机器人离线时留言先保存，上线后可重播。"]),null)]),null)])))]),__h("view",{class:"footer-note"},__fl(["家人留言仅绑定设备的家人可见。"]),null)]),null)]);},
-x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.online ? '在线' : '离线，留言会先保存');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device && (device.relation === 'owner' || device.relation === 'family'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceSub);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceTag);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (messages.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (messages);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.initial);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.fromName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.parentName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.text);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'played' ? 'tag-jade' : 'tag-copper');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.hasAudio);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.hasAudio ? '重播声音' : '再播一次');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (replyTo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (replyTo.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (text);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (recording ? 'on' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (recording ? '停止录音 ' + recordSeconds + 's' : '录一段声音');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (sending);}}}catch(err){return '';}}]
+css:".msg-hero {\r\n  border-radius: calc(var(--rpx) * 28); padding: calc(var(--rpx) * 32); color: #f4f0e6;\r\n  background: linear-gradient(155deg, #12241f 0%, #1c3a2f 60%, #24503f 100%);\r\n  box-shadow: 0 calc(var(--rpx) * 18) calc(var(--rpx) * 44) rgba(18, 36, 31, 0.22);\r\n}\r\n.msg-eyebrow { font-size: calc(var(--rpx) * 19); letter-spacing: calc(var(--rpx) * 4); color: #b9a37d; }\r\n.msg-title { font-size: calc(var(--rpx) * 44); font-weight: 700; margin-top: calc(var(--rpx) * 8); }\r\n.msg-sub { font-size: calc(var(--rpx) * 22); color: #a9bdb3; margin-top: calc(var(--rpx) * 6); }\r\n.msg-hero-icon { width: calc(var(--rpx) * 88); height: calc(var(--rpx) * 88); border-radius: calc(var(--rpx) * 24); background: rgba(255,255,255,.12); display: flex; align-items: center; justify-content: center; }\r\n.msg-device { margin-top: calc(var(--rpx) * 22); padding-top: calc(var(--rpx) * 16); border-top: calc(var(--rpx) * 1) solid rgba(255,255,255,.1); font-size: calc(var(--rpx) * 21); color: #b7c9c0; }\r\n.voice-entry { margin: calc(var(--rpx) * 20) calc(var(--rpx) * 24) 0; padding: calc(var(--rpx) * 22) calc(var(--rpx) * 24); display: flex; align-items: center; gap: calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 22); background: #fff; border: calc(var(--rpx) * 1) solid #ece6d8; box-shadow: 0 calc(var(--rpx) * 8) calc(var(--rpx) * 24) rgba(18,36,31,.05); }\r\n.voice-entry-main { flex: 1; }\r\n.voice-entry-title { font-size: calc(var(--rpx) * 26); font-weight: 700; color: #24483c; }\r\n.voice-entry-sub { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 21); color: #8a958f; }\r\n\r\n.message-item { display: flex; gap: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 22) 0; border-bottom: calc(var(--rpx) * 1) solid #edf0ea; }\r\n.message-item:last-child { border-bottom: none; }\r\n.message-avatar { width: calc(var(--rpx) * 68); height: calc(var(--rpx) * 68); border-radius: calc(var(--rpx) * 18); background: #e3efe9; color: #2f6b57; font-size: calc(var(--rpx) * 28); font-weight: 700; display: flex; align-items: center; justify-content: center; flex: 0 0 calc(var(--rpx) * 68); }\r\n.message-from { font-size: calc(var(--rpx) * 26); font-weight: 600; color: #24483c; }\r\n.message-time { font-size: calc(var(--rpx) * 20); color: #98a39d; }\r\n.message-text { font-size: calc(var(--rpx) * 26); color: #33463d; line-height: 1.55; margin-top: calc(var(--rpx) * 8); }\r\n.message-foot { display: flex; align-items: center; gap: calc(var(--rpx) * 10); margin-top: calc(var(--rpx) * 12); flex-wrap: wrap; }\r\n.tag-muted-light { background: #eef2ee; color: #6b7a73; }\r\n.message-play { margin-left: auto; display: flex; align-items: center; gap: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 21); color: #2f6b57; }\r\n.msg-composer { padding: calc(var(--rpx) * 26); }\r\n.composer-actions { display: flex; gap: calc(var(--rpx) * 12); align-items: center; margin-top: calc(var(--rpx) * 14); }\r\n.record-btn { flex: 1; height: calc(var(--rpx) * 68); border-radius: calc(var(--rpx) * 14); background: #24483c; color: #f4f0e6; display: flex; align-items: center; justify-content: center; gap: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 24); }\r\n.record-btn.on { background: #a8423a; }\r\n.reply-ref { font-size: calc(var(--rpx) * 21); color: #8a5f27; background: #f5ead8; padding: calc(var(--rpx) * 6) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 8); display: inline-block; margin-top: calc(var(--rpx) * 6); }\r\n.message-reply { margin-left: auto; font-size: calc(var(--rpx) * 21); color: #2f6b57; }\r\n.message-play { margin-left: calc(var(--rpx) * 12); }\r\n.reply-bar { font-size: calc(var(--rpx) * 21); color: #8a5f27; background: #f5ead8; border-radius: calc(var(--rpx) * 10); padding: calc(var(--rpx) * 10) calc(var(--rpx) * 14); margin-bottom: calc(var(--rpx) * 10); display: flex; justify-content: space-between; }\r\n.reply-cancel { color: #a8423a; }\r\n\r\n/* ---------- 紧急呼叫通知 ---------- */\r\n.notif-section { margin-top: calc(var(--rpx) * 26); }\r\n.notif-head { align-items: center; }\r\n.notif-badge {\r\n  min-width: calc(var(--rpx) * 34); height: calc(var(--rpx) * 34); padding: 0 calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 17);\r\n  display: inline-flex; align-items: center; justify-content: center;\r\n  font-size: calc(var(--rpx) * 20); font-weight: 700; color: #ffffff; background: #a8423a;\r\n}\r\n.notif-head-actions { display: flex; align-items: center; gap: calc(var(--rpx) * 20); flex: none; }\r\n.notif-refresh { font-size: calc(var(--rpx) * 22); color: #2f6b57; }\r\n.notif-readall { font-size: calc(var(--rpx) * 22); color: #a8423a; font-weight: 650; }\r\n.notif-error-banner {\r\n  display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 16);\r\n  margin-bottom: calc(var(--rpx) * 12); padding: calc(var(--rpx) * 16) calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 16);\r\n  background: #f8e7e4; color: #8d332c; font-size: calc(var(--rpx) * 22); line-height: 1.5;\r\n}\r\n.notif-error-ops { display: flex; align-items: center; gap: calc(var(--rpx) * 14); flex: none; }\r\n.notif-retry-link { color: #a8423a; font-weight: 650; }\r\n.notif-dismiss-link { color: #6b7a73; }\r\n.notif-notice {\r\n  margin-bottom: calc(var(--rpx) * 12); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 14);\r\n  font-size: calc(var(--rpx) * 22); color: #7b5a26; background: #f8f1e5;\r\n}\r\n.notif-state-card { padding: calc(var(--rpx) * 24) calc(var(--rpx) * 22); }\r\n.notif-card {\r\n  margin-top: calc(var(--rpx) * 14); padding: calc(var(--rpx) * 22) calc(var(--rpx) * 24); border-radius: calc(var(--rpx) * 22);\r\n  border: calc(var(--rpx) * 1) solid #edf0ea; background: #ffffff;\r\n}\r\n.notif-card.notif-unread {\r\n  border-color: #e2b4ab; background: #fffaf7;\r\n  box-shadow: 0 calc(var(--rpx) * 8) calc(var(--rpx) * 22) rgba(168, 66, 58, 0.08);\r\n}\r\n.notif-top { align-items: flex-start; }\r\n.notif-dot {\r\n  width: calc(var(--rpx) * 14); height: calc(var(--rpx) * 14); border-radius: 50%; flex: none; background: #a8423a;\r\n}\r\n.notif-title { flex: 1; min-width: 0; font-size: calc(var(--rpx) * 26); font-weight: 700; color: #12241f; line-height: 1.4; }\r\n.notif-time { flex: none; margin-left: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 20); color: #98a39d; }\r\n.notif-body { margin-top: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 24); line-height: 1.6; color: #33463d; word-break: break-all; }\r\n.notif-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--rpx) * 10); margin-top: calc(var(--rpx) * 14); }\r\n.notif-meta { font-size: calc(var(--rpx) * 21); color: #6b7a73; }\r\n.notif-detail {\r\n  margin-top: calc(var(--rpx) * 14); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 14);\r\n  background: #f7f8f5; border: calc(var(--rpx) * 1) solid #e8ede7;\r\n  font-size: calc(var(--rpx) * 22); line-height: 1.65; color: #4d5d55;\r\n}\r\n.notif-detail-row + .notif-detail-row { margin-top: calc(var(--rpx) * 4); }\r\n.notif-foot { display: flex; align-items: center; justify-content: space-between; margin-top: calc(var(--rpx) * 14); }\r\n.notif-type { font-size: calc(var(--rpx) * 20); color: #98a39d; }\r\n.notif-state { font-size: calc(var(--rpx) * 20); color: #98a39d; }\r\n.notif-expand { font-size: calc(var(--rpx) * 21); color: #2f6b57; }\r\n",
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__h("view",{class:"msg-hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"msg-eyebrow"},__fl([(__s(__x[0](__d,{})))]),null),__h("view",{class:"msg-title"},__fl([(__s(__x[1](__d,{})))]),null),__h("view",{class:"msg-sub"},__fl([(__s(__x[2](__d,{})))]),null)]),null),__h("view",{class:"msg-hero-icon"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/mic-2-white.png"},__fl([]),null)]),null)]),null),__fl([((__x[3](__d,{})) ? __h("view",{class:"msg-device"},__fl([(__s(__x[4](__d,{})) + " · " + __s(__x[5](__d,{})))]),null) : null)])]),null),__h("view",{id:"msg-notifications",class:"section notif-section"},__fl([__h("view",{class:"section-head notif-head"},__fl([__h("view",{class:"section-title row gap-8"},__fl(["紧急呼叫通知",__fl([((__x[6](__d,{})) ? __h("view",{class:"notif-badge"},__fl([(__s(__x[7](__d,{})))]),null) : null)])]),null),__h("view",{class:"notif-head-actions"},__fl([__h("text",{class:"notif-refresh","onTap":"refreshNotifications"},__fl([(__s(__x[8](__d,{})))]),null),__fl([((__x[6](__d,{})) ? __h("text",{class:"notif-readall","onTap":"markAllRead"},__fl([(__s(__x[9](__d,{})))]),null) : null)])]),null)]),null),__fl([((__x[10](__d,{})) ? __h("view",{class:"notif-error-banner"},__fl([__h("view",{class:"flex1"},__fl([(__s(__x[10](__d,{})))]),null),__h("view",{class:"notif-error-ops"},__fl([__h("text",{class:"notif-retry-link","onTap":"retryNotificationAction"},__fl(["重试"]),null),__h("text",{class:"notif-dismiss-link","onTap":"dismissNotificationAction"},__fl(["关闭"]),null)]),null)]),null) : null)]),__fl([((__x[11](__d,{})) ? __h("view",{class:"notif-notice"},__fl([(__s(__x[11](__d,{})))]),null) : null)]),__fl([((__x[12](__d,{})) ? __h("view",{class:"card notif-state-card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-mark"},__fl(["铃"]),null),__h("view",{class:"empty-title"},__fl(["正在读取通知…"]),null)]),null)]),null) : ((__x[13](__d,{})) ? __h("view",{class:"card notif-state-card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["通知暂不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[13](__d,{})))]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"refreshNotifications"},__fl(["重新加载"]),null)]),null) : ((__x[14](__d,{})) ? __h("view",{class:"card notif-state-card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-mark"},__fl(["铃"]),null),__h("view",{class:"empty-title"},__fl(["暂无紧急呼叫通知"]),null),__h("view",{class:"empty-sub"},__fl(["收到紧急呼叫或站内通知后会显示在这里"]),null)]),null)]),null) : __fl([__each(__x[15](__d,{}),function(item,index,__s1){return __h("view",{id:"notif-" + __s(__x[16](__d,__s1)),class:"card notif-card " + __s(__x[17](__d,__s1)),"data-id":__x[16](__d,__s1),"onTap":"openNotification"},__fl([__h("view",{class:"between notif-top"},__fl([__h("view",{class:"row gap-8 flex1"},__fl([__fl([((__x[18](__d,__s1)) ? __h("view",{class:"notif-dot"},__fl([]),null) : null)]),__h("view",{class:"notif-title"},__fl([(__s(__x[19](__d,__s1)))]),null)]),null),__h("view",{class:"notif-time"},__fl([(__s(__x[20](__d,__s1)))]),null)]),null),__fl([((__x[21](__d,__s1)) ? __h("view",{class:"notif-body"},__fl([(__s(__x[21](__d,__s1)))]),null) : null)]),__h("view",{class:"notif-meta-row"},__fl([__h("text",{class:"tag tag-" + __s(__x[22](__d,__s1))},__fl([(__s(__x[23](__d,__s1)))]),null),__fl([((__x[24](__d,__s1)) ? __h("text",{class:"notif-meta"},__fl([(__s(__x[24](__d,__s1)))]),null) : null)]),__fl([((__x[25](__d,__s1)) ? __h("text",{class:"notif-meta"},__fl([("联系人 " + __s(__x[26](__d,__s1)) + __s(__x[27](__d,__s1)))]),null) : null)]),__h("text",{class:"notif-meta"},__fl([("尝试 " + __s(__x[28](__d,__s1)) + " 次")]),null)]),null),__fl([((__x[29](__d,__s1)) ? __h("view",{class:"notif-detail"},__fl([__h("view",{class:"notif-detail-row"},__fl([("触发：" + __s(__x[30](__d,__s1)))]),null),__h("view",{class:"notif-detail-row"},__fl([("模式：" + __s(__x[31](__d,__s1)))]),null),__fl([((__x[32](__d,__s1)) ? __h("view",{class:"notif-detail-row"},__fl([("持续：" + __s(__x[32](__d,__s1)))]),null) : null)]),__fl([((__x[33](__d,__s1)) ? __h("view",{class:"notif-detail-row"},__fl([("摘要：" + __s(__x[33](__d,__s1)))]),null) : null)]),__fl([((__x[34](__d,__s1)) ? __h("view",{class:"notif-detail-row"},__fl([("原因：" + __s(__x[34](__d,__s1)))]),null) : null)]),__fl([((__x[18](__d,__s1)) ? __h("view",{class:"notif-detail-row"},__fl(["打开详情后将标记为已读"]),null) : null)])]),null) : null)]),__h("view",{class:"notif-foot"},__fl([__h("text",{class:"notif-type"},__fl([(__s(__x[35](__d,__s1)))]),null),__h("view",{class:"row gap-12"},__fl([__h("text",{class:"notif-state"},__fl([(__s(__x[36](__d,__s1)))]),null),__h("text",{class:"notif-expand"},__fl([(__s(__x[37](__d,__s1)))]),null)]),null)]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]))))])]),null),__fl([((__x[38](__d,{})) ? __h("view",{id:"msg-voice",class:"voice-entry","onTap":"goVoice"},__fl([__h("view",{class:"voice-entry-main"},__fl([__h("view",{class:"voice-entry-title"},__fl(["我的声音"]),null),__h("view",{class:"voice-entry-sub"},__fl([(__s(__x[39](__d,{})))]),null)]),null),__h("view",{class:"tag tag-" + __s(__x[40](__d,{}))},__fl([(__s(__x[41](__d,{})))]),null)]),null) : null)]),__fl([((__x[42](__d,{})) ? __fl([__fl([((__x[43](__d,{})) ? __h("view",{class:"card mt-24"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-title"},__fl(["正在读取…"]),null)]),null)]),null) : ((__x[44](__d,{})) ? __h("view",{class:"card mt-24"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-xl",src:"assets/icons/mic-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有绑定设备"]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"goBind"},__fl(["去绑定"]),null)]),null) : __fl([__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["最近留言"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[45](__d,{})) + " 条")]),null)]),null),__fl([((__x[45](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[46](__d,{}),function(item,index,__s2){return __h("view",{class:"message-item"},__fl([__h("view",{class:"message-avatar"},__fl([(__s(__x[47](__d,__s2)))]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"message-from"},__fl([(__s(__x[48](__d,__s2)))]),null),__h("view",{class:"message-time"},__fl([(__s(__x[20](__d,__s2)))]),null)]),null),__fl([((__x[49](__d,__s2)) ? __h("view",{class:"reply-ref"},__fl([("回复 " + __s(__x[49](__d,__s2)))]),null) : null)]),__fl([((__x[50](__d,__s2)) ? __h("view",{class:"message-text"},__fl([(__s(__x[50](__d,__s2)))]),null) : null)]),__h("view",{class:"message-foot"},__fl([__h("view",{class:"tag " + __s(__x[51](__d,__s2))},__fl([(__s(__x[23](__d,__s2)))]),null),__fl([((__x[52](__d,__s2)) ? __h("view",{class:"tag tag-muted-light"},__fl(["语音"]),null) : null)]),__h("view",{class:"message-reply","data-item":__x[53](__d,__s2),"onTap":"replyTo"},__fl(["回复"]),null),__h("view",{class:"message-play","data-item":__x[53](__d,__s2),"onTap":"play"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/play-jade.png"},__fl([]),null),("\r\n                  " + __s(__x[54](__d,__s2)) + "\r\n                ")]),null)]),null)]),null)]),String(item["id"]));},function(item,index,__s2){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/mic-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有留言"]),null),__h("view",{class:"empty-sub"},__fl(["录一段声音，让云班长替您说出来"]),null)]),null)]),null))])]),null),__h("view",{class:"card msg-composer"},__fl([__fl([((__x[55](__d,{})) ? __h("view",{class:"reply-bar"},__fl([("回复 " + __s(__x[56](__d,{})) + " "),__h("text",{class:"reply-cancel","onTap":"cancelReply"},__fl(["取消"]),null)]),null) : null)]),__h("view",{class:"field-label"},__fl(["写一句想说的话"]),null),__h("textarea",{class:"textarea",value:__x[57](__d,{}),maxlength:"200",placeholder:"例如：爸，今天降温，记得多穿点。","onInput":"onText"},__fl([]),null),__h("view",{class:"composer-actions"},__fl([__h("view",{class:"record-btn " + __s(__x[58](__d,{})),"onTap":"toggleRecord"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/mic-2-white.png"},__fl([]),null),("\r\n            " + __s(__x[59](__d,{})) + "\r\n          ")]),null),__h("button",{class:"btn btn-primary btn-sm",loading:__x[60](__d,{}),"onTap":"sendText"},__fl(["发送"]),null)]),null),__h("view",{class:"tiny muted mt-12"},__fl(["文字会由云班长播报；录音会保存并由机器人播放给家人听。机器人离线时留言先保存，上线后可重播。"]),null)]),null)])))])]) : null)]),__h("view",{class:"footer-note"},__fl([(__s(__x[61](__d,{})))]),null)]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (isStaff ? 'STATION NOTICES' : 'FAMILY VOICE');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (isStaff ? '消息通知' : '家人留言');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (isStaff ? '紧急呼叫与站内通知' : '说一句话或录一段声音，让云班长转达给家人');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (isStaff ? '服务站顾问' : (device.online ? '在线' : '离线，留言会先保存'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (unreadCount > 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (unreadCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (notifLoading ? '加载中…' : '刷新');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (notifReadAllBusy ? '处理中…' : '全部已读');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (notifActionError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (notifActionNotice);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (notifLoading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (notifError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!notifications.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (notifications);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.read ? '' : 'notif-unread');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!item.read);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.body);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.contactName || item.contactNumber);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.contactName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.contactNumber ? ' ' + item.contactNumber : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.attempt);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.expanded);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.triggerText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.modeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.durationText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.summary);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.reason);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.typeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (notifBusyId === item.id ? '标记已读中…' : (item.read ? '已读' : '未读'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.expanded ? '收起详情 ˄' : '查看详情 ˅');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!isStaff && device && (device.relation === 'owner' || device.relation === 'family'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceSub);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceTag);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!isStaff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (messages.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (messages);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.initial);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.fromName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.parentName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.text);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'played' ? 'tag-jade' : 'tag-copper');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.hasAudio);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.hasAudio ? '重播声音' : '再播一次');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (replyTo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (replyTo.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (text);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (recording ? 'on' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (recording ? '停止录音 ' + recordSeconds + 's' : '录一段声音');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (sending);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (isStaff ? '仅展示与本人账号相关的站内通知，未读状态按账号保存。' : '家人留言仅绑定设备的家人可见；紧急呼叫通知按账号单独展示。');}}}catch(err){return '';}}]
 });
 __page("pages/voice/index",{
 cfg:{"navigationBarTitleText":"我的声音","usingComponents":{}},
@@ -5069,7 +10795,7 @@ x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusTone === 'jad
 __page("pages/rituals/index",{
 cfg:{"navigationBarTitleText":"每日仪式","usingComponents":{}},
 css:".ritual-hero {\n  border-radius: calc(var(--rpx) * 28); padding: calc(var(--rpx) * 32); color: #f4f0e6;\n  background: linear-gradient(155deg, #12241f 0%, #1c3a2f 60%, #24503f 100%);\n  box-shadow: 0 calc(var(--rpx) * 18) calc(var(--rpx) * 44) rgba(18, 36, 31, 0.22);\n}\n.ritual-eyebrow { font-size: calc(var(--rpx) * 19); letter-spacing: calc(var(--rpx) * 4); color: #b9a37d; }\n.ritual-title { font-size: calc(var(--rpx) * 44); font-weight: 700; margin-top: calc(var(--rpx) * 8); }\n.ritual-sub { font-size: calc(var(--rpx) * 22); color: #a9bdb3; margin-top: calc(var(--rpx) * 6); }\n.ritual-hero-icon { width: calc(var(--rpx) * 88); height: calc(var(--rpx) * 88); border-radius: calc(var(--rpx) * 24); background: rgba(255,255,255,.12); display: flex; align-items: center; justify-content: center; }\n.ritual-device { margin-top: calc(var(--rpx) * 22); padding-top: calc(var(--rpx) * 16); border-top: calc(var(--rpx) * 1) solid rgba(255,255,255,.1); font-size: calc(var(--rpx) * 21); color: #b7c9c0; }\n.preset { background: #ffffff; border-radius: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 20); border: calc(var(--rpx) * 1) solid rgba(18,36,31,.06); }\n.preset.active { border-color: #2f6b57; background: #eef6f1; }\n.preset-icon { width: calc(var(--rpx) * 56); height: calc(var(--rpx) * 56); border-radius: calc(var(--rpx) * 16); background: #e3efe9; display: flex; align-items: center; justify-content: center; }\n.preset-name { font-size: calc(var(--rpx) * 26); font-weight: 650; color: #24483c; margin-top: calc(var(--rpx) * 10); }\n.preset-desc { font-size: calc(var(--rpx) * 20); color: #8a9a92; margin-top: calc(var(--rpx) * 2); }\n.preset-time { font-size: calc(var(--rpx) * 22); color: #a8732f; margin-top: calc(var(--rpx) * 8); font-weight: 600; }\n.week-row {\n  display: grid; grid-template-columns: repeat(7, 1fr); gap: calc(var(--rpx) * 8); margin-top: calc(var(--rpx) * 8);\n}\n.week-chip {\n  height: calc(var(--rpx) * 64); padding: 0; border-radius: calc(var(--rpx) * 14);\n  display: flex; align-items: center; justify-content: center;\n  background: #f7f5ee; color: #6b7a73; font-size: calc(var(--rpx) * 20);\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.08);\n}\n.week-chip.active {\n  background: #24483c; color: #f4f0e6; border-color: #24483c;\n  box-shadow: 0 calc(var(--rpx) * 6) calc(var(--rpx) * 14) rgba(36, 72, 60, 0.18);\n}\n.tag-muted-light { background: #eef2ee; color: #6b7a73; }\n",
-render:function(__d){return __fl([__h("view",{class:"page"},__fl([__h("view",{class:"ritual-hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"ritual-eyebrow"},__fl(["DAILY RITUAL"]),null),__h("view",{class:"ritual-title"},__fl(["每日仪式"]),null),__h("view",{class:"ritual-sub"},__fl(["到点由云班长主动陪伴，不需要您开口"]),null)]),null),__h("view",{class:"ritual-hero-icon"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/sun-white.png"},__fl([]),null)]),null)]),null),__fl([((__x[0](__d,{})) ? __h("view",{class:"ritual-device"},__fl([(__s(__x[1](__d,{})) + " · " + __s(__x[2](__d,{})))]),null) : null)])]),null),__fl([((__x[3](__d,{})) ? __h("view",{class:"card mt-24"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-title"},__fl(["正在读取…"]),null)]),null)]),null) : ((__x[4](__d,{})) ? __h("view",{class:"card mt-24"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-xl",src:"assets/icons/sun-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有绑定设备"]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"goBind"},__fl(["去绑定"]),null)]),null) : __fl([__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["新建仪式"]),null)]),null),__h("view",{class:"grid-2"},__fl([__each(__x[5](__d,{}),function(item,index,__s1){return __h("view",{class:"preset " + __s(__x[6](__d,__s1)),"data-item":__x[7](__d,__s1),"onTap":"pickPreset"},__fl([__h("view",{class:"preset-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/" + __s(__x[8](__d,__s1)) + "-jade.png"},__fl([]),null)]),null),__h("view",{class:"preset-name"},__fl([(__s(__x[9](__d,__s1)))]),null),__h("view",{class:"preset-desc"},__fl([(__s(__x[10](__d,__s1)))]),null),__h("view",{class:"preset-time"},__fl([(__s(__x[11](__d,__s1)))]),null)]),String(item["code"]));},function(item,index,__s1){return String(item["code"]);},{},"item","index")]),null),__h("view",{class:"card mt-16"},__fl([__h("view",{class:"field-label"},__fl(["时间"]),null),__h("picker",{mode:"time",value:__x[12](__d,{}),"onChange":"onTime"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[12](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__h("view",{class:"field-label"},__fl(["重复"]),null),__h("view",{class:"week-row"},__fl([__each(__x[13](__d,{}),function(item,index,__s2){return __h("view",{class:"week-chip " + __s(__x[14](__d,__s2)),"data-day":__x[15](__d,__s2),"onTap":"toggleWeek"},__fl([("周" + __s(__x[16](__d,__s2)))]),String(item["value"]));},function(item,index,__s2){return String(item["value"]);},{},"item","index")]),null),__h("button",{class:"btn btn-primary btn-block mt-20",loading:__x[17](__d,{}),"onTap":"create"},__fl(["保存仪式"]),null)]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["已设置"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[18](__d,{})) + " 个")]),null)]),null),__fl([((__x[18](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[19](__d,{}),function(item,index,__s3){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[20](__d,__s3)) + " · " + __s(__x[21](__d,__s3)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[22](__d,__s3)) + " · " + __s(__x[23](__d,__s3)))]),null)]),null),__h("view",{class:"tag " + __s(__x[24](__d,__s3)),"data-item":__x[7](__d,__s3),"onTap":"toggle"},__fl([(__s(__x[25](__d,__s3)))]),null),__h("view",{class:"tag tag-danger","data-item":__x[7](__d,__s3),"onTap":"remove"},__fl(["删除"]),null)]),String(item["id"]));},function(item,index,__s3){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/sun-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有每日仪式"]),null),__h("view",{class:"empty-sub"},__fl(["早上问好、晚上放松、按时吃药"]),null)]),null)]),null))])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["纪念日"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[26](__d,{})) + " 个")]),null)]),null),__fl([((__x[26](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[27](__d,{}),function(item,index,__s4){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/cake-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[28](__d,__s4)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[29](__d,__s4)) + " · " + __s(__x[30](__d,__s4)) + __s(__x[31](__d,__s4)))]),null)]),null),__h("view",{class:"tag tag-danger","data-item":__x[7](__d,__s4),"onTap":"deleteAnniversary"},__fl(["删除"]),null)]),String(item["id"]));},function(item,index,__s4){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["还没有纪念日"]),null),__h("view",{class:"empty-sub"},__fl(["生日、入伍、结婚纪念，到点主动陪伴"]),null)]),null)]),null))]),__h("view",{class:"card mt-16"},__fl([__h("view",{class:"card-title"},__fl(["添加纪念日"]),null),__h("view",{class:"field-label"},__fl(["名称"]),null),__h("input",{class:"input",value:__x[32](__d,{}),maxlength:"40",placeholder:"例如：老班长生日","onInput":"onAnnivTitle"},__fl([]),null),__h("view",{class:"field-label"},__fl(["家人称呼"]),null),__h("input",{class:"input",value:__x[33](__d,{}),maxlength:"20",placeholder:"例如：爸爸","onInput":"onAnnivPerson"},__fl([]),null),__h("view",{class:"row gap-12 mt-12"},__fl([__h("picker",{class:"flex1",mode:"date",value:__x[34](__d,{}),"onChange":"onAnnivDate"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[34](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__h("picker",{class:"flex1",mode:"selector",range:__x[35](__d,{}),rangeKey:"label","onChange":"pickAnnivKind"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[36](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]),null),__h("button",{class:"btn btn-copper btn-block mt-16","onTap":"addAnniversary"},__fl(["添加纪念日"]),null)]),null)]),null),__h("view",{class:"banner mt-24"},__fl(["仪式到点自动开演；电量不足或离线时会在后台记录“未开演”，不会伪造成功。"]),null)])))]),__h("view",{class:"footer-note"},__fl(["每日仪式保存在设备排期，可在后台查看执行记录。"]),null)]),null)]);},
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__h("view",{class:"ritual-hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"ritual-eyebrow"},__fl(["DAILY RITUAL"]),null),__h("view",{class:"ritual-title"},__fl(["每日仪式"]),null),__h("view",{class:"ritual-sub"},__fl(["到点由云班长主动陪伴，不需要您开口"]),null)]),null),__h("view",{class:"ritual-hero-icon"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/sun-white.png"},__fl([]),null)]),null)]),null),__fl([((__x[0](__d,{})) ? __h("view",{class:"ritual-device"},__fl([(__s(__x[1](__d,{})) + " · " + __s(__x[2](__d,{})))]),null) : null)])]),null),__fl([((__x[3](__d,{})) ? __h("view",{class:"card mt-24"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-title"},__fl(["正在读取…"]),null)]),null)]),null) : ((__x[4](__d,{})) ? __h("view",{class:"card mt-24"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-xl",src:"assets/icons/sun-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有绑定设备"]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"goBind"},__fl(["去绑定"]),null)]),null) : __fl([__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["新建仪式"]),null)]),null),__h("view",{class:"grid-2"},__fl([__each(__x[5](__d,{}),function(item,index,__s1){return __h("view",{class:"preset " + __s(__x[6](__d,__s1)),"data-item":__x[7](__d,__s1),"onTap":"pickPreset"},__fl([__h("view",{class:"preset-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/" + __s(__x[8](__d,__s1)) + "-jade.png"},__fl([]),null)]),null),__h("view",{class:"preset-name"},__fl([(__s(__x[9](__d,__s1)))]),null),__h("view",{class:"preset-desc"},__fl([(__s(__x[10](__d,__s1)))]),null),__h("view",{class:"preset-time"},__fl([(__s(__x[11](__d,__s1)))]),null)]),String(item["code"]));},function(item,index,__s1){return String(item["code"]);},{},"item","index")]),null),__h("view",{class:"card mt-16"},__fl([__h("view",{class:"field-label"},__fl(["时间"]),null),__h("picker",{mode:"time",value:__x[12](__d,{}),"onChange":"onTime"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[12](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__h("view",{class:"field-label"},__fl(["重复"]),null),__h("view",{class:"week-row"},__fl([__each(__x[13](__d,{}),function(item,index,__s2){return __h("view",{class:"week-chip " + __s(__x[14](__d,__s2)),"data-day":__x[15](__d,__s2),"onTap":"toggleWeek"},__fl([("周" + __s(__x[16](__d,__s2)))]),String(item["value"]));},function(item,index,__s2){return String(item["value"]);},{},"item","index")]),null),__h("button",{class:"btn btn-primary btn-block mt-20",loading:__x[17](__d,{}),"onTap":"create"},__fl(["保存仪式"]),null)]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["已设置"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[18](__d,{})) + " 个")]),null)]),null),__fl([((__x[18](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[19](__d,{}),function(item,index,__s3){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[20](__d,__s3)) + " · " + __s(__x[21](__d,__s3)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[22](__d,__s3)) + " · " + __s(__x[23](__d,__s3)))]),null)]),null),__h("view",{class:"tag " + __s(__x[24](__d,__s3)),"data-item":__x[7](__d,__s3),"onTap":"toggle"},__fl([(__s(__x[25](__d,__s3)))]),null),__h("view",{class:"tag tag-danger","data-item":__x[7](__d,__s3),"onTap":"remove"},__fl(["删除"]),null)]),String(item["id"]));},function(item,index,__s3){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/sun-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有每日仪式"]),null),__h("view",{class:"empty-sub"},__fl(["早上问好、晚上放松、按时吃药"]),null)]),null)]),null))])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["纪念日"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[26](__d,{})) + " 个")]),null)]),null),__fl([((__x[26](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[27](__d,{}),function(item,index,__s4){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/cake-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[28](__d,__s4)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[29](__d,__s4)) + " · " + __s(__x[30](__d,__s4)) + __s(__x[31](__d,__s4)))]),null)]),null),__h("view",{class:"tag tag-danger","data-item":__x[7](__d,__s4),"onTap":"deleteAnniversary"},__fl(["删除"]),null)]),String(item["id"]));},function(item,index,__s4){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["还没有纪念日"]),null),__h("view",{class:"empty-sub"},__fl(["生日、入伍、结婚纪念，到点主动陪伴"]),null)]),null)]),null))]),__h("view",{class:"card mt-16"},__fl([__h("view",{class:"card-title"},__fl(["添加纪念日"]),null),__h("view",{class:"field-label"},__fl(["名称"]),null),__h("input",{class:"input",value:__x[32](__d,{}),maxlength:"40",placeholder:"例如：老班长生日","onInput":"onAnnivTitle"},__fl([]),null),__h("view",{class:"field-label"},__fl(["家人称呼"]),null),__h("input",{class:"input",value:__x[33](__d,{}),maxlength:"20",placeholder:"例如：爸爸","onInput":"onAnnivPerson"},__fl([]),null),__h("view",{class:"row gap-12 mt-12"},__fl([__h("picker",{class:"flex1",mode:"date",value:__x[34](__d,{}),"onChange":"onAnnivDate"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[34](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__h("picker",{class:"flex1",mode:"selector",range:__x[35](__d,{}),rangeKey:"label","onChange":"pickAnnivKind"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[36](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]),null),__h("button",{class:"btn btn-copper btn-block mt-16","onTap":"addAnniversary"},__fl(["添加纪念日"]),null)]),null)]),null),__h("view",{class:"banner mt-24"},__fl(["仪式到点自动开演；电量不足或离线时会在后台记录“未开演”，不会伪造成功。"]),null)])))]),__h("view",{class:"footer-note"},__fl(["每日仪式保存在设备排期中，可在后台查看安排。"]),null)]),null)]);},
 x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.online ? '在线' : '离线，仪式会记录未开演');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (presets);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (programCode === item.code ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.icon);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.desc);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.time);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (timeOfDay);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (weekOptions);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.active ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.value);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.label);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (creating);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (rituals.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (rituals);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeOfDay);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.programName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.weekdayText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.enabled ? 'tag-jade' : 'tag-muted-light');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.enabled ? '启用' : '停用');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (anniversaries.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (anniversaries);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.dateText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.kindLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.personName ? ' · ' + item.personName : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (annivTitle);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (annivPerson);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (annivDate);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (annivKinds);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (annivKindLabel);}}}catch(err){return '';}}]
 });
 __page("pages/appointment/index",{
@@ -5080,9 +10806,15 @@ x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (device);}}}catch(er
 });
 __page("pages/mine/index",{
 cfg:{"navigationBarTitleText":"我的","enablePullDownRefresh":true,"backgroundTextStyle":"dark","usingComponents":{}},
-css:".music-entry-icon { background: linear-gradient(145deg, #2f6b57, #1b3e31); }\n\n.mine-hero {\n  position: relative;\n  overflow: hidden;\n  border-radius: calc(var(--rpx) * 32);\n  padding: calc(var(--rpx) * 32) calc(var(--rpx) * 30) 0;\n  color: #f4f0e6;\n  background:\n    radial-gradient(calc(var(--rpx) * 420) calc(var(--rpx) * 240) at 92% -4%, rgba(217, 176, 113, 0.26), rgba(217, 176, 113, 0) 62%),\n    linear-gradient(155deg, #10211b 0%, #1c3a2f 56%, #285541 100%);\n  box-shadow: 0 calc(var(--rpx) * 20) calc(var(--rpx) * 50) rgba(18, 36, 31, 0.24);\n}\n.hero-orb { position: absolute; border-radius: 50%; pointer-events: none; }\n.hero-orb-a { width: calc(var(--rpx) * 220); height: calc(var(--rpx) * 220); right: calc(var(--rpx) * -80); bottom: calc(var(--rpx) * -100); border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.22); }\n.hero-orb-b { width: calc(var(--rpx) * 120); height: calc(var(--rpx) * 120); right: calc(var(--rpx) * 70); bottom: calc(var(--rpx) * 10); border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.12); }\n.hero-top { position: relative; z-index: 2; display: flex; align-items: flex-start; gap: calc(var(--rpx) * 20); }\n.hero-avatar-wrap { position: relative; flex: 0 0 calc(var(--rpx) * 116); }\n.hero-avatar,\n.hero-avatar-img {\n  width: calc(var(--rpx) * 116); height: calc(var(--rpx) * 116); border-radius: calc(var(--rpx) * 32); display: block;\n  background: radial-gradient(circle at 30% 25%, #d9b071, #a8732f 72%);\n  color: #12241f; font-size: calc(var(--rpx) * 44); font-weight: 800;\n  display: flex; align-items: center; justify-content: center;\n  box-shadow: inset 0 0 0 calc(var(--rpx) * 2) rgba(255, 255, 255, 0.28);\n}\n.hero-avatar-edit {\n  position: absolute; left: 50%; bottom: calc(var(--rpx) * -8); transform: translateX(-50%);\n  font-size: calc(var(--rpx) * 18); color: #f4f0e6; background: rgba(18, 36, 31, 0.72);\n  border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.18); padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12);\n  border-radius: calc(var(--rpx) * 14); white-space: nowrap;\n}\n.hero-name-row { display: flex; align-items: center; gap: calc(var(--rpx) * 12); flex-wrap: wrap; }\n.hero-name { font-size: calc(var(--rpx) * 38); font-weight: 700; letter-spacing: calc(var(--rpx) * 1); }\n.hero-role {\n  font-size: calc(var(--rpx) * 20); color: #d9c29a; background: rgba(217, 176, 113, 0.16);\n  border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.28); padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 14);\n}\n.hero-line { font-size: calc(var(--rpx) * 22); color: #b7c9c0; margin-top: calc(var(--rpx) * 6); }\n.hero-line-soft { color: #94a89e; font-size: calc(var(--rpx) * 20); }\n.hero-edit {\n  flex: 0 0 auto; font-size: calc(var(--rpx) * 21); color: #e8d5b0; padding: calc(var(--rpx) * 8) calc(var(--rpx) * 16);\n  border-radius: calc(var(--rpx) * 18); background: rgba(255, 255, 255, 0.1);\n}\n.hero-device {\n  position: relative; z-index: 2; display: flex; align-items: center; gap: calc(var(--rpx) * 10);\n  margin-top: calc(var(--rpx) * 24); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\n  background: rgba(255, 255, 255, 0.08);\n}\n.hero-device-name { font-size: calc(var(--rpx) * 23); color: #f0e8d8; font-weight: 550; }\n.hero-device-meta { font-size: calc(var(--rpx) * 20); color: #a7bbb0; }\n.hero-switch { margin-left: auto; font-size: calc(var(--rpx) * 21); color: #e2c796; }\n.hero-stats {\n  position: relative; z-index: 2;\n  display: grid; grid-template-columns: repeat(4, 1fr);\n  margin: calc(var(--rpx) * 24) calc(var(--rpx) * -30) 0; padding: calc(var(--rpx) * 20) calc(var(--rpx) * 10) calc(var(--rpx) * 24);\n  border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\n  background: rgba(0, 0, 0, 0.1);\n}\n.hero-stat { text-align: center; border-right: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.08); }\n.hero-stat:last-child { border-right: none; }\n.hero-stat-value { font-size: calc(var(--rpx) * 34); font-weight: 700; color: #f0d9b5; line-height: 1.2; }\n.hero-stat-label { font-size: calc(var(--rpx) * 19); color: #9fb3a8; margin-top: calc(var(--rpx) * 4); }\n\n.edit-card { border-color: rgba(47, 107, 87, 0.16); }\n.edit-head { display: flex; align-items: flex-start; justify-content: space-between; gap: calc(var(--rpx) * 16); }\n.edit-avatar-row { display: flex; align-items: center; gap: calc(var(--rpx) * 20); margin-top: calc(var(--rpx) * 20); }\n.avatar-btn {\n  width: calc(var(--rpx) * 120); height: calc(var(--rpx) * 120); padding: 0; border-radius: calc(var(--rpx) * 30);\n  background: #f4f2ec; overflow: hidden; display: flex; align-items: center; justify-content: center;\n  flex: 0 0 calc(var(--rpx) * 120);\n}\n.avatar-btn::after { border: none; }\n.avatar-preview { width: calc(var(--rpx) * 120); height: calc(var(--rpx) * 120); }\n\n.staff-overview { border-color: rgba(168, 115, 47, 0.22); }\n.staff-grid {\n  display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(var(--rpx) * 10);\n  margin-top: calc(var(--rpx) * 22); padding: calc(var(--rpx) * 18) 0; border-top: calc(var(--rpx) * 1) solid #edf0ea; border-bottom: calc(var(--rpx) * 1) solid #edf0ea;\n}\n.staff-cell { text-align: center; }\n.staff-value { font-size: calc(var(--rpx) * 32); font-weight: 700; color: #24483c; line-height: 1.2; }\n.staff-label { font-size: calc(var(--rpx) * 19); color: #7c8b83; margin-top: calc(var(--rpx) * 4); }\n\n.service-live {\n  position: relative; overflow: hidden; border: none;\n  background: linear-gradient(150deg, #2b2117 0%, #4a331c 62%, #6b4722 100%);\n  color: #f8f2e6; box-shadow: 0 calc(var(--rpx) * 16) calc(var(--rpx) * 36) rgba(74, 51, 28, 0.24);\n}\n.service-live::after {\n  content: \"\"; position: absolute; right: calc(var(--rpx) * -60); top: calc(var(--rpx) * -70);\n  width: calc(var(--rpx) * 220); height: calc(var(--rpx) * 220); border-radius: 50%;\n  background: radial-gradient(circle, rgba(217, 176, 113, 0.3), rgba(217, 176, 113, 0) 68%);\n}\n.live-top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; }\n.live-label { font-size: calc(var(--rpx) * 22); color: #d8c3a1; }\n.live-status { font-size: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 3) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 14); background: rgba(255, 255, 255, 0.14); color: #f4e6cd; }\n.live-status.called { background: #d9b071; color: #3a2a15; }\n.live-number { position: relative; z-index: 2; font-size: calc(var(--rpx) * 62); font-weight: 800; letter-spacing: calc(var(--rpx) * 5); color: #f0d9b5; margin-top: calc(var(--rpx) * 10); font-family: \"SF Mono\", Menlo, monospace; }\n.live-meta { position: relative; z-index: 2; font-size: calc(var(--rpx) * 23); color: #e2d3bd; }\n.live-cta { position: relative; z-index: 2; margin-top: calc(var(--rpx) * 16); font-size: calc(var(--rpx) * 22); color: #d9b071; }\n\n.appt-card { display: flex; align-items: center; gap: calc(var(--rpx) * 20); }\n.appt-date {\n  flex: 0 0 calc(var(--rpx) * 104); height: calc(var(--rpx) * 116); border-radius: calc(var(--rpx) * 20);\n  background: #e3efe9; color: #2f6b57; display: flex; flex-direction: column;\n  align-items: center; justify-content: center; line-height: 1.1;\n}\n.appt-month { font-size: calc(var(--rpx) * 19); color: #5d7d6e; }\n.appt-day { font-size: calc(var(--rpx) * 42); font-weight: 800; }\n.appt-week { font-size: calc(var(--rpx) * 18); color: #7c9488; margin-top: calc(var(--rpx) * 2); }\n.last-service { display: flex; align-items: center; gap: calc(var(--rpx) * 18); }\n.last-rated { text-align: right; color: #a8732f; font-size: calc(var(--rpx) * 24); letter-spacing: calc(var(--rpx) * 2); }\n.last-rated-label { font-size: calc(var(--rpx) * 18); color: #8fa096; letter-spacing: 0; margin-top: calc(var(--rpx) * 2); }\n.service-empty { padding: calc(var(--rpx) * 34) calc(var(--rpx) * 20); }\n.service-empty .btn { min-width: calc(var(--rpx) * 160); }\n\n.service-tile {\n  background: #ffffff; border-radius: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 22) calc(var(--rpx) * 6) calc(var(--rpx) * 18);\n  text-align: center; border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06);\n  box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.03);\n}\n.service-tile:active { background: #f1f6f2; }\n.service-tile-icon {\n  width: calc(var(--rpx) * 64); height: calc(var(--rpx) * 64); margin: 0 auto calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 18);\n  background: #e3efe9; display: flex; align-items: center; justify-content: center;\n}\n.service-tile-label { font-size: calc(var(--rpx) * 21); color: #33463d; }\n\n.mini-count {\n  min-width: calc(var(--rpx) * 40); height: calc(var(--rpx) * 40); padding: 0 calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 20);\n  background: #eef2ee; color: #5d6d64; font-size: calc(var(--rpx) * 20);\n  display: flex; align-items: center; justify-content: center;\n}\n.setting-row { padding: calc(var(--rpx) * 8) 0 calc(var(--rpx) * 4); }\n.advanced-panel {\n  margin-top: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 18); background: #f7f5ee;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06);\n}\n.advanced-row { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 12); }\n.advanced-danger {\n  margin-top: calc(var(--rpx) * 18); padding-top: calc(var(--rpx) * 18); border-top: calc(var(--rpx) * 1) solid #edf0ea;\n  text-align: center; color: #a8423a; font-size: calc(var(--rpx) * 24);\n}\n",
-render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["云"]),null),__h("view",{class:"empty-title"},__fl(["正在整理您的页面…"]),null)]),null)]),null) : ((__x[1](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["资料没有加载成功"]),null),__h("view",{class:"empty-sub"},__fl(["下拉刷新，或退出后重新登录"]),null)]),null)]),null) : __fl([__h("view",{class:"mine-hero"},__fl([__h("view",{class:"hero-orb hero-orb-a"},__fl([]),null),__h("view",{class:"hero-orb hero-orb-b"},__fl([]),null),__h("view",{class:"hero-top"},__fl([__h("view",{class:"hero-avatar-wrap","onTap":"toggleEdit"},__fl([__fl([((__x[2](__d,{})) ? __h("image",{class:"hero-avatar-img",src:__x[2](__d,{}),mode:"aspectFill"},__fl([]),null) : __h("view",{class:"hero-avatar"},__fl([(__s(__x[3](__d,{})))]),null))]),__h("view",{class:"hero-avatar-edit"},__fl(["编辑"]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"hero-name-row"},__fl([__h("view",{class:"hero-name"},__fl([(__s(__x[4](__d,{})))]),null),__h("view",{class:"hero-role"},__fl([(__s(__x[5](__d,{})))]),null)]),null),__h("view",{class:"hero-line"},__fl([(__s(__x[6](__d,{})))]),null),__h("view",{class:"hero-line hero-line-soft"},__fl([(__s(__x[7](__d,{})) + " · 加入于 " + __s(__x[8](__d,{})))]),null)]),null),__h("view",{class:"hero-edit","onTap":"toggleEdit"},__fl([(__s(__x[9](__d,{})))]),null)]),null),__fl([((__x[10](__d,{})) ? __h("view",{class:"hero-device"},__fl([__h("view",{class:"dot " + __s(__x[11](__d,{}))},__fl([]),null),__h("text",{class:"hero-device-name"},__fl([(__s(__x[12](__d,{})))]),null),__h("text",{class:"hero-device-meta"},__fl([(__s(__x[13](__d,{})) + " · " + __s(__x[14](__d,{})))]),null),__fl([((__x[15](__d,{})) ? __h("text",{class:"hero-switch","onTap":"chooseDevice",stop:true},__fl(["切换"]),null) : null)])]),null) : null)]),__h("view",{class:"hero-stats"},__fl([__each(__x[16](__d,{}),function(item,index,__s1){return __h("view",{class:"hero-stat"},__fl([__h("view",{class:"hero-stat-value"},__fl([(__s(__x[17](__d,__s1)))]),null),__h("view",{class:"hero-stat-label"},__fl([(__s(__x[18](__d,__s1)))]),null)]),String(item["label"]));},function(item,index,__s1){return String(item["label"]);},{},"item","index")]),null)]),null),__fl([((__x[19](__d,{})) ? __h("view",{class:"card edit-card mt-20"},__fl([__h("view",{class:"edit-head"},__fl([__h("view",{},__fl([__h("view",{class:"card-title"},__fl(["编辑个人资料"]),null),__h("view",{class:"card-sub"},__fl(["称呼会用于欢迎语、表演与家人留言"]),null)]),null),__h("view",{class:"tag " + __s(__x[20](__d,{}))},__fl([(__s(__x[21](__d,{})))]),null)]),null),__h("view",{class:"edit-avatar-row"},__fl([__h("button",{class:"avatar-btn",openType:"chooseAvatar","onChooseavatar":"onChooseAvatar"},__fl([__fl([((__x[2](__d,{})) ? __h("image",{class:"avatar-preview",src:__x[2](__d,{}),mode:"aspectFill"},__fl([]),null) : __h("text",{class:"muted small"},__fl(["选择头像"]),null))])]),null),__h("view",{class:"tiny muted flex1"},__fl(["头像仅用于小程序内身份展示；不用于人脸识别。"]),null)]),null),__h("view",{class:"field-label"},__fl(["昵称 / 称呼"]),null),__h("input",{class:"input",type:"nickname",value:__x[22](__d,{}),maxlength:"20",placeholder:"怎么称呼您","onInput":"onNickname"},__fl([]),null),__h("view",{class:"field-label"},__fl(["手机号（预约、取号时使用）"]),null),__h("input",{class:"input",type:"number",value:__x[23](__d,{}),maxlength:"20",placeholder:__x[24](__d,{}),"onInput":"onPhone"},__fl([]),null),__h("view",{class:"tiny muted mt-12"},__fl(["留空不会覆盖已有手机号；手机号在页面中始终脱敏显示。"]),null),__h("button",{class:"btn btn-primary btn-block mt-20","onTap":"saveProfile"},__fl(["保存资料"]),null)]),null) : null)]),__fl([((__x[25](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["服务站工作台"]),null),__h("view",{class:"section-more","onTap":"goStaff"},__fl(["进入工作台 ›"]),null)]),null),__h("view",{class:"card staff-overview"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"card-title"},__fl([(__s(__x[26](__d,{})))]),null),__h("view",{class:"card-sub"},__fl(["员工视角 · 今日站内运营"]),null)]),null),__h("view",{class:"tag tag-copper"},__fl(["员工"]),null)]),null),__h("view",{class:"staff-grid"},__fl([__h("view",{class:"staff-cell"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[27](__d,{})) + "/" + __s(__x[28](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["在线设备"]),null)]),null),__h("view",{class:"staff-cell"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[29](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["待服务"]),null)]),null),__h("view",{class:"staff-cell"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[30](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["待处理告警"]),null)]),null),__h("view",{class:"staff-cell"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[31](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["转人工"]),null)]),null)]),null),__h("button",{class:"btn btn-primary btn-block mt-16","onTap":"goStaff"},__fl(["打开工作台"]),null)]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["我的服务"]),null),__h("view",{class:"section-more","onTap":"goAppointment"},__fl(["全部预约 ›"]),null)]),null),__fl([((__x[32](__d,{})) ? __h("view",{class:"card service-live","onTap":"goTicket"},__fl([__h("view",{class:"live-top"},__fl([__h("view",{class:"live-label"},__fl([("正在服务 · " + __s(__x[33](__d,{})))]),null),__h("view",{class:"live-status " + __s(__x[34](__d,{}))},__fl([(__s(__x[35](__d,{})))]),null)]),null),__h("view",{class:"live-number"},__fl([(__s(__x[36](__d,{})))]),null),__h("view",{class:"live-meta"},__fl([(__s(__x[37](__d,{}))),__fl([((__x[38](__d,{})) ? __h("text",{},__fl([(" · 窗口 " + __s(__x[38](__d,{})))]),null) : null)])]),null),__h("view",{class:"live-cta"},__fl(["查看排队与叫号 ›"]),null)]),null) : null)]),__fl([((__x[39](__d,{})) ? __h("view",{class:"card appt-card mt-16","onTap":"goAppointment"},__fl([__h("view",{class:"appt-date"},__fl([__h("view",{class:"appt-month"},__fl([(__s(__x[40](__d,{})))]),null),__h("view",{class:"appt-day"},__fl([(__s(__x[41](__d,{})))]),null),__h("view",{class:"appt-week"},__fl([(__s(__x[42](__d,{})))]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"card-title"},__fl([(__s(__x[43](__d,{})))]),null),__h("view",{class:"card-sub"},__fl([(__s(__x[44](__d,{})) + " · " + __s(__x[45](__d,{})))]),null),__h("view",{class:"tiny muted mt-8"},__fl([(__s(__x[46](__d,{})) + " · 到站后可直接签到取号")]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["查看"]),null)]),null) : null)]),__fl([((__x[47](__d,{})) ? __h("view",{class:"card last-service mt-16","onTap":"goTicket"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/heart-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([("上次服务 · " + __s(__x[48](__d,{})))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[49](__d,{})) + " · " + __s(__x[50](__d,{})) + " 办结")]),null)]),null),__fl([((__x[51](__d,{})) ? __h("view",{class:"last-rated"},__fl([(__s(__x[52](__d,{}))),__h("view",{class:"last-rated-label"},__fl(["已评价"]),null)]),null) : __h("view",{class:"tag tag-copper"},__fl(["去评价"]),null))])]),null) : null)]),__fl([((__x[53](__d,{})) ? __h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty service-empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有服务记录"]),null),__h("view",{class:"empty-sub"},__fl(["提前预约一个时段，或直接到站取号"]),null),__h("view",{class:"row gap-12 mt-16"},__fl([__h("button",{class:"btn btn-primary btn-sm","onTap":"goAppointment"},__fl(["去预约"]),null),__h("button",{class:"btn btn-ghost btn-sm","onTap":"goTicket"},__fl(["现场取号"]),null)]),null)]),null)]),null) : null)]),__h("view",{class:"grid-4 mt-16"},__fl([__h("view",{class:"service-tile","onTap":"goAppointment"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["我的预约"]),null)]),null),__h("view",{class:"service-tile","onTap":"goTicket"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/ticket-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["现场取号"]),null)]),null),__fl([((__x[54](__d,{})) ? __h("view",{class:"service-tile","onTap":"goMessages"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/message-circle-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["家人留言"]),null)]),null) : __h("view",{class:"service-tile","onTap":"contactStaff"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/user-round-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["人工服务"]),null)]),null))]),__fl([((__x[54](__d,{})) ? __h("view",{class:"service-tile","onTap":"goRituals"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/sun-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["每日仪式"]),null)]),null) : __h("view",{class:"service-tile","onTap":"showGuide"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/clipboard-list-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["使用指南"]),null)]),null))])]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["家庭与设备"]),null),__fl([((__x[55](__d,{})) ? __h("view",{class:"section-more","onTap":"goMembers"},__fl(["管理家人 ›"]),null) : ((__x[54](__d,{})) ? __h("view",{class:"section-more","onTap":"goMessages"},__fl(["家人留言 ›"]),null) : null))])]),null),__h("view",{class:"card"},__fl([__fl([((__x[10](__d,{})) ? __h("view",{class:"list-item","onTap":"chooseDevice"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/" + __s(__x[56](__d,{})) + "-" + __s(__x[57](__d,{})) + ".png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[12](__d,{})))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[13](__d,{})) + " · " + __s(__x[58](__d,{})) + " · " + __s(__x[14](__d,{})))]),null)]),null),__fl([((__x[15](__d,{})) ? __h("view",{class:"tag tag-jade"},__fl(["切换"]),null) : __h("text",{class:"chevron"},__fl(["›"]),null))])]),null) : __h("view",{class:"list-item","onTap":"goBind"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/plus-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["还没有绑定设备"]),null),__h("view",{class:"list-sub"},__fl(["输入服务站提供的 6 位绑定码"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null))]),__fl([((__x[55](__d,{})) ? __h("view",{class:"list-item","onTap":"goMembers"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/users-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["家人与访客"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[59](__d,{})))]),null)]),null),__h("view",{class:"mini-count"},__fl([(__s(__x[60](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[54](__d,{})) ? __h("view",{class:"list-item","onTap":"goMessages"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/message-circle-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["家人留言与声音"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[61](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[54](__d,{})) ? __h("view",{id:"mine-voice",class:"list-item","onTap":"goVoice"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/mic-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["我的声音"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[62](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[54](__d,{})) ? __h("view",{class:"list-item","onTap":"goRituals"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/sun-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["每日仪式与纪念日"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[63](__d,{}))),__fl([((__x[64](__d,{})) ? __h("text",{},__fl([(" · " + __s(__x[65](__d,{})) + " " + __s(__x[66](__d,{})))]),null) : null)])]),null)]),null),__h("view",{class:"mini-count"},__fl([(__s(__x[67](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[68](__d,{})) ? __h("view",{class:"list-item","onTap":"goFaces"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/scan-face-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["人脸记忆"]),null),__h("view",{class:"list-sub"},__fl(["录入、查看与删除家人称呼"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[68](__d,{})) ? __h("view",{class:"list-item","onTap":"goReminders"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/clock-3-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["提醒事项"]),null),__h("view",{class:"list-sub"},__fl(["吃药、活动与家人联络"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)])]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["我的内容"]),null)]),null),__h("view",{class:"card"},__fl([__h("view",{id:"mine-downloads",class:"list-item","onTap":"goDownloads"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/drama-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["我的下载"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[69](__d,{})))]),null)]),null),__h("view",{class:"mini-count"},__fl([(__s(__x[70](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{id:"mine-music",class:"list-item","onTap":"goMusic"},__fl([__h("view",{class:"list-icon music-entry-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/music-4-white.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["音乐"]),null),__h("view",{class:"list-sub"},__fl(["歌曲与氛围音频 · 只读试听"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{id:"mine-people",class:"list-item","onTap":"goPeople"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/scan-face-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["人物档案"]),null),__h("view",{class:"list-sub"},__fl(["按人物查看、授权、编辑与导出记忆"]),null)]),null),__h("view",{class:"mini-count"},__fl([(__s(__x[71](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"goFavorites"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/heart-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["我的收藏"]),null),__h("view",{class:"list-sub"},__fl(["节目、表情与动作，一处直达"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"goTicket"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/heart-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["服务评价"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[72](__d,{})) + " 次评价 · 在办结后为服务站打分")]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["偏好与安全"]),null)]),null),__h("view",{class:"card"},__fl([__h("view",{class:"between setting-row"},__fl([__h("view",{},__fl([__h("view",{class:"list-title"},__fl(["机器人同步播报"]),null),__h("view",{class:"list-sub"},__fl(["关闭后只在手机上显示文字，机器人不出声"]),null)]),null),__h("switch",{checked:__x[73](__d,{}),color:"#2f6b57","onChange":"toggleTts"},__fl([]),null)]),null),__h("view",{class:"divider"},__fl([]),null),__h("view",{class:"list-item","onTap":"goAccount"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["账号与安全"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[74](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"showPrivacy"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["隐私与授权"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[21](__d,{})) + " · " + __s(__x[7](__d,{})) + " · 记忆可逐条删除")]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"clearChatCache"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/trash-2-ink.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["清理本机对话"]),null),__h("view",{class:"list-sub"},__fl(["不影响后台审计与机器人记录"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"toggleAdvanced"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/settings-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["高级设置"]),null),__h("view",{class:"list-sub"},__fl(["服务器地址与设备解绑"]),null)]),null),__h("text",{class:"chevron"},__fl([(__s(__x[75](__d,{})))]),null)]),null),__fl([((__x[76](__d,{})) ? __h("view",{class:"advanced-panel"},__fl([__h("view",{class:"advanced-row","onTap":"toggleServer"},__fl([__h("view",{},__fl([__h("view",{class:"list-title"},__fl(["服务器地址"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[77](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl([(__s(__x[78](__d,{})))]),null)]),null),__fl([((__x[79](__d,{})) ? __h("view",{class:"mt-12"},__fl([__h("input",{class:"input",value:__x[77](__d,{}),"onInput":"onBaseInput",placeholder:"https://yunbanzhang.tingxin.love"},__fl([]),null),__h("view",{class:"row gap-8 mt-12"},__fl([__h("button",{class:"btn btn-ghost btn-sm","onTap":"saveBase"},__fl(["保存地址"]),null),__h("button",{class:"btn btn-ghost btn-sm","onTap":"resetBase"},__fl(["恢复公网"]),null)]),null),__h("view",{class:"tiny muted mt-8"},__fl(["仅用于内网调试；正式环境保持公网地址。"]),null)]),null) : null)]),__fl([((__x[80](__d,{})) ? __h("view",{class:"advanced-danger","data-id":__x[81](__d,{}),"data-name":__x[12](__d,{}),"onTap":"unbind"},__fl(["解绑当前设备"]),null) : null)])]),null) : null)])]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["帮助与关于"]),null)]),null),__h("view",{class:"card"},__fl([__h("view",{class:"list-item","onTap":"showGuide"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/clipboard-list-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["使用帮助"]),null),__h("view",{class:"list-sub"},__fl(["快速上手、常见问题与服务入口"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{id:"mine-contact",class:"list-item","onTap":"contactStaff"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/user-round-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["联系服务站"]),null),__h("view",{class:"list-sub"},__fl(["在线转人工、预约与现场取号"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"feedback"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/message-circle-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["意见反馈"]),null),__h("view",{class:"list-sub"},__fl(["提交后进入服务站待办"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"showAbout"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/building-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["关于云班长"]),null),__h("view",{class:"list-sub"},__fl([("ubt-Companion 用户端 v" + __s(__x[82](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]),null),__h("button",{class:"btn btn-danger btn-block mt-32","onTap":"logout"},__fl(["退出登录"]),null),__h("view",{class:"footer-note"},__fl([("云班长 · ubt-Companion 用户端 v" + __s(__x[82](__d,{})))]),null)])))])]),null)]);},
-x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!user);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (avatar);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (initial);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (user.nickname);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (identityLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (roleSub);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (phoneText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (memberSinceText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (editing ? '收起' : '编辑');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? 'dot-on' : 'dot-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relationText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceBatteryText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices.length > 1);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statsCards);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.value);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.label);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (editing);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (consentText === '已授权' ? 'tag-jade' : 'tag-copper');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (consentText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nickname);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (phone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (phoneText === '未绑定手机号' ? '选填' : phoneText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (capabilities.isStaff && staff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.orgName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.onlineDevices);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.totalDevices);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.waitingTickets);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.openAlerts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.pendingHandoffs);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.serviceLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.status);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.ticketNo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.positionText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.counter);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.monthText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.dayText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.weekdayText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.serviceLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.slot);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.windowText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService.serviceLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService.ticketNo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService.doneText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService.reviewed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService.ratingText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!activeTicket && !nextAppointment && !lastService);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (capabilities.canFamily);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (capabilities.canInvite);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? 'cpu' : 'wifi-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? 'jade' : 'muted');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? '在线' : '离线');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (familyMemberText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.family || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (messageSub);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceSub);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextRitualText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAnniversary);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAnniversary.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAnniversary.daysText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.rituals || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (capabilities.canFamily || capabilities.isStaff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (downloadNames || '喜欢的节目可以下载到我的节目单');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.downloads || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.memories || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.reviews || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ttsSpeak);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (user && user.loginName ? '登录账号 ' + user.loginName : '设置登录账号、密码与登录设备');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showAdvanced ? '˄' : '›');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showAdvanced);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (base);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showServer ? '˄' : '›');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showServer);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current && relation !== 'staff');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (version);}}}catch(err){return '';}}]
+css:".music-entry-icon { background: linear-gradient(145deg, #2f6b57, #1b3e31); }\n.profile-card { border-color: rgba(47, 107, 87, 0.14); }\n.profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--rpx) * 10); margin-top: calc(var(--rpx) * 18); }\n.profile-cell { padding: calc(var(--rpx) * 12) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 14); background: #f6f8f3; }\n.profile-label { font-size: calc(var(--rpx) * 19); color: #8b9890; }\n.profile-value { margin-top: calc(var(--rpx) * 3); font-size: calc(var(--rpx) * 23); font-weight: 620; color: #24483c; word-break: break-all; }\n.profile-foot { margin-top: calc(var(--rpx) * 14); font-size: calc(var(--rpx) * 20); color: #8b9890; }\n\n.mine-hero {\n  position: relative;\n  overflow: hidden;\n  border-radius: calc(var(--rpx) * 32);\n  padding: calc(var(--rpx) * 32) calc(var(--rpx) * 30) 0;\n  color: #f4f0e6;\n  background:\n    radial-gradient(calc(var(--rpx) * 420) calc(var(--rpx) * 240) at 92% -4%, rgba(217, 176, 113, 0.26), rgba(217, 176, 113, 0) 62%),\n    linear-gradient(155deg, #10211b 0%, #1c3a2f 56%, #285541 100%);\n  box-shadow: 0 calc(var(--rpx) * 20) calc(var(--rpx) * 50) rgba(18, 36, 31, 0.24);\n}\n.hero-orb { position: absolute; border-radius: 50%; pointer-events: none; }\n.hero-orb-a { width: calc(var(--rpx) * 220); height: calc(var(--rpx) * 220); right: calc(var(--rpx) * -80); bottom: calc(var(--rpx) * -100); border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.22); }\n.hero-orb-b { width: calc(var(--rpx) * 120); height: calc(var(--rpx) * 120); right: calc(var(--rpx) * 70); bottom: calc(var(--rpx) * 10); border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.12); }\n.hero-top { position: relative; z-index: 2; display: flex; align-items: flex-start; gap: calc(var(--rpx) * 20); }\n.hero-avatar-wrap { position: relative; flex: 0 0 calc(var(--rpx) * 116); }\n.hero-avatar,\n.hero-avatar-img {\n  width: calc(var(--rpx) * 116); height: calc(var(--rpx) * 116); border-radius: calc(var(--rpx) * 32); display: block;\n  background: radial-gradient(circle at 30% 25%, #d9b071, #a8732f 72%);\n  color: #12241f; font-size: calc(var(--rpx) * 44); font-weight: 800;\n  display: flex; align-items: center; justify-content: center;\n  box-shadow: inset 0 0 0 calc(var(--rpx) * 2) rgba(255, 255, 255, 0.28);\n}\n.hero-avatar-edit {\n  position: absolute; left: 50%; bottom: calc(var(--rpx) * -8); transform: translateX(-50%);\n  font-size: calc(var(--rpx) * 18); color: #f4f0e6; background: rgba(18, 36, 31, 0.72);\n  border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.18); padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12);\n  border-radius: calc(var(--rpx) * 14); white-space: nowrap;\n}\n.hero-name-row { display: flex; align-items: center; gap: calc(var(--rpx) * 12); flex-wrap: wrap; }\n.hero-name { font-size: calc(var(--rpx) * 38); font-weight: 700; letter-spacing: calc(var(--rpx) * 1); }\n.hero-role {\n  font-size: calc(var(--rpx) * 20); color: #d9c29a; background: rgba(217, 176, 113, 0.16);\n  border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.28); padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 14);\n}\n.hero-line { font-size: calc(var(--rpx) * 22); color: #b7c9c0; margin-top: calc(var(--rpx) * 6); }\n.hero-line-soft { color: #94a89e; font-size: calc(var(--rpx) * 20); }\n.hero-edit {\n  flex: 0 0 auto; font-size: calc(var(--rpx) * 21); color: #e8d5b0; padding: calc(var(--rpx) * 8) calc(var(--rpx) * 16);\n  border-radius: calc(var(--rpx) * 18); background: rgba(255, 255, 255, 0.1);\n}\n.hero-device {\n  position: relative; z-index: 2; display: flex; align-items: center; gap: calc(var(--rpx) * 10);\n  margin-top: calc(var(--rpx) * 24); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\n  background: rgba(255, 255, 255, 0.08);\n}\n.hero-device-name { font-size: calc(var(--rpx) * 23); color: #f0e8d8; font-weight: 550; }\n.hero-device-meta { font-size: calc(var(--rpx) * 20); color: #a7bbb0; }\n.hero-switch { margin-left: auto; font-size: calc(var(--rpx) * 21); color: #e2c796; }\n.hero-stats {\n  position: relative; z-index: 2;\n  display: grid; grid-template-columns: repeat(4, 1fr);\n  margin: calc(var(--rpx) * 24) calc(var(--rpx) * -30) 0; padding: calc(var(--rpx) * 20) calc(var(--rpx) * 10) calc(var(--rpx) * 24);\n  border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\n  background: rgba(0, 0, 0, 0.1);\n}\n.hero-stat { text-align: center; border-right: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.08); }\n.hero-stat:last-child { border-right: none; }\n.hero-stat-value { font-size: calc(var(--rpx) * 34); font-weight: 700; color: #f0d9b5; line-height: 1.2; }\n.hero-stat-label { font-size: calc(var(--rpx) * 19); color: #9fb3a8; margin-top: calc(var(--rpx) * 4); }\n\n.edit-card { border-color: rgba(47, 107, 87, 0.16); }\n.edit-head { display: flex; align-items: flex-start; justify-content: space-between; gap: calc(var(--rpx) * 16); }\n.edit-avatar-row { display: flex; align-items: center; gap: calc(var(--rpx) * 20); margin-top: calc(var(--rpx) * 20); }\n.avatar-btn {\n  width: calc(var(--rpx) * 120); height: calc(var(--rpx) * 120); padding: 0; border-radius: calc(var(--rpx) * 30);\n  background: #f4f2ec; overflow: hidden; display: flex; align-items: center; justify-content: center;\n  flex: 0 0 calc(var(--rpx) * 120);\n}\n.avatar-btn::after { border: none; }\n.avatar-preview { width: calc(var(--rpx) * 120); height: calc(var(--rpx) * 120); }\n\n.staff-overview { border-color: rgba(168, 115, 47, 0.22); }\n.staff-grid {\n  display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(var(--rpx) * 10);\n  margin-top: calc(var(--rpx) * 22); padding: calc(var(--rpx) * 18) 0; border-top: calc(var(--rpx) * 1) solid #edf0ea; border-bottom: calc(var(--rpx) * 1) solid #edf0ea;\n}\n.staff-cell { text-align: center; }\n.staff-value { font-size: calc(var(--rpx) * 32); font-weight: 700; color: #24483c; line-height: 1.2; }\n.staff-label { font-size: calc(var(--rpx) * 19); color: #7c8b83; margin-top: calc(var(--rpx) * 4); }\n\n.service-live {\n  position: relative; overflow: hidden; border: none;\n  background: linear-gradient(150deg, #2b2117 0%, #4a331c 62%, #6b4722 100%);\n  color: #f8f2e6; box-shadow: 0 calc(var(--rpx) * 16) calc(var(--rpx) * 36) rgba(74, 51, 28, 0.24);\n}\n.service-live::after {\n  content: \"\"; position: absolute; right: calc(var(--rpx) * -60); top: calc(var(--rpx) * -70);\n  width: calc(var(--rpx) * 220); height: calc(var(--rpx) * 220); border-radius: 50%;\n  background: radial-gradient(circle, rgba(217, 176, 113, 0.3), rgba(217, 176, 113, 0) 68%);\n}\n.live-top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; }\n.live-label { font-size: calc(var(--rpx) * 22); color: #d8c3a1; }\n.live-status { font-size: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 3) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 14); background: rgba(255, 255, 255, 0.14); color: #f4e6cd; }\n.live-status.called { background: #d9b071; color: #3a2a15; }\n.live-number { position: relative; z-index: 2; font-size: calc(var(--rpx) * 62); font-weight: 800; letter-spacing: calc(var(--rpx) * 5); color: #f0d9b5; margin-top: calc(var(--rpx) * 10); font-family: \"SF Mono\", Menlo, monospace; }\n.live-meta { position: relative; z-index: 2; font-size: calc(var(--rpx) * 23); color: #e2d3bd; }\n.live-cta { position: relative; z-index: 2; margin-top: calc(var(--rpx) * 16); font-size: calc(var(--rpx) * 22); color: #d9b071; }\n\n.appt-card { display: flex; align-items: center; gap: calc(var(--rpx) * 20); }\n.appt-date {\n  flex: 0 0 calc(var(--rpx) * 104); height: calc(var(--rpx) * 116); border-radius: calc(var(--rpx) * 20);\n  background: #e3efe9; color: #2f6b57; display: flex; flex-direction: column;\n  align-items: center; justify-content: center; line-height: 1.1;\n}\n.appt-month { font-size: calc(var(--rpx) * 19); color: #5d7d6e; }\n.appt-day { font-size: calc(var(--rpx) * 42); font-weight: 800; }\n.appt-week { font-size: calc(var(--rpx) * 18); color: #7c9488; margin-top: calc(var(--rpx) * 2); }\n.last-service { display: flex; align-items: center; gap: calc(var(--rpx) * 18); }\n.last-rated { text-align: right; color: #a8732f; font-size: calc(var(--rpx) * 24); letter-spacing: calc(var(--rpx) * 2); }\n.last-rated-label { font-size: calc(var(--rpx) * 18); color: #8fa096; letter-spacing: 0; margin-top: calc(var(--rpx) * 2); }\n.service-empty { padding: calc(var(--rpx) * 34) calc(var(--rpx) * 20); }\n.service-empty .btn { min-width: calc(var(--rpx) * 160); }\n\n.service-tile {\n  background: #ffffff; border-radius: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 22) calc(var(--rpx) * 6) calc(var(--rpx) * 18);\n  text-align: center; border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06);\n  box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.03);\n}\n.service-tile:active { background: #f1f6f2; }\n.service-tile-icon {\n  width: calc(var(--rpx) * 64); height: calc(var(--rpx) * 64); margin: 0 auto calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 18);\n  background: #e3efe9; display: flex; align-items: center; justify-content: center;\n}\n.service-tile-label { font-size: calc(var(--rpx) * 21); color: #33463d; }\n\n.mini-count {\n  min-width: calc(var(--rpx) * 40); height: calc(var(--rpx) * 40); padding: 0 calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 20);\n  background: #eef2ee; color: #5d6d64; font-size: calc(var(--rpx) * 20);\n  display: flex; align-items: center; justify-content: center;\n}\n.mini-count-danger { background: #f8e7e4; color: #a8423a; }\n\n.jobs-quick {\n  display: flex;\n  align-items: center;\n  gap: calc(var(--rpx) * 16);\n  padding: calc(var(--rpx) * 22) calc(var(--rpx) * 24);\n}\n.jobs-quick-icon {\n  width: calc(var(--rpx) * 64);\n  height: calc(var(--rpx) * 64);\n  border-radius: calc(var(--rpx) * 18);\n  flex: none;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  background: #e3efe9;\n}\n.staff-links {\n  display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(var(--rpx) * 12); margin-top: calc(var(--rpx) * 18);\n}\n.staff-link {\n  padding: calc(var(--rpx) * 16) calc(var(--rpx) * 8); border-radius: calc(var(--rpx) * 14); text-align: center;\n  font-size: calc(var(--rpx) * 22); font-weight: 600; color: #24483c;\n  background: #f4f7f3; border: calc(var(--rpx) * 1) solid rgba(47, 107, 87, 0.12);\n}\n.staff-link:active { background: #e3efe9; }\n.setting-row { padding: calc(var(--rpx) * 8) 0 calc(var(--rpx) * 4); }\n.advanced-panel {\n  margin-top: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 18); background: #f7f5ee;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06);\n}\n.advanced-row { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 12); }\n.advanced-danger {\n  margin-top: calc(var(--rpx) * 18); padding-top: calc(var(--rpx) * 18); border-top: calc(var(--rpx) * 1) solid #edf0ea;\n  text-align: center; color: #a8423a; font-size: calc(var(--rpx) * 24);\n}\n",
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["云"]),null),__h("view",{class:"empty-title"},__fl(["正在整理您的页面…"]),null)]),null)]),null) : ((__x[1](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["资料没有加载成功"]),null),__h("view",{class:"empty-sub"},__fl(["下拉刷新，或退出后重新登录"]),null)]),null)]),null) : __fl([__h("view",{class:"mine-hero"},__fl([__h("view",{class:"hero-orb hero-orb-a"},__fl([]),null),__h("view",{class:"hero-orb hero-orb-b"},__fl([]),null),__h("view",{class:"hero-top"},__fl([__h("view",{class:"hero-avatar-wrap","onTap":"toggleEdit"},__fl([__fl([((__x[2](__d,{})) ? __h("image",{class:"hero-avatar-img",src:__x[2](__d,{}),mode:"aspectFill"},__fl([]),null) : __h("view",{class:"hero-avatar"},__fl([(__s(__x[3](__d,{})))]),null))]),__h("view",{class:"hero-avatar-edit"},__fl(["编辑"]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"hero-name-row"},__fl([__h("view",{class:"hero-name"},__fl([(__s(__x[4](__d,{})))]),null),__h("view",{class:"hero-role"},__fl([(__s(__x[5](__d,{})))]),null)]),null),__h("view",{class:"hero-line"},__fl([(__s(__x[6](__d,{})))]),null),__h("view",{class:"hero-line hero-line-soft"},__fl([(__s(__x[7](__d,{})) + " · 加入于 " + __s(__x[8](__d,{})))]),null)]),null),__h("view",{class:"hero-edit","onTap":"toggleEdit"},__fl([(__s(__x[9](__d,{})))]),null)]),null),__fl([((__x[10](__d,{})) ? __h("view",{class:"hero-device"},__fl([__h("view",{class:"dot " + __s(__x[11](__d,{}))},__fl([]),null),__h("text",{class:"hero-device-name"},__fl([(__s(__x[12](__d,{})))]),null),__h("text",{class:"hero-device-meta"},__fl([(__s(__x[13](__d,{})) + " · " + __s(__x[14](__d,{})))]),null),__fl([((__x[15](__d,{})) ? __h("text",{class:"hero-switch","onTap":"chooseDevice",stop:true},__fl(["切换"]),null) : null)])]),null) : null)]),__h("view",{class:"hero-stats"},__fl([__each(__x[16](__d,{}),function(item,index,__s1){return __h("view",{class:"hero-stat"},__fl([__h("view",{class:"hero-stat-value"},__fl([(__s(__x[17](__d,__s1)))]),null),__h("view",{class:"hero-stat-label"},__fl([(__s(__x[18](__d,__s1)))]),null)]),String(item["label"]));},function(item,index,__s1){return String(item["label"]);},{},"item","index")]),null)]),null),__fl([((__x[19](__d,{})) ? __h("view",{class:"section staff-console"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["服务站顾问工作台"]),null),__h("view",{class:"section-more","onTap":"goStaff"},__fl(["进入服务台 ›"]),null)]),null),__h("view",{class:"card staff-overview"},__fl([__h("view",{class:"between"},__fl([__h("view",{},__fl([__h("view",{class:"card-title"},__fl([(__s(__x[20](__d,{})))]),null),__h("view",{class:"card-sub"},__fl(["顾问工作台 · 今日站内概览"]),null)]),null),__h("view",{class:"tag tag-copper"},__fl(["服务站顾问"]),null)]),null),__fl([((__x[21](__d,{})) ? __h("view",{class:"staff-grid"},__fl([__h("view",{class:"staff-cell"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[22](__d,{})) + "/" + __s(__x[23](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["在线设备"]),null)]),null),__h("view",{class:"staff-cell"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[24](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["待服务"]),null)]),null),__h("view",{class:"staff-cell"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[25](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["待处理告警"]),null)]),null),__h("view",{class:"staff-cell"},__fl([__h("view",{class:"staff-value"},__fl([(__s(__x[26](__d,{})))]),null),__h("view",{class:"staff-label"},__fl(["转人工"]),null)]),null)]),null) : null)]),__h("view",{class:"staff-links"},__fl([__h("view",{id:"mine-jobs-quick",class:"staff-link","onTap":"goJobs"},__fl(["岗位中心"]),null),__h("view",{class:"staff-link","onTap":"goApprovals"},__fl(["审批中心"]),null),__h("view",{class:"staff-link","onTap":"goSchedule"},__fl(["岗位排班"]),null),__h("view",{class:"staff-link","onTap":"goReports"},__fl(["执行记录"]),null),__h("view",{class:"staff-link","onTap":"goSkills"},__fl(["技能市场"]),null),__h("view",{class:"staff-link","onTap":"goStaff"},__fl(["服务台"]),null)]),null),__h("button",{class:"btn btn-primary btn-block mt-16","onTap":"goStaff"},__fl(["打开服务站顾问工作台"]),null)]),null)]),null) : null)]),__fl([((__x[27](__d,{})) ? __h("view",{class:"card profile-card mt-20"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl(["账号资料"]),null),__h("view",{class:"section-more","onTap":"toggleEdit"},__fl(["编辑"]),null)]),null),__h("view",{class:"profile-grid"},__fl([__h("view",{class:"profile-cell"},__fl([__h("view",{class:"profile-label"},__fl(["角色"]),null),__h("view",{class:"profile-value"},__fl([(__s(__x[28](__d,{})))]),null)]),null),__h("view",{class:"profile-cell"},__fl([__h("view",{class:"profile-label"},__fl(["所属机构"]),null),__h("view",{class:"profile-value"},__fl([(__s(__x[29](__d,{})))]),null)]),null),__h("view",{class:"profile-cell"},__fl([__h("view",{class:"profile-label"},__fl(["登录账号"]),null),__h("view",{class:"profile-value"},__fl([(__s(__x[30](__d,{})))]),null)]),null),__h("view",{class:"profile-cell"},__fl([__h("view",{class:"profile-label"},__fl(["城市"]),null),__h("view",{class:"profile-value"},__fl([(__s(__x[31](__d,{})))]),null)]),null)]),null),__h("view",{class:"profile-foot"},__fl([(__s(__x[7](__d,{})) + " · 加入于 " + __s(__x[8](__d,{})))]),null)]),null) : null)]),__fl([((__x[32](__d,{})) ? __h("view",{class:"card edit-card mt-20"},__fl([__h("view",{class:"edit-head"},__fl([__h("view",{},__fl([__h("view",{class:"card-title"},__fl(["编辑个人资料"]),null),__h("view",{class:"card-sub"},__fl(["称呼会用于欢迎语、表演与家人留言"]),null)]),null),__h("view",{class:"tag " + __s(__x[33](__d,{}))},__fl([(__s(__x[34](__d,{})))]),null)]),null),__h("view",{class:"edit-avatar-row"},__fl([__h("button",{class:"avatar-btn",openType:"chooseAvatar","onChooseavatar":"onChooseAvatar"},__fl([__fl([((__x[2](__d,{})) ? __h("image",{class:"avatar-preview",src:__x[2](__d,{}),mode:"aspectFill"},__fl([]),null) : __h("text",{class:"muted small"},__fl(["选择头像"]),null))])]),null),__h("view",{class:"tiny muted flex1"},__fl(["头像仅用于小程序内身份展示；不用于人脸识别。"]),null)]),null),__h("view",{class:"field-label"},__fl(["昵称 / 称呼"]),null),__h("input",{class:"input",type:"nickname",value:__x[35](__d,{}),maxlength:"20",placeholder:"怎么称呼您","onInput":"onNickname"},__fl([]),null),__h("view",{class:"field-label"},__fl(["手机号（预约、取号时使用）"]),null),__h("input",{class:"input",type:"number",value:__x[36](__d,{}),maxlength:"20",placeholder:__x[37](__d,{}),"onInput":"onPhone"},__fl([]),null),__h("view",{class:"tiny muted mt-12"},__fl(["留空不会覆盖已有手机号；手机号在页面中始终脱敏显示。"]),null),__h("button",{class:"btn btn-primary btn-block mt-20","onTap":"saveProfile"},__fl(["保存资料"]),null)]),null) : null)]),__fl([((__x[38](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["我的服务"]),null),__h("view",{class:"section-more","onTap":"goAppointment"},__fl(["全部预约 ›"]),null)]),null),__fl([((__x[39](__d,{})) ? __h("view",{class:"card service-live","onTap":"goTicket"},__fl([__h("view",{class:"live-top"},__fl([__h("view",{class:"live-label"},__fl([("正在服务 · " + __s(__x[40](__d,{})))]),null),__h("view",{class:"live-status " + __s(__x[41](__d,{}))},__fl([(__s(__x[42](__d,{})))]),null)]),null),__h("view",{class:"live-number"},__fl([(__s(__x[43](__d,{})))]),null),__h("view",{class:"live-meta"},__fl([(__s(__x[44](__d,{}))),__fl([((__x[45](__d,{})) ? __h("text",{},__fl([(" · 窗口 " + __s(__x[45](__d,{})))]),null) : null)])]),null),__h("view",{class:"live-cta"},__fl(["查看排队与叫号 ›"]),null)]),null) : null)]),__fl([((__x[46](__d,{})) ? __h("view",{class:"card appt-card mt-16","onTap":"goAppointment"},__fl([__h("view",{class:"appt-date"},__fl([__h("view",{class:"appt-month"},__fl([(__s(__x[47](__d,{})))]),null),__h("view",{class:"appt-day"},__fl([(__s(__x[48](__d,{})))]),null),__h("view",{class:"appt-week"},__fl([(__s(__x[49](__d,{})))]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"card-title"},__fl([(__s(__x[50](__d,{})))]),null),__h("view",{class:"card-sub"},__fl([(__s(__x[51](__d,{})) + " · " + __s(__x[52](__d,{})))]),null),__h("view",{class:"tiny muted mt-8"},__fl([(__s(__x[53](__d,{})) + " · 到站后可直接签到取号")]),null)]),null),__h("view",{class:"tag tag-jade"},__fl(["查看"]),null)]),null) : null)]),__fl([((__x[54](__d,{})) ? __h("view",{class:"card last-service mt-16","onTap":"goTicket"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/heart-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([("上次服务 · " + __s(__x[55](__d,{})))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[56](__d,{})) + " · " + __s(__x[57](__d,{})) + " 办结")]),null)]),null),__fl([((__x[58](__d,{})) ? __h("view",{class:"last-rated"},__fl([(__s(__x[59](__d,{}))),__h("view",{class:"last-rated-label"},__fl(["已评价"]),null)]),null) : __h("view",{class:"tag tag-copper"},__fl(["去评价"]),null))])]),null) : null)]),__fl([((__x[60](__d,{})) ? __h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty service-empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有服务记录"]),null),__h("view",{class:"empty-sub"},__fl(["提前预约一个时段，或直接到站取号"]),null),__h("view",{class:"row gap-12 mt-16"},__fl([__h("button",{class:"btn btn-primary btn-sm","onTap":"goAppointment"},__fl(["去预约"]),null),__h("button",{class:"btn btn-ghost btn-sm","onTap":"goTicket"},__fl(["现场取号"]),null)]),null)]),null)]),null) : null)]),__h("view",{class:"grid-4 mt-16"},__fl([__h("view",{class:"service-tile","onTap":"goAppointment"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["我的预约"]),null)]),null),__h("view",{class:"service-tile","onTap":"goTicket"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/ticket-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["现场取号"]),null)]),null),__fl([((__x[61](__d,{})) ? __h("view",{class:"service-tile","onTap":"goMessages"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/message-circle-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["家人留言"]),null)]),null) : __h("view",{class:"service-tile","onTap":"contactStaff"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/user-round-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["人工服务"]),null)]),null))]),__fl([((__x[61](__d,{})) ? __h("view",{class:"service-tile","onTap":"goRituals"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/sun-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["每日仪式"]),null)]),null) : __h("view",{class:"service-tile","onTap":"showGuide"},__fl([__h("view",{class:"service-tile-icon"},__fl([__h("image",{class:"ico-md",src:"assets/icons/clipboard-list-jade.png"},__fl([]),null)]),null),__h("view",{class:"service-tile-label"},__fl(["使用指南"]),null)]),null))])]),null)]),null) : null)]),__fl([((__x[38](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["家庭与设备"]),null),__fl([((__x[62](__d,{})) ? __h("view",{class:"section-more","onTap":"goMembers"},__fl(["管理家人 ›"]),null) : ((__x[61](__d,{})) ? __h("view",{class:"section-more","onTap":"goMessages"},__fl(["家人留言 ›"]),null) : null))])]),null),__h("view",{class:"card"},__fl([__fl([((__x[10](__d,{})) ? __h("view",{class:"list-item","onTap":"chooseDevice"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/" + __s(__x[63](__d,{})) + "-" + __s(__x[64](__d,{})) + ".png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[12](__d,{})))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[13](__d,{})) + " · " + __s(__x[65](__d,{})) + " · " + __s(__x[14](__d,{})))]),null)]),null),__fl([((__x[15](__d,{})) ? __h("view",{class:"tag tag-jade"},__fl(["切换"]),null) : __h("text",{class:"chevron"},__fl(["›"]),null))])]),null) : __h("view",{class:"list-item","onTap":"goBind"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/plus-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["还没有绑定设备"]),null),__h("view",{class:"list-sub"},__fl(["输入服务站提供的 6 位绑定码"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null))]),__fl([((__x[66](__d,{})) ? __h("view",{id:"mine-wifi",class:"list-item","onTap":"goWifi"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/wifi-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["网络设置"]),null),__h("view",{class:"list-sub"},__fl(["WiFi 在线配置与无屏扫码配网"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[62](__d,{})) ? __h("view",{class:"list-item","onTap":"goMembers"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/users-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["家人与访客"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[67](__d,{})))]),null)]),null),__h("view",{class:"mini-count"},__fl([(__s(__x[68](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[61](__d,{})) ? __h("view",{class:"list-item","onTap":"goMessages"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/message-circle-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["家人留言与声音"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[69](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[61](__d,{})) ? __h("view",{id:"mine-voice",class:"list-item","onTap":"goVoice"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/mic-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["我的声音"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[70](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[61](__d,{})) ? __h("view",{class:"list-item","onTap":"goRituals"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/sun-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["每日仪式与纪念日"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[71](__d,{}))),__fl([((__x[72](__d,{})) ? __h("text",{},__fl([(" · " + __s(__x[73](__d,{})) + " " + __s(__x[74](__d,{})))]),null) : null)])]),null)]),null),__h("view",{class:"mini-count"},__fl([(__s(__x[75](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[76](__d,{})) ? __h("view",{class:"list-item","onTap":"goFaces"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/scan-face-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["人脸记忆"]),null),__h("view",{class:"list-sub"},__fl(["录入、查看与删除家人称呼"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[76](__d,{})) ? __h("view",{class:"list-item","onTap":"goReminders"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/clock-3-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["提醒事项"]),null),__h("view",{class:"list-sub"},__fl(["吃药、活动与家人联络"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)])]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["我的内容"]),null)]),null),__h("view",{class:"card"},__fl([__fl([((__x[77](__d,{})) ? __h("view",{id:"mine-jobs",class:"list-item","onTap":"goJobs"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/clipboard-list-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["岗位中心"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[78](__d,{})))]),null)]),null),__fl([((__x[79](__d,{})) ? __h("view",{class:"mini-count mini-count-danger"},__fl([(__s(__x[79](__d,{})))]),null) : null)]),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__fl([((__x[77](__d,{})) ? __h("view",{id:"mine-skills",class:"list-item","onTap":"goSkills"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/sparkles-copper.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["技能市场"]),null),__h("view",{class:"list-sub"},__fl(["按设备安装、启停与评价技能"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null) : null)]),__h("view",{id:"mine-downloads",class:"list-item","onTap":"goDownloads"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/drama-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["我的下载"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[80](__d,{})))]),null)]),null),__h("view",{class:"mini-count"},__fl([(__s(__x[81](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{id:"mine-music",class:"list-item","onTap":"goMusic"},__fl([__h("view",{class:"list-icon music-entry-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/music-4-white.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["音乐"]),null),__h("view",{class:"list-sub"},__fl(["歌曲与氛围音频 · 只读试听"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{id:"mine-people",class:"list-item","onTap":"goPeople"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/scan-face-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["人物档案"]),null),__h("view",{class:"list-sub"},__fl(["按人物查看、授权、编辑与导出记忆"]),null)]),null),__h("view",{class:"mini-count"},__fl([(__s(__x[82](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"goFavorites"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/heart-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["我的收藏"]),null),__h("view",{class:"list-sub"},__fl(["节目、表情与动作，一处直达"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"goTicket"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/heart-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["服务评价"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[83](__d,{})) + " 次评价 · 在办结后为服务站打分")]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["偏好与安全"]),null)]),null),__h("view",{class:"card"},__fl([__h("view",{class:"between setting-row"},__fl([__h("view",{},__fl([__h("view",{class:"list-title"},__fl(["机器人同步播报"]),null),__h("view",{class:"list-sub"},__fl(["关闭后只在手机上显示文字，机器人不出声"]),null)]),null),__h("switch",{checked:__x[84](__d,{}),color:"#2f6b57","onChange":"toggleTts"},__fl([]),null)]),null),__h("view",{class:"divider"},__fl([]),null),__h("view",{class:"list-item","onTap":"goAccount"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["账号与安全"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[85](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"showPrivacy"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["隐私与授权"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[34](__d,{})) + " · " + __s(__x[7](__d,{})) + " · 记忆可逐条删除")]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"clearChatCache"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/trash-2-ink.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["清理本机对话"]),null),__h("view",{class:"list-sub"},__fl(["不影响后台审计与机器人记录"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"toggleAdvanced"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/settings-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["高级设置"]),null),__h("view",{class:"list-sub"},__fl(["服务器地址与设备解绑"]),null)]),null),__h("text",{class:"chevron"},__fl([(__s(__x[86](__d,{})))]),null)]),null),__fl([((__x[87](__d,{})) ? __h("view",{class:"advanced-panel"},__fl([__h("view",{class:"advanced-row","onTap":"toggleServer"},__fl([__h("view",{},__fl([__h("view",{class:"list-title"},__fl(["服务器地址"]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[88](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl([(__s(__x[89](__d,{})))]),null)]),null),__fl([((__x[90](__d,{})) ? __h("view",{class:"mt-12"},__fl([__h("input",{class:"input",value:__x[88](__d,{}),"onInput":"onBaseInput",placeholder:"https://yunbanzhang.tingxin.love"},__fl([]),null),__h("view",{class:"row gap-8 mt-12"},__fl([__h("button",{class:"btn btn-ghost btn-sm","onTap":"saveBase"},__fl(["保存地址"]),null),__h("button",{class:"btn btn-ghost btn-sm","onTap":"resetBase"},__fl(["恢复公网"]),null)]),null),__h("view",{class:"tiny muted mt-8"},__fl(["仅用于内网调试；正式环境保持公网地址。"]),null)]),null) : null)]),__fl([((__x[91](__d,{})) ? __h("view",{class:"advanced-danger","data-id":__x[92](__d,{}),"data-name":__x[12](__d,{}),"onTap":"unbind"},__fl(["解绑当前设备"]),null) : null)])]),null) : null)])]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["帮助与关于"]),null)]),null),__h("view",{class:"card"},__fl([__h("view",{class:"list-item","onTap":"showGuide"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/clipboard-list-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["使用帮助"]),null),__h("view",{class:"list-sub"},__fl(["快速上手、常见问题与服务入口"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{id:"mine-contact",class:"list-item","onTap":"contactStaff"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/user-round-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["联系服务站"]),null),__h("view",{class:"list-sub"},__fl(["在线转人工、预约与现场取号"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"feedback"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/message-circle-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["意见反馈"]),null),__h("view",{class:"list-sub"},__fl(["提交后进入服务站待办"]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"list-item","onTap":"showAbout"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/building-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["关于云班长"]),null),__h("view",{class:"list-sub"},__fl([("ubt-Companion 用户端 v" + __s(__x[93](__d,{})))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]),null),__h("button",{class:"btn btn-danger btn-block mt-32","onTap":"logout"},__fl(["退出登录"]),null),__h("view",{class:"footer-note"},__fl([("云班长 · ubt-Companion 用户端 v" + __s(__x[93](__d,{})))]),null)])))])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!user);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (avatar);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (initial);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (user.nickname);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (identityLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (roleSub);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (phoneText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (memberSinceText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (editing ? '收起' : '编辑');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? 'dot-on' : 'dot-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relationText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceBatteryText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices.length > 1);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statsCards);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.value);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.label);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!editing && isStaff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.orgName || '服务站');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.onlineDevices);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.totalDevices);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.waitingTickets);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.openAlerts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (staff.pendingHandoffs);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!editing);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (profileRole);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (profileOrg);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (profileLogin);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (profileCity);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (editing);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (consentText === '已授权' ? 'tag-jade' : 'tag-copper');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (consentText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nickname);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (phone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (phoneText === '未绑定手机号' ? '选填' : phoneText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!isStaff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.serviceLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.status);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.ticketNo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.positionText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeTicket.counter);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.monthText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.dayText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.weekdayText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.serviceLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.slot);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.windowText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAppointment.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService.serviceLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService.ticketNo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService.doneText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService.reviewed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastService.ratingText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!activeTicket && !nextAppointment && !lastService);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (capabilities.canFamily);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (capabilities.canInvite);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? 'cpu' : 'wifi-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? 'jade' : 'muted');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.online ? '在线' : '离线');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relation === 'owner');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (familyMemberText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.family || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (messageSub);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (voiceSub);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextRitualText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAnniversary);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAnniversary.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (nextAnniversary.daysText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.rituals || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (capabilities.canFamily || capabilities.isStaff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (isStaff);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (jobsReady ? ('进行中 ' + jobActive + ' · 待审批 ' + jobPending) : '岗位启动、审批与执行记录');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (jobPending);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (downloadNames || '喜欢的节目可以下载到我的节目单');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.downloads || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.memories || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.reviews || 0);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ttsSpeak);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (user && user.loginName ? '登录账号 ' + user.loginName : '设置登录账号、密码与登录设备');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showAdvanced ? '˄' : '›');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showAdvanced);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (base);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showServer ? '˄' : '›');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showServer);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current && relation !== 'staff');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (current.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (version);}}}catch(err){return '';}}]
+});
+__page("pages/forbidden/index",{
+cfg:{"navigationBarTitleText":"无权访问","usingComponents":{}},
+css:".forbidden-page { padding-top: calc(var(--rpx) * 80); }\n.forbidden-card { padding: calc(var(--rpx) * 56) calc(var(--rpx) * 40) calc(var(--rpx) * 44); text-align: center; }\n.forbidden-mark {\n  width: calc(var(--rpx) * 112); height: calc(var(--rpx) * 112); margin: 0 auto; border-radius: calc(var(--rpx) * 34);\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 56); font-weight: 700; color: #8f352e;\n  background: #f8e7e4; border: calc(var(--rpx) * 1) solid #f0d3cf;\n}\n.forbidden-title { margin-top: calc(var(--rpx) * 28); font-size: calc(var(--rpx) * 36); font-weight: 700; color: #12241f; }\n.forbidden-sub { margin-top: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 26); color: #5f6f66; }\n.forbidden-note {\n  margin-top: calc(var(--rpx) * 24); padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 16);\n  font-size: calc(var(--rpx) * 22); line-height: 1.6; color: #6b7a73; background: #f7f8f5; text-align: left;\n}\n",
+render:function(__d){return __fl([__h("view",{class:"page forbidden-page"},__fl([__h("view",{class:"card forbidden-card"},__fl([__h("view",{class:"forbidden-mark"},__fl(["!"]),null),__h("view",{class:"forbidden-title"},__fl(["仅服务站顾问可用"]),null),__h("view",{class:"forbidden-sub"},__fl(["当前账号无权访问此页面"]),null),__h("view",{class:"forbidden-note"},__fl(["您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。"]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"goHome"},__fl(["返回首页"]),null)]),null)]),null)]);},
+x:[]
 });
 __page("pages/account/index",{
 cfg:{"navigationBarTitleText":"账号与安全","enablePullDownRefresh":true,"backgroundTextStyle":"dark","usingComponents":{}},
@@ -5093,13 +10825,13 @@ x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (loginName || '未�
 __page("pages/login/index",{
 cfg:{"navigationBarTitleText":"登录","navigationBarBackgroundColor":"#12241f","navigationBarTextStyle":"white","usingComponents":{}},
 css:".login-page {\n  min-height: 100vh;\n  padding: calc(var(--rpx) * 40) calc(var(--rpx) * 36) calc(var(--rpx) * 60);\n  box-sizing: border-box;\n  background:\n    radial-gradient(calc(var(--rpx) * 900) calc(var(--rpx) * 520) at 82% -10%, rgba(217, 176, 113, 0.22), rgba(217, 176, 113, 0) 62%),\n    linear-gradient(176deg, #12241f 0%, #17332a 38%, #f4f0e6 38.2%, #f4f0e6 100%);\n}\n.brand-block { color: #f4f0e6; padding: calc(var(--rpx) * 34) calc(var(--rpx) * 8) calc(var(--rpx) * 44); }\n.brand-mark {\n  width: calc(var(--rpx) * 92); height: calc(var(--rpx) * 92); border-radius: calc(var(--rpx) * 26);\n  background: radial-gradient(circle at 30% 25%, #d9b071, #a8732f 72%);\n  color: #12241f; font-size: calc(var(--rpx) * 44); font-weight: 800;\n  display: flex; align-items: center; justify-content: center;\n  box-shadow: inset 0 0 0 calc(var(--rpx) * 2) rgba(255,255,255,.35), 0 calc(var(--rpx) * 16) calc(var(--rpx) * 40) rgba(0,0,0,.25);\n}\n.brand-title { font-size: calc(var(--rpx) * 52); font-weight: 700; letter-spacing: calc(var(--rpx) * 4); margin-top: calc(var(--rpx) * 24); }\n.brand-sub { font-size: calc(var(--rpx) * 24); color: #a9bdb3; margin-top: calc(var(--rpx) * 6); letter-spacing: calc(var(--rpx) * 1); }\n.brand-line { width: calc(var(--rpx) * 72); height: calc(var(--rpx) * 4); background: #a8732f; margin: calc(var(--rpx) * 26) 0 calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 2); }\n.brand-note { font-size: calc(var(--rpx) * 23); color: #8fa69a; letter-spacing: calc(var(--rpx) * 1); }\n.login-card { margin-top: calc(var(--rpx) * 6); padding: calc(var(--rpx) * 34) calc(var(--rpx) * 30); }\n.profile-row { display: flex; gap: calc(var(--rpx) * 20); align-items: center; margin: calc(var(--rpx) * 24) 0 calc(var(--rpx) * 8); }\n.avatar-btn {\n  width: calc(var(--rpx) * 108); height: calc(var(--rpx) * 108); padding: 0; border-radius: calc(var(--rpx) * 26);\n  background: #e3efe9; color: #2f6b57; overflow: hidden;\n  display: flex; align-items: center; justify-content: center; flex: 0 0 calc(var(--rpx) * 108);\n}\n.avatar-btn::after { border: none; }\n.avatar-img { width: calc(var(--rpx) * 108); height: calc(var(--rpx) * 108); }\n.avatar-holder { font-size: calc(var(--rpx) * 24); }\n.consent-row { display: flex; gap: calc(var(--rpx) * 14); align-items: flex-start; margin: calc(var(--rpx) * 26) 0 calc(var(--rpx) * 22); }\n.checkbox {\n  width: calc(var(--rpx) * 36); height: calc(var(--rpx) * 36); border-radius: calc(var(--rpx) * 10); flex: 0 0 calc(var(--rpx) * 36);\n  border: calc(var(--rpx) * 2) solid #b7c4bc; color: #fff; font-size: calc(var(--rpx) * 24); line-height: calc(var(--rpx) * 32);\n  text-align: center; margin-top: calc(var(--rpx) * 2);\n}\n.checkbox.checked { background: #2f6b57; border-color: #2f6b57; }\n.consent-text { font-size: calc(var(--rpx) * 22); color: #6b7a73; line-height: 1.6; }\n.dev-hint {\n  margin-top: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 16) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 14);\n  background: #f5ead8; color: #7a5322; font-size: calc(var(--rpx) * 21); line-height: 1.6;\n}\n.server-toggle { margin-top: calc(var(--rpx) * 26); font-size: calc(var(--rpx) * 22); color: #6b7a73; display: flex; justify-content: space-between; }\n.server-box { margin-top: calc(var(--rpx) * 14); }\n\n.login-tabs {\n  display: flex; gap: calc(var(--rpx) * 8); padding: calc(var(--rpx) * 8); margin-bottom: calc(var(--rpx) * 24);\n  border-radius: calc(var(--rpx) * 18); background: #eef0ea;\n}\n.login-tab {\n  flex: 1; height: calc(var(--rpx) * 64); border-radius: calc(var(--rpx) * 13);\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 25); color: #6b7a73;\n}\n.login-tab.active {\n  background: #ffffff; color: #17332a; font-weight: 650;\n  box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.08);\n}\n.password-row { display: flex; align-items: center; gap: calc(var(--rpx) * 10); }\n.password-eye {\n  flex: 0 0 auto; height: calc(var(--rpx) * 92); padding: 0 calc(var(--rpx) * 16);\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 23); color: #2f6b57;\n}\n.login-help {\n  margin-top: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 16) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 14);\n  background: #f7f5ee; color: #6b7a73; font-size: calc(var(--rpx) * 21); line-height: 1.65;\n}\n\n.brand-mark-logo{width:calc(var(--rpx) * 136);height:calc(var(--rpx) * 136);border-radius:calc(var(--rpx) * 34);box-shadow:0 calc(var(--rpx) * 16) calc(var(--rpx) * 34) rgba(0,0,0,.28);}\n.wx-login-alt{margin-top:calc(var(--rpx) * 22);height:calc(var(--rpx) * 86);border-radius:calc(var(--rpx) * 16);border:calc(var(--rpx) * 1) solid rgba(47,107,87,.32);background:rgba(255,255,255,.72);display:flex;align-items:center;justify-content:center;font-size:calc(var(--rpx) * 28);color:#2f6b57;font-weight:600;}\n.wx-login-alt:active{opacity:.8;}\n",
-render:function(__d){return __fl([__h("view",{class:"login-page"},__fl([__h("view",{class:"brand-block"},__fl([__h("image",{class:"brand-mark-logo",src:"assets/app-logo.png",mode:"aspectFill"},__fl([]),null),__h("view",{class:"brand-title"},__fl(["云班长"]),null),__h("view",{class:"brand-sub"},__fl(["云班长 · 服务站智能助手"]),null),__h("view",{class:"brand-line"},__fl([]),null),__h("view",{class:"brand-note"},__fl(["政策咨询 · 接待引导 · 陪伴提醒 · 远程照护"]),null)]),null),__fl([((__x[0](__d,{})) ? __h("view",{class:"card login-card"},__fl([__h("view",{class:"card-title"},__fl(["账号密码登录"]),null),__h("view",{class:"card-sub"},__fl(["已设置登录账号的用户可直接登录；账号由本人在“账号与安全”中设置。"]),null),__h("view",{class:"field-label"},__fl(["登录账号"]),null),__h("input",{id:"login-name",class:"input",value:__x[1](__d,{}),maxlength:"24",placeholder:"4–24 位字母、数字、下划线","onInput":"onLoginName"},__fl([]),null),__h("view",{class:"field-label"},__fl(["登录密码"]),null),__h("view",{class:"password-row"},__fl([__h("input",{id:"login-password",class:"input flex1",password:__x[2](__d,{}),value:__x[3](__d,{}),maxlength:"64",placeholder:"请输入密码","onInput":"onPassword"},__fl([]),null),__h("view",{class:"password-eye","onTap":"togglePassword"},__fl([(__s(__x[4](__d,{})))]),null)]),null),__h("button",{class:"btn btn-primary btn-block mt-20",loading:__x[5](__d,{}),"onTap":"doPasswordLogin"},__fl(["账号密码登录"]),null),__h("view",{class:"wx-login-alt","onTap":"doWechatLogin"},__fl(["微信一键登录"]),null),__h("view",{class:"login-help"},__fl(["忘记密码？可在“账号与安全”中重置，或联系服务站协助。"]),null)]),null) : null)]),__h("view",{class:"footer-note"},__fl(["云班长 · 示例服务站"]),null)]),null)]);},
+render:function(__d){return __fl([__h("view",{class:"login-page"},__fl([__h("view",{class:"brand-block"},__fl([__h("image",{class:"brand-mark-logo",src:"assets/app-logo.png",mode:"aspectFill"},__fl([]),null),__h("view",{class:"brand-title"},__fl(["云班长"]),null),__h("view",{class:"brand-sub"},__fl(["云班长 · 服务站智能助手"]),null),__h("view",{class:"brand-line"},__fl([]),null),__h("view",{class:"brand-note"},__fl(["政策咨询 · 接待引导 · 陪伴提醒 · 远程照护"]),null)]),null),__fl([((__x[0](__d,{})) ? __h("view",{class:"card login-card"},__fl([__h("view",{class:"card-title"},__fl(["账号密码登录"]),null),__h("view",{class:"card-sub"},__fl(["已设置登录账号的用户可直接登录；账号由本人在“账号与安全”中设置。"]),null),__h("view",{class:"field-label"},__fl(["登录账号"]),null),__h("input",{id:"login-name",class:"input",value:__x[1](__d,{}),maxlength:"24",placeholder:"4–24 位字母、数字、下划线","onInput":"onLoginName"},__fl([]),null),__h("view",{class:"field-label"},__fl(["登录密码"]),null),__h("view",{class:"password-row"},__fl([__h("input",{id:"login-password",class:"input flex1",password:__x[2](__d,{}),value:__x[3](__d,{}),maxlength:"64",placeholder:"请输入密码","onInput":"onPassword"},__fl([]),null),__h("view",{class:"password-eye","onTap":"togglePassword"},__fl([(__s(__x[4](__d,{})))]),null)]),null),__h("button",{class:"btn btn-primary btn-block mt-20",loading:__x[5](__d,{}),"onTap":"doPasswordLogin"},__fl(["账号密码登录"]),null),__h("view",{class:"wx-login-alt","onTap":"doWechatLogin"},__fl(["微信一键登录"]),null),__h("view",{class:"login-help"},__fl(["忘记密码？可在“账号与安全”中重置，或联系服务站协助。"]),null)]),null) : null)]),__h("view",{class:"footer-note"},__fl(["云班长 · 信阳浉河退役军人服务站"]),null)]),null)]);},
 x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (!checking);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loginName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!showPassword);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (password);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showPassword ? '隐藏' : '显示');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (passwordLoading);}}}catch(err){return '';}}]
 });
 __page("pages/bind/index",{
 cfg:{"navigationBarTitleText":"绑定设备","usingComponents":{}},
 css:".code-input {\n  margin: calc(var(--rpx) * 28) 0;\n  height: calc(var(--rpx) * 112);\n  border-radius: calc(var(--rpx) * 20);\n  background: #f7f5ee;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.1);\n  text-align: center;\n  font-size: calc(var(--rpx) * 52);\n  font-weight: 700;\n  letter-spacing: calc(var(--rpx) * 16);\n  color: #24483c;\n}\n",
-render:function(__d){return __fl([__h("view",{class:"page"},__fl([__h("view",{class:"hero"},__fl([__h("view",{class:"hero-title"},__fl(["绑定云班长"]),null),__h("view",{class:"hero-sub"},__fl(["向服务站索取 6 位绑定码"]),null),__h("view",{class:"hero-meta mt-8"},__fl(["绑定码一次性有效，默认 10 分钟内使用"]),null)]),null),__h("view",{class:"card mt-24"},__fl([__h("view",{class:"card-title"},__fl(["输入绑定码"]),null),__h("view",{class:"card-sub"},__fl(["绑定后可对话、遥控、设置提醒并授权家人"]),null),__h("input",{class:"code-input",type:"number",maxlength:"6",value:__x[0](__d,{}),placeholder:"000000","onInput":"onInput"},__fl([]),null),__h("button",{class:"btn btn-primary btn-block",loading:__x[1](__d,{}),"onTap":"submit"},__fl(["确认绑定"]),null)]),null),__h("view",{class:"card mt-24"},__fl([__h("view",{class:"card-title"},__fl(["从哪里获取？"]),null),__h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/building-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["服务站员工"]),null),__h("view",{class:"list-sub"},__fl(["员工在小程序“服务站工作台”生成绑定码"]),null)]),null)]),null),__h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/user-round-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["设备主人"]),null),__h("view",{class:"list-sub"},__fl(["主人在“家人与访客”中生成邀请码"]),null)]),null)]),null),__h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/settings-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["管理后台"]),null),__h("view",{class:"list-sub"},__fl(["管理员在设备页生成绑定码后转告您"]),null)]),null)]),null)]),null),__h("view",{class:"footer-note"},__fl(["绑定码错误次数过多会被临时限制"]),null)]),null)]);},
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__h("view",{class:"hero"},__fl([__h("view",{class:"hero-title"},__fl(["绑定云班长"]),null),__h("view",{class:"hero-sub"},__fl(["向服务站索取 6 位绑定码"]),null),__h("view",{class:"hero-meta mt-8"},__fl(["绑定码一次性有效，默认 10 分钟内使用"]),null)]),null),__h("view",{class:"card mt-24"},__fl([__h("view",{class:"card-title"},__fl(["输入绑定码"]),null),__h("view",{class:"card-sub"},__fl(["绑定后可对话、遥控、设置提醒并授权家人"]),null),__h("input",{class:"code-input",type:"number",maxlength:"6",value:__x[0](__d,{}),placeholder:"000000","onInput":"onInput"},__fl([]),null),__h("button",{class:"btn btn-primary btn-block",loading:__x[1](__d,{}),"onTap":"submit"},__fl(["确认绑定"]),null)]),null),__h("view",{class:"card mt-24"},__fl([__h("view",{class:"card-title"},__fl(["从哪里获取？"]),null),__h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/building-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["服务站顾问"]),null),__h("view",{class:"list-sub"},__fl(["绑定码由服务站顾问生成并提供"]),null)]),null)]),null),__h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/user-round-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["设备主人"]),null),__h("view",{class:"list-sub"},__fl(["主人在“家人与访客”中生成邀请码"]),null)]),null)]),null),__h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/settings-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["管理后台"]),null),__h("view",{class:"list-sub"},__fl(["管理员在设备页生成绑定码后转告您"]),null)]),null)]),null)]),null),__h("view",{class:"footer-note"},__fl(["绑定码错误次数过多会被临时限制"]),null)]),null)]);},
 x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (code);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}}]
 });
 __page("pages/reminders/index",{
@@ -5117,14 +10849,20 @@ x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (!device);}}}catch(e
 __page("pages/members/index",{
 cfg:{"navigationBarTitleText":"家人与访客","usingComponents":{}},
 css:".modal-mask {\n  position: fixed; inset: 0; z-index: 60;\n  background: rgba(18, 36, 31, 0.45);\n  display: flex; align-items: center; justify-content: center;\n  padding: calc(var(--rpx) * 48);\n}\n.modal-card {\n  width: 100%; max-width: calc(var(--rpx) * 560);\n  background: #ffffff; border-radius: calc(var(--rpx) * 28); padding: calc(var(--rpx) * 40) calc(var(--rpx) * 34) calc(var(--rpx) * 30);\n  box-shadow: 0 calc(var(--rpx) * 30) calc(var(--rpx) * 80) rgba(0, 0, 0, 0.24);\n}\n.modal-eyebrow { font-size: calc(var(--rpx) * 22); color: #8a5f27; letter-spacing: calc(var(--rpx) * 4); text-align: center; }\n.modal-code {\n  font-size: calc(var(--rpx) * 72); font-weight: 800; letter-spacing: calc(var(--rpx) * 14);\n  color: #24483c; text-align: center; margin: calc(var(--rpx) * 18) 0 calc(var(--rpx) * 8);\n  font-family: \"SF Mono\", Menlo, Consolas, monospace;\n}\n.modal-sub { text-align: center; color: #6b7a73; font-size: calc(var(--rpx) * 23); }\n",
-render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["＋"]),null),__h("view",{class:"empty-title"},__fl(["未绑定设备"]),null),__h("view",{class:"empty-sub"},__fl(["绑定后可授权家人与访客"]),null)]),null)]),null) : __fl([__fl([((__x[1](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["仅主人或服务站员工可管理成员"]),null),__h("view",{class:"empty-sub"},__fl(["如需授权，请联系设备主人或服务站"]),null)]),null)]),null) : __fl([__h("view",{class:"card"},__fl([__h("view",{class:"card-title"},__fl(["生成邀请码"]),null),__h("view",{class:"card-sub"},__fl(["家人长期有效；访客到期自动失效，只能播报与字幕"]),null),__h("view",{class:"field-label"},__fl(["关系"]),null),__h("picker",{mode:"selector",range:__x[2](__d,{}),rangeKey:"label","onChange":"pickRelation"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[3](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__fl([((__x[4](__d,{})) ? __fl([__h("view",{class:"field-label"},__fl(["有效期"]),null),__h("picker",{mode:"selector",range:__x[5](__d,{}),rangeKey:"label","onChange":"pickTtl"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[6](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]) : null)]),__h("view",{class:"field-label"},__fl(["备注（可选）"]),null),__h("input",{class:"input",value:__x[7](__d,{}),maxlength:"40",placeholder:"例如：李师傅来访","onInput":"onNote"},__fl([]),null),__h("button",{class:"btn btn-primary btn-block mt-24",loading:__x[8](__d,{}),"onTap":"create"},__fl(["生成邀请码"]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["当前成员"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[9](__d,{})) + " 人")]),null)]),null),__fl([((__x[9](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[10](__d,{}),function(item,index,__s1){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/users-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[11](__d,__s1)) + " "),__h("text",{class:"tag tag-jade"},__fl([(__s(__x[12](__d,__s1)))]),null)]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[13](__d,__s1)))]),null)]),null),__fl([((__x[14](__d,__s1)) ? __h("view",{class:"tag tag-danger","data-id":__x[15](__d,__s1),"data-name":__x[16](__d,__s1),"onTap":"remove"},__fl(["移除"]),null) : null)])]),String(item["userId"]));},function(item,index,__s1){return String(item["userId"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/users-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["只有您一位成员"]),null),__h("view",{class:"empty-sub"},__fl(["生成邀请码邀请家人一起照护"]),null)]),null)]),null))])]),null),__fl([((__x[17](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["未使用邀请码"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[17](__d,{})) + " 个")]),null)]),null),__h("view",{class:"card"},__fl([__each(__x[18](__d,{}),function(item,index,__s2){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/ticket-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title mono"},__fl([(__s(__x[19](__d,__s2)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[12](__d,__s2)) + " · " + __s(__x[13](__d,__s2)) + " 前有效")]),null)]),null)]),String(item["id"]));},function(item,index,__s2){return String(item["id"]);},{},"item","index")]),null)]),null) : null)])]))])]))]),__fl([((__x[20](__d,{})) ? __h("view",{class:"modal-mask","onTap":"closeModal"},__fl([__h("view",{class:"modal-card","onTap":"noop",stop:true},__fl([__h("view",{class:"modal-eyebrow"},__fl(["邀请码"]),null),__h("view",{class:"modal-code"},__fl([(__s(__x[21](__d,{})))]),null),__h("view",{class:"modal-sub"},__fl([(__s(__x[22](__d,{})) + " · " + __s(__x[23](__d,{})) + " 前有效")]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"copyCode"},__fl(["复制邀请码"]),null),__h("button",{class:"btn btn-ghost btn-block mt-12","onTap":"closeModal"},__fl(["关闭"]),null)]),null)]),null) : null)])]),null)]);},
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["＋"]),null),__h("view",{class:"empty-title"},__fl(["未绑定设备"]),null),__h("view",{class:"empty-sub"},__fl(["绑定后可授权家人与访客"]),null)]),null)]),null) : __fl([__fl([((__x[1](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["仅主人或服务站顾问可管理成员"]),null),__h("view",{class:"empty-sub"},__fl(["如需授权，请联系设备主人或服务站"]),null)]),null)]),null) : __fl([__h("view",{class:"card"},__fl([__h("view",{class:"card-title"},__fl(["生成邀请码"]),null),__h("view",{class:"card-sub"},__fl(["家人长期有效；访客到期自动失效，只能播报与字幕"]),null),__h("view",{class:"field-label"},__fl(["关系"]),null),__h("picker",{mode:"selector",range:__x[2](__d,{}),rangeKey:"label","onChange":"pickRelation"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[3](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__fl([((__x[4](__d,{})) ? __fl([__h("view",{class:"field-label"},__fl(["有效期"]),null),__h("picker",{mode:"selector",range:__x[5](__d,{}),rangeKey:"label","onChange":"pickTtl"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[6](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]) : null)]),__h("view",{class:"field-label"},__fl(["备注（可选）"]),null),__h("input",{class:"input",value:__x[7](__d,{}),maxlength:"40",placeholder:"例如：李师傅来访","onInput":"onNote"},__fl([]),null),__h("button",{class:"btn btn-primary btn-block mt-24",loading:__x[8](__d,{}),"onTap":"create"},__fl(["生成邀请码"]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["当前成员"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[9](__d,{})) + " 人")]),null)]),null),__fl([((__x[9](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[10](__d,{}),function(item,index,__s1){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/users-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[11](__d,__s1)) + " "),__h("text",{class:"tag tag-jade"},__fl([(__s(__x[12](__d,__s1)))]),null)]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[13](__d,__s1)))]),null)]),null),__fl([((__x[14](__d,__s1)) ? __h("view",{class:"tag tag-danger","data-id":__x[15](__d,__s1),"data-name":__x[16](__d,__s1),"onTap":"remove"},__fl(["移除"]),null) : null)])]),String(item["userId"]));},function(item,index,__s1){return String(item["userId"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/users-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["只有您一位成员"]),null),__h("view",{class:"empty-sub"},__fl(["生成邀请码邀请家人一起照护"]),null)]),null)]),null))])]),null),__fl([((__x[17](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["未使用邀请码"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[17](__d,{})) + " 个")]),null)]),null),__h("view",{class:"card"},__fl([__each(__x[18](__d,{}),function(item,index,__s2){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/ticket-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title mono"},__fl([(__s(__x[19](__d,__s2)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[12](__d,__s2)) + " · " + __s(__x[13](__d,__s2)) + " 前有效")]),null)]),null)]),String(item["id"]));},function(item,index,__s2){return String(item["id"]);},{},"item","index")]),null)]),null) : null)])]))])]))]),__fl([((__x[20](__d,{})) ? __h("view",{class:"modal-mask","onTap":"closeModal"},__fl([__h("view",{class:"modal-card","onTap":"noop",stop:true},__fl([__h("view",{class:"modal-eyebrow"},__fl(["邀请码"]),null),__h("view",{class:"modal-code"},__fl([(__s(__x[21](__d,{})))]),null),__h("view",{class:"modal-sub"},__fl([(__s(__x[22](__d,{})) + " · " + __s(__x[23](__d,{})) + " 前有效")]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"copyCode"},__fl(["复制邀请码"]),null),__h("button",{class:"btn btn-ghost btn-block mt-12","onTap":"closeModal"},__fl(["关闭"]),null)]),null)]),null) : null)])]),null)]);},
 x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (!device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (denied);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relations);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relationLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relation === 'visitor');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ttls);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ttlLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (note);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (creating);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (members.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (members);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.nickname || '微信用户');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.relationLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.expiryText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!item.isSelf);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.userId);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.nickname);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (codes.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (codes);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.code);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal.code);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal.relationLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal.expiryText);}}}catch(err){return '';}}]
 });
 __page("pages/staff/index",{
-cfg:{"navigationBarTitleText":"服务站工作台","usingComponents":{}},
+cfg:{"navigationBarTitleText":"服务站顾问工作台","usingComponents":{}},
 css:".stat { text-align: center; padding: calc(var(--rpx) * 16) 0; background: #ffffff; border-radius: calc(var(--rpx) * 16); border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.06); }\r\n.stat-value { font-size: calc(var(--rpx) * 34); font-weight: 700; color: #24483c; }\r\n.stat-label { font-size: calc(var(--rpx) * 20); color: #6b7a73; margin-top: calc(var(--rpx) * 2); }\r\n.modal-mask {\r\n  position: fixed; inset: 0; z-index: 60;\r\n  background: rgba(18, 36, 31, 0.45);\r\n  display: flex; align-items: center; justify-content: center; padding: calc(var(--rpx) * 48);\r\n}\r\n.modal-card { width: 100%; max-width: calc(var(--rpx) * 560); background: #ffffff; border-radius: calc(var(--rpx) * 28); padding: calc(var(--rpx) * 40) calc(var(--rpx) * 34) calc(var(--rpx) * 30); }\r\n.modal-eyebrow { font-size: calc(var(--rpx) * 22); color: #8a5f27; letter-spacing: calc(var(--rpx) * 2); text-align: center; }\r\n.modal-code {\r\n  font-size: calc(var(--rpx) * 72); font-weight: 800; letter-spacing: calc(var(--rpx) * 14); color: #24483c;\r\n  text-align: center; margin: calc(var(--rpx) * 18) 0 calc(var(--rpx) * 8); font-family: \"SF Mono\", Menlo, Consolas, monospace;\r\n}\r\n.modal-sub { text-align: center; color: #6b7a73; font-size: calc(var(--rpx) * 23); }\r\n.ticket-actions { display: flex; flex-direction: column; align-items: flex-end; gap: calc(var(--rpx) * 6); }\r\n",
-render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/building-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["正在读取本站数据…"]),null)]),null)]),null) : ((__x[1](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["仅服务站员工可访问"]),null),__h("view",{class:"empty-sub"},__fl(["请联系管理员将账号设为员工并关联机构"]),null)]),null)]),null) : __fl([__h("view",{class:"hero"},__fl([__h("view",{class:"hero-title"},__fl([(__s(__x[2](__d,{})))]),null),__h("view",{class:"hero-sub"},__fl([(__s(__x[3](__d,{})) + " 台设备 · " + __s(__x[4](__d,{})) + " 台在线")]),null),__h("view",{class:"hero-meta mt-8"},__fl([("今日对话 " + __s(__x[5](__d,{})) + " · 待转人工 " + __s(__x[6](__d,{})))]),null)]),null),__h("view",{class:"grid-4 mt-24"},__fl([__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[4](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["在线"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[7](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["待处理告警"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[6](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["转人工"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[8](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["有效邀请码"]),null)]),null)]),null),__fl([((__x[9](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["近 7 天服务旅程"]),null),__h("view",{class:"section-more"},__fl([("访客 " + __s(__x[10](__d,{})) + " 人")]),null)]),null),__h("view",{class:"card"},__fl([__h("view",{class:"grid-4"},__fl([__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[11](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["取号"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[12](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["办结"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[13](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["评价"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[14](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["平均分"]),null)]),null)]),null),__h("view",{class:"tiny muted mt-12"},__fl([("取号→叫号 " + __s(__x[15](__d,{})) + "% · 叫号→办结 " + __s(__x[16](__d,{})) + "% · 办结→评价 " + __s(__x[17](__d,{})) + "%")]),null)]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["今日预约"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[18](__d,{})) + " 人")]),null)]),null),__fl([((__x[18](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[19](__d,{}),function(item,index,__s1){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[20](__d,__s1)) + " · " + __s(__x[21](__d,__s1)) + " · " + __s(__x[22](__d,__s1)))]),null),__h("view",{class:"list-sub"},__fl([("预约码 " + __s(__x[23](__d,__s1)) + " · " + __s(__x[24](__d,__s1)))]),null)]),null),__h("view",{class:"ticket-actions"},__fl([__fl([((__x[25](__d,__s1)) ? __h("view",{class:"tag tag-jade","data-item":__x[26](__d,__s1),"data-action":"confirm","onTap":"appointmentAction"},__fl(["确认"]),null) : null)]),__fl([((__x[27](__d,__s1)) ? __h("view",{class:"tag tag-copper","data-item":__x[26](__d,__s1),"data-action":"checkin","onTap":"appointmentAction"},__fl(["签到"]),null) : null)]),__fl([((__x[28](__d,__s1)) ? __h("view",{class:"tag tag-jade","data-item":__x[26](__d,__s1),"data-action":"done","onTap":"appointmentAction"},__fl(["完成"]),null) : null)]),__fl([((__x[27](__d,__s1)) ? __h("view",{class:"tag tag-danger","data-item":__x[26](__d,__s1),"data-action":"cancel","onTap":"appointmentAction"},__fl(["取消"]),null) : null)])]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["今天还没有预约"]),null),__h("view",{class:"empty-sub"},__fl(["用户可在小程序“预约服务”提前选时段"]),null)]),null)]),null))])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["排队叫号"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[29](__d,{})) + " 人进行中")]),null)]),null),__fl([((__x[29](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[30](__d,{}),function(item,index,__s2){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/ticket-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[31](__d,__s2)) + " · " + __s(__x[22](__d,__s2)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[32](__d,__s2)) + " · " + __s(__x[24](__d,__s2)) + " · 前面 " + __s(__x[33](__d,__s2)) + " 位")]),null)]),null),__h("view",{class:"ticket-actions"},__fl([__fl([((__x[34](__d,__s2)) ? __h("view",{class:"tag tag-jade","data-item":__x[26](__d,__s2),"onTap":"callTicket"},__fl(["叫号"]),null) : null)]),__fl([((__x[35](__d,__s2)) ? __h("view",{class:"tag tag-jade","data-item":__x[26](__d,__s2),"data-action":"done","onTap":"ticketAction"},__fl(["完成"]),null) : null)]),__h("view",{class:"tag tag-danger","data-item":__x[26](__d,__s2),"data-action":"miss","onTap":"ticketAction"},__fl(["过号"]),null)]),null)]),String(item["id"]));},function(item,index,__s2){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["当前无人排队"]),null),__h("view",{class:"empty-sub"},__fl(["用户可在小程序“现场取号”"]),null)]),null)]),null))])]),null),__fl([((__x[36](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["最近评价"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[37](__d,{})) + " 条 · " + __s(__x[14](__d,{})) + " 分")]),null)]),null),__h("view",{class:"card"},__fl([__each(__x[38](__d,{}),function(item,index,__s3){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/heart-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[39](__d,__s3)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[40](__d,__s3)))]),null)]),null)]),String(item["id"]));},function(item,index,__s3){return String(item["id"]);},{},"item","index")]),null)]),null) : null)]),__fl([((__x[41](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["今日节目单"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[41](__d,{})) + " 场")]),null)]),null),__h("view",{class:"card"},__fl([__each(__x[42](__d,{}),function(item,index,__s4){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[43](__d,__s4)) + " · " + __s(__x[44](__d,__s4)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[45](__d,__s4)) + " · " + __s(__x[24](__d,__s4)) + __s(__x[46](__d,__s4)))]),null)]),null),__h("button",{class:"btn btn-primary btn-sm","data-item":__x[26](__d,__s4),loading:__x[47](__d,__s4),"onTap":"runSchedule"},__fl(["开演"]),null)]),String(item["id"]));},function(item,index,__s4){return String(item["id"]);},{},"item","index")]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["本站设备"]),null),__h("view",{class:"section-more","onTap":"goBind"},__fl(["绑定新设备"]),null)]),null),__fl([((__x[3](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[48](__d,{}),function(item,index,__s5){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/" + __s(__x[49](__d,__s5)) + "-" + __s(__x[50](__d,__s5)) + ".png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[51](__d,__s5)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[52](__d,__s5)) + " · " + __s(__x[53](__d,__s5)))]),null)]),null),__h("view",{class:"tag tag-jade","data-id":__x[54](__d,__s5),"onTap":"controlDevice"},__fl(["控制"]),null)]),String(item["id"]));},function(item,index,__s5){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/plus-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["本站还没有设备"]),null),__h("view",{class:"empty-sub"},__fl(["请管理员在后台登记并关联机构"]),null)]),null)]),null))])]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"card-title"},__fl(["发放绑定码"]),null),__h("view",{class:"card-sub"},__fl(["主人长期有效；访客到期自动失效"]),null),__h("view",{class:"field-label"},__fl(["设备"]),null),__h("picker",{mode:"selector",range:__x[48](__d,{}),rangeKey:"name","onChange":"pickDevice"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[55](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__h("view",{class:"field-label"},__fl(["关系"]),null),__h("picker",{mode:"selector",range:__x[56](__d,{}),rangeKey:"label","onChange":"pickRelation"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[57](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__fl([((__x[58](__d,{})) ? __fl([__h("view",{class:"field-label"},__fl(["有效期"]),null),__h("picker",{mode:"selector",range:__x[59](__d,{}),rangeKey:"label","onChange":"pickTtl"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[60](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]) : null)]),__h("view",{class:"field-label"},__fl(["备注（可选）"]),null),__h("input",{class:"input",value:__x[61](__d,{}),maxlength:"40",placeholder:"例如：新到访老兵","onInput":"onNote"},__fl([]),null),__h("button",{class:"btn btn-primary btn-block mt-24",loading:__x[62](__d,{}),"onTap":"issue"},__fl(["生成绑定码"]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["待处理告警"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[63](__d,{})))]),null)]),null),__fl([((__x[63](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[64](__d,{}),function(item,index,__s6){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/alert-triangle-copper.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[65](__d,__s6)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[45](__d,__s6)) + " · " + __s(__x[66](__d,__s6)))]),null)]),null),__h("view",{class:"tag tag-danger"},__fl([(__s(__x[67](__d,__s6)))]),null),__h("view",{class:"tag tag-jade","data-id":__x[54](__d,__s6),"onTap":"resolveAlert"},__fl(["处理"]),null)]),String(item["id"]));},function(item,index,__s6){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["安"]),null),__h("view",{class:"empty-title"},__fl(["暂无待处理告警"]),null)]),null)]),null))])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["转人工工单"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[68](__d,{})))]),null)]),null),__fl([((__x[68](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[69](__d,{}),function(item,index,__s7){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/clipboard-list-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[70](__d,__s7)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[45](__d,__s7)) + " · " + __s(__x[66](__d,__s7)) + __s(__x[71](__d,__s7)))]),null)]),null),__h("view",{class:"tag tag-jade","data-id":__x[54](__d,__s7),"onTap":"resolveHandoff"},__fl(["处理"]),null)]),String(item["id"]));},function(item,index,__s7){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["单"]),null),__h("view",{class:"empty-title"},__fl(["暂无待处理工单"]),null)]),null)]),null))])]),null)])))]),__fl([((__x[72](__d,{})) ? __h("view",{class:"modal-mask","onTap":"closeModal"},__fl([__h("view",{class:"modal-card","onTap":"noop",stop:true},__fl([__h("view",{class:"modal-eyebrow"},__fl([("邀请码 · " + __s(__x[73](__d,{})))]),null),__h("view",{class:"modal-code"},__fl([(__s(__x[74](__d,{})))]),null),__h("view",{class:"modal-sub"},__fl([(__s(__x[75](__d,{})) + " · " + __s(__x[76](__d,{})) + " 前有效")]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"copyCode"},__fl(["复制邀请码"]),null),__h("button",{class:"btn btn-ghost btn-block mt-12","onTap":"closeModal"},__fl(["关闭"]),null)]),null)]),null) : null)])]),null)]);},
-x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (denied);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.org ? overview.org.name : '服务站工作台');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.devices.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.stats.online);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.stats.todayTurns);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.stats.pendingHandoffs);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.stats.openAlerts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.stats.activeCodes);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.funnel.visitors);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.funnel.tickets);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.funnel.completed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.funnel.reviewed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.reviews.avg);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.conversion.ticketToCall);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.conversion.callToDone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.conversion.doneToReview);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (appointments.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (appointments);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.slot);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name || '未留姓名');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.serviceLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.code);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'booked');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'booked' || item.status === 'confirmed');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'checked_in');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tickets.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tickets);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.ticketNo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.personName || '未留姓名');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.position);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'waiting');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'called' || item.status === 'serving');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey && journey.reviews.count);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.reviews.count);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (recentReviews);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.stars);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.comment || '未填写文字评价');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.schedules.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.schedules);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeOfDay);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.programName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.lastRunDate ? ' · 今日已触发' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (runningSchedule === item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.devices);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.online ? 'cpu' : 'wifi-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.online ? 'jade' : 'muted');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.stateText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.persona ? item.persona.name : '未配置角色');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selectedDeviceName || '请选择设备');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relations);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relationLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relation === 'visitor');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ttls);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ttlLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (note);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (issuing);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.alerts.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.alerts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.message);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.severityLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.handoffs.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.handoffs);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.reason || '需要人工协助');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.ticket ? ' · ' + item.ticket : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal.deviceName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal.code);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal.relationLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal.expiryText);}}}catch(err){return '';}}]
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"guard-overlay"},__fl([__h("view",{class:"guard-card"},__fl([__h("view",{class:"guard-mark"},__fl(["!"]),null),__h("view",{class:"guard-title"},__fl(["仅服务站顾问可用"]),null),__h("view",{class:"guard-sub"},__fl(["当前账号无权访问此页面"]),null),__h("view",{class:"guard-note"},__fl(["您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。"]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"goHome"},__fl(["返回首页"]),null)]),null)]),null) : null)]),__fl([((__x[1](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/building-2-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["正在读取本站数据…"]),null)]),null)]),null) : ((__x[2](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["仅服务站顾问可用"]),null),__h("view",{class:"empty-sub"},__fl(["当前账号无权访问服务站顾问工作台"]),null)]),null)]),null) : __fl([__h("view",{class:"hero"},__fl([__h("view",{class:"hero-title"},__fl([(__s(__x[3](__d,{})))]),null),__h("view",{class:"hero-sub"},__fl([(__s(__x[4](__d,{})) + " 台设备 · " + __s(__x[5](__d,{})) + " 台在线")]),null),__h("view",{class:"hero-meta mt-8"},__fl([("今日对话 " + __s(__x[6](__d,{})) + " · 待转人工 " + __s(__x[7](__d,{})))]),null)]),null),__h("view",{class:"grid-4 mt-24"},__fl([__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[5](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["在线"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[8](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["待处理告警"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[7](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["转人工"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[9](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["有效邀请码"]),null)]),null)]),null),__fl([((__x[10](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["近 7 天服务旅程"]),null),__h("view",{class:"section-more"},__fl([("访客 " + __s(__x[11](__d,{})) + " 人")]),null)]),null),__h("view",{class:"card"},__fl([__h("view",{class:"grid-4"},__fl([__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[12](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["取号"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[13](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["办结"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[14](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["评价"]),null)]),null),__h("view",{class:"stat"},__fl([__h("view",{class:"stat-value"},__fl([(__s(__x[15](__d,{})))]),null),__h("view",{class:"stat-label"},__fl(["平均分"]),null)]),null)]),null),__h("view",{class:"tiny muted mt-12"},__fl([("取号→叫号 " + __s(__x[16](__d,{})) + "% · 叫号→办结 " + __s(__x[17](__d,{})) + "% · 办结→评价 " + __s(__x[18](__d,{})) + "%")]),null)]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["今日预约"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[19](__d,{})) + " 人")]),null)]),null),__fl([((__x[19](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[20](__d,{}),function(item,index,__s1){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[21](__d,__s1)) + " · " + __s(__x[22](__d,__s1)) + " · " + __s(__x[23](__d,__s1)))]),null),__h("view",{class:"list-sub"},__fl([("预约码 " + __s(__x[24](__d,__s1)) + " · " + __s(__x[25](__d,__s1)))]),null)]),null),__h("view",{class:"ticket-actions"},__fl([__fl([((__x[26](__d,__s1)) ? __h("view",{class:"tag tag-jade","data-item":__x[27](__d,__s1),"data-action":"confirm","onTap":"appointmentAction"},__fl(["确认"]),null) : null)]),__fl([((__x[28](__d,__s1)) ? __h("view",{class:"tag tag-copper","data-item":__x[27](__d,__s1),"data-action":"checkin","onTap":"appointmentAction"},__fl(["签到"]),null) : null)]),__fl([((__x[29](__d,__s1)) ? __h("view",{class:"tag tag-jade","data-item":__x[27](__d,__s1),"data-action":"done","onTap":"appointmentAction"},__fl(["完成"]),null) : null)]),__fl([((__x[28](__d,__s1)) ? __h("view",{class:"tag tag-danger","data-item":__x[27](__d,__s1),"data-action":"cancel","onTap":"appointmentAction"},__fl(["取消"]),null) : null)])]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["今天还没有预约"]),null),__h("view",{class:"empty-sub"},__fl(["用户可在小程序“预约服务”提前选时段"]),null)]),null)]),null))])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["排队叫号"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[30](__d,{})) + " 人进行中")]),null)]),null),__fl([((__x[30](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[31](__d,{}),function(item,index,__s2){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/ticket-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[32](__d,__s2)) + " · " + __s(__x[23](__d,__s2)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[33](__d,__s2)) + " · " + __s(__x[25](__d,__s2)) + " · 前面 " + __s(__x[34](__d,__s2)) + " 位")]),null)]),null),__h("view",{class:"ticket-actions"},__fl([__fl([((__x[35](__d,__s2)) ? __h("view",{class:"tag tag-jade","data-item":__x[27](__d,__s2),"onTap":"callTicket"},__fl(["叫号"]),null) : null)]),__fl([((__x[36](__d,__s2)) ? __h("view",{class:"tag tag-jade","data-item":__x[27](__d,__s2),"data-action":"done","onTap":"ticketAction"},__fl(["完成"]),null) : null)]),__h("view",{class:"tag tag-danger","data-item":__x[27](__d,__s2),"data-action":"miss","onTap":"ticketAction"},__fl(["过号"]),null)]),null)]),String(item["id"]));},function(item,index,__s2){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["当前无人排队"]),null),__h("view",{class:"empty-sub"},__fl(["用户可在小程序“现场取号”"]),null)]),null)]),null))])]),null),__fl([((__x[37](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["最近评价"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[38](__d,{})) + " 条 · " + __s(__x[15](__d,{})) + " 分")]),null)]),null),__h("view",{class:"card"},__fl([__each(__x[39](__d,{}),function(item,index,__s3){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/heart-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[40](__d,__s3)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[41](__d,__s3)))]),null)]),null)]),String(item["id"]));},function(item,index,__s3){return String(item["id"]);},{},"item","index")]),null)]),null) : null)]),__fl([((__x[42](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["今日节目单"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[42](__d,{})) + " 场")]),null)]),null),__h("view",{class:"card"},__fl([__each(__x[43](__d,{}),function(item,index,__s4){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[44](__d,__s4)) + " · " + __s(__x[45](__d,__s4)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[46](__d,__s4)) + " · " + __s(__x[25](__d,__s4)) + __s(__x[47](__d,__s4)))]),null)]),null),__h("button",{class:"btn btn-primary btn-sm","data-item":__x[27](__d,__s4),loading:__x[48](__d,__s4),"onTap":"runSchedule"},__fl(["开演"]),null)]),String(item["id"]));},function(item,index,__s4){return String(item["id"]);},{},"item","index")]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["本站设备"]),null),__h("view",{class:"section-more","onTap":"goBind"},__fl(["绑定新设备"]),null)]),null),__fl([((__x[4](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[49](__d,{}),function(item,index,__s5){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/" + __s(__x[50](__d,__s5)) + "-" + __s(__x[51](__d,__s5)) + ".png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[52](__d,__s5)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[53](__d,__s5)) + " · " + __s(__x[54](__d,__s5)))]),null)]),null),__h("view",{class:"tag tag-jade","data-id":__x[55](__d,__s5),"onTap":"controlDevice"},__fl(["控制"]),null)]),String(item["id"]));},function(item,index,__s5){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/plus-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["本站还没有设备"]),null),__h("view",{class:"empty-sub"},__fl(["请管理员在后台登记并关联机构"]),null)]),null)]),null))])]),null),__h("view",{class:"section card"},__fl([__h("view",{class:"card-title"},__fl(["发放绑定码"]),null),__h("view",{class:"card-sub"},__fl(["主人长期有效；访客到期自动失效"]),null),__h("view",{class:"field-label"},__fl(["设备"]),null),__h("picker",{mode:"selector",range:__x[49](__d,{}),rangeKey:"name","onChange":"pickDevice"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[56](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__h("view",{class:"field-label"},__fl(["关系"]),null),__h("picker",{mode:"selector",range:__x[57](__d,{}),rangeKey:"label","onChange":"pickRelation"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[58](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__fl([((__x[59](__d,{})) ? __fl([__h("view",{class:"field-label"},__fl(["有效期"]),null),__h("picker",{mode:"selector",range:__x[60](__d,{}),rangeKey:"label","onChange":"pickTtl"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[61](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]) : null)]),__h("view",{class:"field-label"},__fl(["备注（可选）"]),null),__h("input",{class:"input",value:__x[62](__d,{}),maxlength:"40",placeholder:"例如：新到访老兵","onInput":"onNote"},__fl([]),null),__h("button",{class:"btn btn-primary btn-block mt-24",loading:__x[63](__d,{}),"onTap":"issue"},__fl(["生成绑定码"]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["待处理告警"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[64](__d,{})))]),null)]),null),__fl([((__x[64](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[65](__d,{}),function(item,index,__s6){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/alert-triangle-copper.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[66](__d,__s6)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[46](__d,__s6)) + " · " + __s(__x[67](__d,__s6)))]),null)]),null),__h("view",{class:"tag tag-danger"},__fl([(__s(__x[68](__d,__s6)))]),null),__h("view",{class:"tag tag-jade","data-id":__x[55](__d,__s6),"onTap":"resolveAlert"},__fl(["处理"]),null)]),String(item["id"]));},function(item,index,__s6){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["安"]),null),__h("view",{class:"empty-title"},__fl(["暂无待处理告警"]),null)]),null)]),null))])]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["转人工工单"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[69](__d,{})))]),null)]),null),__fl([((__x[69](__d,{})) ? __h("view",{class:"card"},__fl([__each(__x[70](__d,{}),function(item,index,__s7){return __h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/clipboard-list-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[71](__d,__s7)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[46](__d,__s7)) + " · " + __s(__x[67](__d,__s7)) + __s(__x[72](__d,__s7)))]),null)]),null),__h("view",{class:"tag tag-jade","data-id":__x[55](__d,__s7),"onTap":"resolveHandoff"},__fl(["处理"]),null)]),String(item["id"]));},function(item,index,__s7){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["单"]),null),__h("view",{class:"empty-title"},__fl(["暂无待处理工单"]),null)]),null)]),null))])]),null)])))]),__fl([((__x[73](__d,{})) ? __h("view",{class:"modal-mask","onTap":"closeModal"},__fl([__h("view",{class:"modal-card","onTap":"noop",stop:true},__fl([__h("view",{class:"modal-eyebrow"},__fl([("邀请码 · " + __s(__x[74](__d,{})))]),null),__h("view",{class:"modal-code"},__fl([(__s(__x[75](__d,{})))]),null),__h("view",{class:"modal-sub"},__fl([(__s(__x[76](__d,{})) + " · " + __s(__x[77](__d,{})) + " 前有效")]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"copyCode"},__fl(["复制邀请码"]),null),__h("button",{class:"btn btn-ghost btn-block mt-12","onTap":"closeModal"},__fl(["关闭"]),null)]),null)]),null) : null)])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (forbidden);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (denied);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.org ? overview.org.name : '服务站工作台');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.devices.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.stats.online);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.stats.todayTurns);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.stats.pendingHandoffs);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.stats.openAlerts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.stats.activeCodes);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.funnel.visitors);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.funnel.tickets);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.funnel.completed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.funnel.reviewed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.reviews.avg);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.conversion.ticketToCall);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.conversion.callToDone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.conversion.doneToReview);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (appointments.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (appointments);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.slot);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name || '未留姓名');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.serviceLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.code);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'booked');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'booked' || item.status === 'confirmed');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'checked_in');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tickets.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tickets);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.ticketNo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.personName || '未留姓名');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.position);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'waiting');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'called' || item.status === 'serving');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey && journey.reviews.count);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (journey.reviews.count);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (recentReviews);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.stars);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.comment || '未填写文字评价');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.schedules.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.schedules);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeOfDay);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.programName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.lastRunDate ? ' · 今日已触发' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (runningSchedule === item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.devices);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.online ? 'cpu' : 'wifi-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.online ? 'jade' : 'muted');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.stateText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.persona ? item.persona.name : '未配置角色');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selectedDeviceName || '请选择设备');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relations);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relationLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relation === 'visitor');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ttls);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ttlLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (note);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (issuing);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.alerts.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.alerts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.message);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.severityLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.handoffs.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (overview.handoffs);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.reason || '需要人工协助');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.ticket ? ' · ' + item.ticket : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal.deviceName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal.code);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal.relationLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (modal.expiryText);}}}catch(err){return '';}}]
+});
+__page("pages/wifi/index",{
+cfg:{"navigationBarTitleText":"网络设置","enablePullDownRefresh":true,"usingComponents":{}},
+css:".wifi-hero { padding-bottom: calc(var(--rpx) * 30); }\n.wifi-hero-mark {\n  width: calc(var(--rpx) * 92); height: calc(var(--rpx) * 92); border-radius: calc(var(--rpx) * 26); flex: none;\n  display: flex; align-items: center; justify-content: center;\n  background: rgba(255, 255, 255, 0.12); border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.18);\n}\n.wifi-picker-link {\n  display: inline-flex; align-items: center; gap: calc(var(--rpx) * 4); max-width: calc(var(--rpx) * 280);\n  font-size: calc(var(--rpx) * 24); color: #2f6b57; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;\n}\n.wifi-link { font-size: calc(var(--rpx) * 22); color: #2f6b57; padding: calc(var(--rpx) * 4) calc(var(--rpx) * 6); flex: none; }\n.wifi-eye { font-size: calc(var(--rpx) * 22); color: #2f6b57; padding: 0 calc(var(--rpx) * 8); flex: none; }\n.title-ico { width: calc(var(--rpx) * 34); height: calc(var(--rpx) * 34); }\n.wifi-loading { margin-top: calc(var(--rpx) * 16); font-size: calc(var(--rpx) * 22); color: #6b7a73; }\n.wifi-error {\n  margin-top: calc(var(--rpx) * 12); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 14);\n  display: flex; align-items: flex-start; justify-content: space-between; gap: calc(var(--rpx) * 14);\n  background: #fbf1ef; color: #8f352e; font-size: calc(var(--rpx) * 22); line-height: 1.55; word-break: break-all;\n}\n.wifi-error.mt-12 { margin-top: calc(var(--rpx) * 12); }\n.wifi-retry-link { color: #a8423a; font-weight: 650; flex: none; }\n.wifi-warn {\n  padding: calc(var(--rpx) * 14) calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 14);\n  font-size: calc(var(--rpx) * 22); line-height: 1.55; color: #7b5a26; background: #f8f1e5;\n}\n.wifi-notice {\n  padding: calc(var(--rpx) * 14) calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 14);\n  font-size: calc(var(--rpx) * 22); line-height: 1.55; color: #2f6b57; background: #edf5ef;\n}\n.wifi-empty {\n  margin-top: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 24) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\n  text-align: center; background: #f7f8f5;\n}\n.wifi-status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--rpx) * 12); }\n.wifi-stat {\n  padding: calc(var(--rpx) * 16) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16); background: #f7f8f5; border: calc(var(--rpx) * 1) solid #edf0ea;\n}\n.wifi-stat-ssid { grid-column: 1 / -1; }\n.device-label { font-size: calc(var(--rpx) * 19); color: #8b9890; }\n.wifi-ssid { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 30); font-weight: 700; color: #12241f; word-break: break-all; }\n.wifi-stat-value { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 24); font-weight: 600; color: #24483c; word-break: break-all; }\n.wifi-state-tag { margin-top: calc(var(--rpx) * 8); }\n.wifi-signal-bar {\n  height: calc(var(--rpx) * 10); margin-top: calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 5); overflow: hidden; background: #e3e8e2;\n}\n.wifi-signal-fill { height: 100%; border-radius: calc(var(--rpx) * 5); background: linear-gradient(90deg, #b4843f, #2f6b57); }\n.wifi-meta-row { display: flex; flex-wrap: wrap; gap: calc(var(--rpx) * 16); margin-top: calc(var(--rpx) * 14); }\n.wifi-meta { font-size: calc(var(--rpx) * 20); color: #8b9890; }\n.wifi-forget-row { margin-top: calc(var(--rpx) * 16); text-align: right; }\n.wifi-forget-link { font-size: calc(var(--rpx) * 21); color: #a8423a; padding: calc(var(--rpx) * 6) calc(var(--rpx) * 4); }\n\n.wifi-net-list { margin-top: calc(var(--rpx) * 6); }\n.wifi-net-row {\n  display: flex; align-items: center; gap: calc(var(--rpx) * 10);\n  margin-top: calc(var(--rpx) * 10); padding: calc(var(--rpx) * 16) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\n  background: #f7f8f5; border: calc(var(--rpx) * 1) solid #edf0ea;\n}\n.wifi-net-row.selected { background: #eef5f0; border-color: rgba(47, 107, 87, 0.38); }\n.wifi-net-ssid { font-size: calc(var(--rpx) * 25); font-weight: 650; color: #24483c; word-break: break-all; }\n.wifi-net-meta { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 20); color: #8b9890; }\n.wifi-net-selected { font-size: calc(var(--rpx) * 19); color: #2f6b57; font-weight: 650; flex: none; }\n.wifi-form { padding-top: calc(var(--rpx) * 8); border-top: calc(var(--rpx) * 1) solid #edf0ea; }\n.field-label { margin-top: calc(var(--rpx) * 16); font-size: calc(var(--rpx) * 22); color: #6b7a73; }\n\n.wifi-qr-title-badge {\n  width: calc(var(--rpx) * 42); height: calc(var(--rpx) * 42); border-radius: calc(var(--rpx) * 12); flex: none;\n  display: flex; align-items: center; justify-content: center; background: #24483c;\n}\n.wifi-qr-title-badge .title-ico { width: calc(var(--rpx) * 26); height: calc(var(--rpx) * 26); }\n.wifi-qr-panel { margin-top: calc(var(--rpx) * 18); padding-top: calc(var(--rpx) * 18); border-top: calc(var(--rpx) * 1) solid #edf0ea; }\n.wifi-qr-box {\n  width: calc(var(--rpx) * 496); max-width: 100%; margin: 0 auto; padding: calc(var(--rpx) * 16);\n  border-radius: calc(var(--rpx) * 24); background: #ffffff; border: calc(var(--rpx) * 1) solid #e4eae2;\n  box-shadow: 0 calc(var(--rpx) * 12) calc(var(--rpx) * 30) rgba(18, 36, 31, 0.08);\n}\n.wifi-qr-canvas { display: block; width: 240px; height: 240px; margin: 0 auto; }\n.wifi-qr-info { margin-top: calc(var(--rpx) * 14); text-align: center; }\n.wifi-qr-ssid { font-size: calc(var(--rpx) * 25); font-weight: 650; color: #24483c; word-break: break-all; }\n.wifi-qr-count { color: #a8423a; font-weight: 700; }\n.wifi-qr-tip {\n  margin-top: calc(var(--rpx) * 14); padding: calc(var(--rpx) * 16) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\n  font-size: calc(var(--rpx) * 22); line-height: 1.6; color: #6b5a3d; background: #f8f1e5;\n}\n.wifi-forbidden { padding: calc(var(--rpx) * 36) calc(var(--rpx) * 24); }\n",
+render:function(__d){return __fl([__h("view",{class:"page wifi-page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["网"]),null),__h("view",{class:"empty-title"},__fl(["正在读取设备信息…"]),null)]),null)]),null) : ((__x[1](__d,{})) ? __h("view",{class:"card wifi-forbidden"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["无权限配置网络"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[66](__d,{})))]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"goHome"},__fl(["返回首页"]),null)]),null) : ((__x[2](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-xl",src:"assets/icons/wifi-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有可用设备"]),null),__h("view",{class:"empty-sub"},__fl(["请先绑定设备，或由设备主人/服务站顾问操作"]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"goHome"},__fl(["返回首页"]),null)]),null) : __fl([__h("view",{class:"hero wifi-hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"hero-sub"},__fl([("设备配网 · " + __s(__x[3](__d,{})))]),null),__h("view",{class:"hero-title mt-8"},__fl(["网络设置"]),null),__h("view",{class:"hero-meta mt-8"},__fl([(__s(__x[4](__d,{})) + __s(__x[5](__d,{})))]),null)]),null),__h("view",{class:"wifi-hero-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/qr-code-white.png"},__fl([]),null)]),null)]),null)]),null),__fl([((__x[6](__d,{})) ? __h("view",{class:"card card-tight mt-16"},__fl([__h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/cpu-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["选择设备"]),null),__h("view",{class:"list-sub"},__fl(["仅显示你有权限的设备"]),null)]),null),__h("picker",{mode:"selector",range:__x[7](__d,{}),value:__x[8](__d,{}),"onChange":"pickDevice"},__fl([__h("view",{class:"wifi-picker-link"},__fl([(__s(__x[9](__d,{})) + " "),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]),null)]),null) : null)]),__h("view",{id:"wifi-status-card",class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title row gap-8"},__fl([__h("image",{class:"title-ico",src:"assets/icons/wifi-jade.png"},__fl([]),null),"当前网络"]),null),__h("text",{class:"wifi-link","onTap":"refreshStatus"},__fl([(__s(__x[10](__d,{})))]),null)]),null),__fl([((__x[11](__d,{})) ? __h("view",{class:"wifi-loading"},__fl(["正在读取设备网络状态…"]),null) : ((__x[12](__d,{})) ? __h("view",{class:"wifi-error"},__fl([__h("view",{class:"flex1"},__fl([(__s(__x[12](__d,{})))]),null),__h("text",{class:"wifi-retry-link","onTap":"refreshStatus"},__fl(["重试"]),null)]),null) : __fl([__fl([((__x[13](__d,{})) ? __h("view",{class:"wifi-warn mt-12"},__fl(["机器人当前不可直连，以下为最近上报"]),null) : null)]),__fl([((__x[14](__d,{})) ? __h("view",{class:"wifi-empty"},__fl([__h("view",{class:"empty-title"},__fl(["机器人尚未连接 Wi-Fi"]),null),__h("view",{class:"empty-sub"},__fl(["可使用下方“在线配置”或“无屏扫码配网”完成配网。"]),null)]),null) : __h("view",{class:"wifi-status-grid mt-16"},__fl([__h("view",{class:"wifi-stat wifi-stat-ssid"},__fl([__h("view",{class:"device-label"},__fl(["当前 SSID"]),null),__h("view",{class:"wifi-ssid"},__fl([(__s(__x[15](__d,{})))]),null)]),null),__h("view",{class:"wifi-stat"},__fl([__h("view",{class:"device-label"},__fl(["IP 地址"]),null),__h("view",{class:"wifi-stat-value"},__fl([(__s(__x[16](__d,{})))]),null)]),null),__h("view",{class:"wifi-stat"},__fl([__h("view",{class:"device-label"},__fl(["信号强度"]),null),__h("view",{class:"wifi-stat-value"},__fl([(__s(__x[17](__d,{})) + __s(__x[18](__d,{})))]),null),__h("view",{class:"wifi-signal-bar"},__fl([__h("view",{class:"wifi-signal-fill",style:"width: " + __s(__x[19](__d,{})) + "%"},__fl([]),null)]),null)]),null),__h("view",{class:"wifi-stat"},__fl([__h("view",{class:"device-label"},__fl(["连接状态"]),null),__h("view",{class:"tag tag-" + __s(__x[20](__d,{})) + " wifi-state-tag"},__fl([(__s(__x[21](__d,{})))]),null)]),null)]),null))]),__h("view",{class:"wifi-meta-row"},__fl([__h("text",{class:"wifi-meta"},__fl([("数据来源：" + __s(__x[22](__d,{})))]),null),__fl([((__x[23](__d,{})) ? __h("text",{class:"wifi-meta"},__fl([("更新时间：" + __s(__x[23](__d,{})))]),null) : null)])]),null),__fl([((__x[24](__d,{})) ? __h("view",{class:"wifi-forget-row"},__fl([__h("text",{id:"wifi-forget-link",class:"wifi-forget-link","onTap":"forgetCurrentNetwork"},__fl([(__s(__x[25](__d,{})))]),null)]),null) : null)])])))]),__fl([((__x[26](__d,{})) ? __h("view",{class:"wifi-error mt-12"},__fl([(__s(__x[26](__d,{})) + " "),__h("text",{class:"wifi-retry-link","onTap":"retryForget"},__fl(["重试"]),null)]),null) : null)]),__fl([((__x[27](__d,{})) ? __h("view",{class:"wifi-notice mt-12"},__fl([(__s(__x[27](__d,{})))]),null) : null)])]),null),__h("view",{id:"wifi-online-card",class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl(["在线配置"]),null),__h("view",{class:"tag tag-jade"},__fl(["Companion 直连"]),null)]),null),__fl([((__x[28](__d,{})) ? __h("view",{class:"wifi-warn mt-12"},__fl(["机器人当前不可直连，在线扫描/连接不可用，请使用下方“无屏扫码配网”。"]),null) : null)]),__h("button",{id:"wifi-scan-btn",class:"btn btn-ghost btn-block mt-16",loading:__x[29](__d,{}),disabled:__x[30](__d,{}),"onTap":"scanWifi"},__fl([(__s(__x[31](__d,{})))]),null),__fl([((__x[32](__d,{})) ? __h("view",{class:"wifi-error mt-12"},__fl([__h("view",{class:"flex1"},__fl([(__s(__x[32](__d,{})))]),null),__h("text",{class:"wifi-retry-link","onTap":"scanWifi"},__fl(["重试"]),null)]),null) : null)]),__fl([((__x[33](__d,{})) ? __h("view",{class:"tiny muted mt-12"},__fl([(__s(__x[33](__d,{})))]),null) : null)]),__fl([((__x[34](__d,{})) ? __h("view",{class:"wifi-net-list"},__fl([__h("view",{class:"tiny muted mt-12"},__fl(["点击选择附近网络，或直接在下方手动输入 SSID。"]),null),__each(__x[35](__d,{}),function(item,index,__s1){return __h("view",{class:"wifi-net-row " + __s(__x[36](__d,__s1)),"data-index":__x[37](__d,__s1),"onTap":"pickNetwork"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"wifi-net-ssid"},__fl([(__s(__x[38](__d,__s1)))]),null),__h("view",{class:"wifi-net-meta"},__fl([(__s(__x[39](__d,__s1)) + __s(__x[40](__d,__s1)) + " · " + __s(__x[41](__d,__s1)))]),null)]),null),__fl([((__x[42](__d,__s1)) ? __h("view",{class:"tag tag-copper"},__fl(["加密"]),null) : __h("view",{class:"tag tag-jade"},__fl(["开放"]),null))]),__fl([((__x[43](__d,__s1)) ? __h("view",{class:"wifi-net-selected"},__fl(["已选"]),null) : null)])]),String(item["key"]));},function(item,index,__s1){return String(item["key"]);},{},"item","index")]),null) : null)]),__h("view",{class:"wifi-form mt-16"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"field-label"},__fl(["WiFi 名称（SSID）"]),null),__fl([((__x[44](__d,{})) ? __h("text",{class:"wifi-link","onTap":"useCurrentSsid"},__fl(["使用当前网络"]),null) : null)])]),null),__h("input",{id:"wifi-ssid-input",class:"input",value:__x[45](__d,{}),maxlength:"64",placeholder:"选择上方网络或手动输入 SSID","onInput":"onSsid"},__fl([]),null),__h("view",{class:"field-label"},__fl(["密码（不保存、不记录）"]),null),__h("view",{class:"row gap-8"},__fl([__h("input",{id:"wifi-password-input",class:"input flex1",password:__x[46](__d,{}),value:__x[47](__d,{}),maxlength:"64",placeholder:"请输入 WiFi 密码（开放网络可留空）","onInput":"onPassword"},__fl([]),null),__h("text",{class:"wifi-eye","onTap":"togglePassword"},__fl([(__s(__x[48](__d,{})))]),null)]),null),__h("view",{class:"field-label"},__fl(["加密方式"]),null),__h("picker",{id:"wifi-security-picker",mode:"selector",range:__x[49](__d,{}),value:__x[50](__d,{}),"onChange":"onSecurity"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[51](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null),__h("button",{id:"wifi-connect-btn",class:"btn btn-primary btn-block mt-16",loading:__x[52](__d,{}),disabled:__x[53](__d,{}),"onTap":"connectWifi"},__fl([(__s(__x[54](__d,{})))]),null),__fl([((__x[55](__d,{})) ? __h("view",{class:"wifi-error mt-12"},__fl([(__s(__x[55](__d,{})))]),null) : null)]),__fl([((__x[56](__d,{})) ? __h("view",{class:"wifi-warn mt-12"},__fl(["连接结果未知，正在查询机器人状态；也可以点击上方“刷新状态”手动确认。"]),null) : null)])]),null)]),null),__h("view",{id:"wifi-qr-card",class:"section card"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title row gap-8"},__fl([__h("view",{class:"wifi-qr-title-badge"},__fl([__h("image",{class:"title-ico",src:"assets/icons/qr-code-white.png"},__fl([]),null)]),null),"\n          无屏扫码配网\n        "]),null),__h("view",{class:"tag tag-copper"},__fl(["离线可用"]),null)]),null),__h("view",{class:"tiny muted mt-8"},__fl(["使用上方填写的 WiFi 名称、密码与加密方式，在本机生成标准 WiFi 二维码；密码不会上传后台或第三方。"]),null),__fl([((__x[57](__d,{})) ? __h("view",{class:"wifi-error mt-12"},__fl([(__s(__x[57](__d,{})))]),null) : null)]),__fl([((__x[58](__d,{})) ? __h("view",{class:"wifi-warn mt-12"},__fl([(__s(__x[58](__d,{})))]),null) : null)]),__h("button",{id:"wifi-qr-generate",class:"btn btn-primary btn-block mt-16",disabled:__x[59](__d,{}),"onTap":"generateQr"},__fl(["生成 WiFi 二维码"]),null),__fl([((__x[60](__d,{})) ? __h("view",{class:"wifi-qr-panel"},__fl([__h("view",{class:"wifi-qr-box"},__fl([__h("canvas",{type:"2d",id:"wifi-qr-canvas",class:"wifi-qr-canvas"},__fl([]),null)]),null),__h("view",{class:"wifi-qr-info"},__fl([__h("view",{class:"wifi-qr-ssid"},__fl([("SSID：" + __s(__x[61](__d,{})))]),null),__h("view",{class:"tiny muted"},__fl([("加密：" + __s(__x[62](__d,{})) + " · 有效剩余 "),__h("text",{class:"wifi-qr-count"},__fl([(__s(__x[63](__d,{})))]),null)]),null)]),null),__h("view",{class:"wifi-qr-tip"},__fl(["请把手机屏幕对着机器人摄像头，对机器人说：云班长，配网/扫二维码；二维码临时有效，成功后自动关闭。"]),null),__h("view",{class:"row gap-12 mt-16"},__fl([__h("button",{class:"btn btn-primary btn-sm flex1",loading:__x[64](__d,{}),"onTap":"qrCheckConnected"},__fl([(__s(__x[65](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm flex1","onTap":"closeQr"},__fl(["关闭二维码"]),null)]),null)]),null) : null)])]),null),__h("view",{class:"footer-note"},__fl(["网络配置仅限设备主人或同服务站顾问；密码仅用于本次提交或本机二维码，不在日志与证据中保存。"]),null)]))))])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (forbidden);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!device);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relationLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device.sn ? ' · ' + device.sn : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices.length > 1);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceNames);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceIndex);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceNames[deviceIndex] || '选择');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusLoading ? '读取中…' : '刷新');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusLoading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!companionReachable);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!statusHasNetwork);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusInfo.ssid || '—');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusInfo.ip || '—');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusInfo.signalText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusInfo.signalQuality ? ' · ' + statusInfo.signalQuality : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusInfo.signalPct);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusInfo.stateTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusInfo.stateText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusInfo.sourceText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusInfo.updatedText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (companionReachable && statusHasNetwork && statusInfo.ssid);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (forgetting ? '处理中…' : '忘记此网络');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (forgetError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (connectNotice);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (onlineDisabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (scanning);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (scanning || onlineDisabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (scanning ? '正在扫描附近 WiFi…' : '扫描附近 WiFi');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (scanError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (scanNotice);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (networks.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (networks);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selectedSsid === item.ssid ? 'selected' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (index);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.ssid);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.signalText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.signalQuality ? ' · ' + item.signalQuality : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.securityLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.secured);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selectedSsid === item.ssid);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusInfo && statusInfo.ssid);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ssid);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!showPassword);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (password);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showPassword ? '隐藏' : '显示');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (securityLabels);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (securityIndex);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (securityLabels[securityIndex]);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (connecting);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (connecting || onlineDisabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (connecting ? (connectStepText || '正在连接…') : '连接 WiFi');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (connectError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (connectUnknown);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (qrError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (qrExpiredNotice);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!ssid);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (qrVisible);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (qrSsidText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (qrSecurityText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (qrRemainText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (qrChecking);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (qrChecking ? '查询中…' : '已连接，刷新状态');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (forbiddenText || '仅设备主人或同服务站顾问可配置 WiFi 网络');}}}catch(err){return '';}}]
 });
 __page("pages/favorites/index",{
 cfg:{"navigationBarTitleText":"我的收藏"},
@@ -5158,19 +10896,61 @@ x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (stationName);}}}cat
 });
 __page("pages/people/index",{
 cfg:{"navigationBarTitleText":"人物档案","enablePullDownRefresh":true,"backgroundTextStyle":"dark"},
-css:".people-page { padding-bottom: calc(var(--rpx) * 64); }\n\n.people-hero {\n  position: relative;\n  overflow: hidden;\n  padding: calc(var(--rpx) * 34) calc(var(--rpx) * 30) 0;\n  border-radius: calc(var(--rpx) * 30);\n  color: #f5f1e7;\n  background:\n    radial-gradient(calc(var(--rpx) * 380) calc(var(--rpx) * 240) at 94% -10%, rgba(217, 176, 113, 0.3), rgba(217, 176, 113, 0) 68%),\n    linear-gradient(150deg, #10231c 0%, #1d3b30 58%, #2d5845 100%);\n  box-shadow: 0 calc(var(--rpx) * 18) calc(var(--rpx) * 44) rgba(18, 36, 31, 0.22);\n}\n.people-orbit {\n  position: absolute; width: calc(var(--rpx) * 240); height: calc(var(--rpx) * 240); right: calc(var(--rpx) * -90); bottom: calc(var(--rpx) * -110);\n  border-radius: 50%; border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.22);\n}\n.people-kicker { position: relative; z-index: 2; font-size: calc(var(--rpx) * 17); letter-spacing: calc(var(--rpx) * 2); color: #a9bfb4; }\n.people-title { position: relative; z-index: 2; margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 44); font-weight: 750; letter-spacing: calc(var(--rpx) * 2); }\n.people-sub { position: relative; z-index: 2; margin-top: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 24); line-height: 1.65; color: #c7d8ce; }\n.people-hero-stats {\n  position: relative; z-index: 2; display: grid; grid-template-columns: repeat(3, 1fr);\n  margin: calc(var(--rpx) * 26) calc(var(--rpx) * -30) 0; padding: calc(var(--rpx) * 18) calc(var(--rpx) * 10) calc(var(--rpx) * 22);\n  border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\n  background: rgba(0, 0, 0, 0.1);\n}\n.hero-stat { text-align: center; border-right: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.08); }\n.hero-stat:last-child { border-right: none; }\n.hero-value { font-size: calc(var(--rpx) * 34); font-weight: 750; color: #f0d9b5; line-height: 1.2; }\n.hero-label { margin-top: calc(var(--rpx) * 2); font-size: calc(var(--rpx) * 19); color: #9fb3a8; }\n\n.demo-banner {\n  display: flex; align-items: flex-start; gap: calc(var(--rpx) * 12); margin-top: calc(var(--rpx) * 18);\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 18);\n  font-size: calc(var(--rpx) * 22); line-height: 1.55; color: #7b5a26;\n  background: #f6eddd; border: calc(var(--rpx) * 1) solid rgba(168, 115, 47, 0.16);\n}\n.demo-tag {\n  flex: none; padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 12);\n  font-size: calc(var(--rpx) * 19); font-weight: 650; color: #ffffff; background: #a8732f;\n}\n\n.section { margin-top: calc(var(--rpx) * 28); }\n.people-list { display: flex; flex-direction: column; gap: calc(var(--rpx) * 14); }\n.person-card {\n  display: flex; align-items: center; gap: calc(var(--rpx) * 18);\n  padding: calc(var(--rpx) * 24) calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 24); background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.07);\n  box-shadow: 0 calc(var(--rpx) * 8) calc(var(--rpx) * 22) rgba(18, 36, 31, 0.04);\n}\n.person-avatar {\n  flex: 0 0 calc(var(--rpx) * 94); height: calc(var(--rpx) * 94); border-radius: calc(var(--rpx) * 30);\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 36); font-weight: 700; color: #2f5c49;\n  background: linear-gradient(145deg, #e5f0ea, #d7e7df);\n  box-shadow: inset 0 0 0 calc(var(--rpx) * 1) rgba(47, 107, 87, 0.08);\n}\n.person-name-row { display: flex; align-items: center; gap: calc(var(--rpx) * 10); }\n.person-name { font-size: calc(var(--rpx) * 30); font-weight: 680; color: #1e372c; }\n.person-relation {\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 19);\n  color: #8a5f27; background: #f6eddd;\n}\n.person-meta { margin-top: calc(var(--rpx) * 5); font-size: calc(var(--rpx) * 21); color: #7c8981; }\n.person-state { margin-top: calc(var(--rpx) * 7); font-size: calc(var(--rpx) * 20); }\n.person-state.on { color: #2f6b57; }\n.person-state.off { color: #a8423a; }\n.person-side { display: flex; align-items: center; gap: calc(var(--rpx) * 4); flex: none; }\n.person-side .chevron { color: #b6c0ba; font-size: calc(var(--rpx) * 30); }\n.locked-tag {\n  padding: calc(var(--rpx) * 4) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 19);\n  color: #6b7a73; background: #eef2ee;\n}\n.toggle-note {\n  margin-top: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\n  font-size: calc(var(--rpx) * 21); line-height: 1.55; color: #6f7e75; background: #eef4f0;\n}\n\n.stranger-note {\n  display: flex; align-items: flex-start; gap: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 24);\n  padding: calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 22);\n  background: #eef4f0; border: calc(var(--rpx) * 1) solid rgba(47, 107, 87, 0.12);\n}\n.stranger-icon {\n  width: calc(var(--rpx) * 52); height: calc(var(--rpx) * 52); border-radius: calc(var(--rpx) * 16); flex: none;\n  display: flex; align-items: center; justify-content: center; background: #ffffff;\n}\n.stranger-title { font-size: calc(var(--rpx) * 25); font-weight: 650; color: #24483c; }\n.stranger-sub { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 21); line-height: 1.55; color: #6f7e75; }\n\n.people-foot { margin-top: calc(var(--rpx) * 24); text-align: center; font-size: calc(var(--rpx) * 22); color: #2f6b57; }\n\n.state-card { margin-top: calc(var(--rpx) * 24); padding: calc(var(--rpx) * 46) calc(var(--rpx) * 28); text-align: center; }\n.state-card .empty-mark { margin: 0 auto calc(var(--rpx) * 12); }\n.state-card .empty-title { font-size: calc(var(--rpx) * 30); font-weight: 650; color: #263e33; }\n.state-card .empty-sub { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 23); line-height: 1.6; color: #7c8981; }\n\n.people-loading { margin-top: calc(var(--rpx) * 22); display: flex; flex-direction: column; gap: calc(var(--rpx) * 14); }\n.skeleton-card {\n  display: flex; align-items: center; gap: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 24) calc(var(--rpx) * 22);\n  border-radius: calc(var(--rpx) * 24); background: #ffffff; border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.05);\n}\n.skeleton-avatar { width: calc(var(--rpx) * 94); height: calc(var(--rpx) * 94); border-radius: calc(var(--rpx) * 30); background: #eef1ec; }\n.skeleton-line { height: calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 10); background: #eef1ec; margin: calc(var(--rpx) * 10) 0; }\n.skeleton-line.w60 { width: 60%; }\n.skeleton-line.w40 { width: 40%; }\n",
-render:function(__d){return __fl([__h("view",{class:"page people-page"},__fl([__h("view",{class:"people-hero"},__fl([__h("view",{class:"people-orbit"},__fl([]),null),__h("view",{class:"people-kicker"},__fl(["PEOPLE · MEMORY ARCHIVE"]),null),__h("view",{class:"people-title"},__fl(["人物档案"]),null),__h("view",{class:"people-sub"},__fl(["云班长只在识别到已登记人物时，按授权读取和使用记忆。"]),null),__h("view",{class:"people-hero-stats"},__fl([__h("view",{class:"hero-stat"},__fl([__h("view",{class:"hero-value"},__fl([(__s(__x[0](__d,{})))]),null),__h("view",{class:"hero-label"},__fl(["人物"]),null)]),null),__h("view",{class:"hero-stat"},__fl([__h("view",{class:"hero-value"},__fl([(__s(__x[1](__d,{})))]),null),__h("view",{class:"hero-label"},__fl(["条记忆"]),null)]),null),__h("view",{class:"hero-stat"},__fl([__h("view",{class:"hero-value"},__fl([(__s(__x[2](__d,{})))]),null),__h("view",{class:"hero-label"},__fl(["已授权"]),null)]),null)]),null)]),null),__fl([((__x[3](__d,{})) ? __h("view",{class:"demo-banner"},__fl([__h("view",{class:"demo-tag"},__fl(["演示数据"]),null),__h("view",{class:"flex1"},__fl(["后台人物接口尚未就绪，当前仅用于界面验收，不代表真实用户数据。"]),null)]),null) : null)]),__fl([((__x[4](__d,{})) ? __h("view",{class:"toggle-note"},__fl(["\n    当前版本记忆默认开启；人物记忆授权开关将在后续版本开放。\n  "]),null) : null)]),__fl([((__x[5](__d,{})) ? __h("view",{class:"people-loading"},__fl([__each(__x[19](__d,{}),function(item,index,__s2){return __h("view",{class:"skeleton-card"},__fl([__h("view",{class:"skeleton-avatar"},__fl([]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"skeleton-line w60"},__fl([]),null),__h("view",{class:"skeleton-line w40"},__fl([]),null)]),null)]),String(item));},function(item,index,__s2){return String(item);},{},"item","index")]),null) : ((__x[6](__d,{})) ? __h("view",{class:"card state-card"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["人物档案暂时不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[6](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-20","onTap":"retry"},__fl(["重新加载"]),null)]),null) : ((__x[7](__d,{})) ? __h("view",{class:"card state-card"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/scan-face-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有人物档案"]),null),__h("view",{class:"empty-sub"},__fl(["先在机器人旁录入人脸与称呼，云班长认识家人后才能建立记忆。"]),null),__h("button",{class:"btn btn-primary mt-20","onTap":"goFaces"},__fl(["去录入人脸"]),null)]),null) : __fl([__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["已登记人物"]),null),__h("view",{class:"section-more"},__fl([("记忆总量 " + __s(__x[1](__d,{})))]),null)]),null),__h("view",{class:"people-list"},__fl([__each(__x[8](__d,{}),function(item,index,__s1){return __h("view",{class:"person-card","data-id":__x[9](__d,__s1),"onTap":"goDetail"},__fl([__h("view",{class:"person-avatar"},__fl([(__s(__x[10](__d,__s1)))]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"person-name-row"},__fl([__h("view",{class:"person-name"},__fl([(__s(__x[11](__d,__s1)))]),null),__h("view",{class:"person-relation"},__fl([(__s(__x[12](__d,__s1)))]),null)]),null),__h("view",{class:"person-meta"},__fl([("首次对话 " + __s(__x[13](__d,__s1)) + " · " + __s(__x[14](__d,__s1)) + " 条记忆")]),null),__h("view",{class:"person-state " + __s(__x[15](__d,__s1))},__fl([(__s(__x[16](__d,__s1)))]),null)]),null),__h("view",{class:"person-side","onTap":"noop",stop:true},__fl([__fl([((__x[17](__d,__s1)) ? __h("switch",{checked:__x[18](__d,__s1),color:"#2f6b57","data-id":__x[9](__d,__s1),"onChange":"togglePerson"},__fl([]),null) : __h("view",{class:"locked-tag"},__fl(["默认开启"]),null))]),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null)]),null),__h("view",{class:"stranger-note"},__fl([__h("view",{class:"stranger-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"stranger-title"},__fl(["陌生人不会读取任何记忆"]),null),__h("view",{class:"stranger-sub"},__fl(["未登记人脸只能进行普通对话，不关联人物档案，也不会注入已有记忆。"]),null)]),null)]),null),__h("view",{class:"people-foot"},__fl([__h("text",{"onTap":"goHelp"},__fl(["了解记忆与隐私规则"]),null)]),null)]))))])]),null)]);},
-x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.people);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.memories);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.enabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (demo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!canToggle && !loading && !error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!people.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (people);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.initial);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.relation);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.firstTalkText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.memoryCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.memoryEnabled ? 'on' : 'off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.memoryEnabled ? '记忆已授权' : '记忆已关闭');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (canToggle);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.memoryEnabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return ([1,2,3]);}}}catch(err){return '';}}]
+css:".people-page { padding-bottom: calc(var(--rpx) * 64); }\n\n.people-hero {\n  position: relative;\n  overflow: hidden;\n  padding: calc(var(--rpx) * 34) calc(var(--rpx) * 30) 0;\n  border-radius: calc(var(--rpx) * 30);\n  color: #f5f1e7;\n  background:\n    radial-gradient(calc(var(--rpx) * 380) calc(var(--rpx) * 240) at 94% -10%, rgba(217, 176, 113, 0.3), rgba(217, 176, 113, 0) 68%),\n    linear-gradient(150deg, #10231c 0%, #1d3b30 58%, #2d5845 100%);\n  box-shadow: 0 calc(var(--rpx) * 18) calc(var(--rpx) * 44) rgba(18, 36, 31, 0.22);\n}\n.people-orbit {\n  position: absolute; width: calc(var(--rpx) * 240); height: calc(var(--rpx) * 240); right: calc(var(--rpx) * -90); bottom: calc(var(--rpx) * -110);\n  border-radius: 50%; border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.22);\n}\n.people-kicker { position: relative; z-index: 2; font-size: calc(var(--rpx) * 17); letter-spacing: calc(var(--rpx) * 2); color: #a9bfb4; }\n.people-title { position: relative; z-index: 2; margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 44); font-weight: 750; letter-spacing: calc(var(--rpx) * 2); }\n.people-sub { position: relative; z-index: 2; margin-top: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 24); line-height: 1.65; color: #c7d8ce; }\n.people-hero-stats {\n  position: relative; z-index: 2; display: grid; grid-template-columns: repeat(3, 1fr);\n  margin: calc(var(--rpx) * 26) calc(var(--rpx) * -30) 0; padding: calc(var(--rpx) * 18) calc(var(--rpx) * 10) calc(var(--rpx) * 22);\n  border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\n  background: rgba(0, 0, 0, 0.1);\n}\n.hero-stat { text-align: center; border-right: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.08); }\n.hero-stat:last-child { border-right: none; }\n.hero-value { font-size: calc(var(--rpx) * 34); font-weight: 750; color: #f0d9b5; line-height: 1.2; }\n.hero-label { margin-top: calc(var(--rpx) * 2); font-size: calc(var(--rpx) * 19); color: #9fb3a8; }\n\n.section { margin-top: calc(var(--rpx) * 28); }\n.people-list { display: flex; flex-direction: column; gap: calc(var(--rpx) * 14); }\n.person-card {\n  display: flex; align-items: center; gap: calc(var(--rpx) * 18);\n  padding: calc(var(--rpx) * 24) calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 24); background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.07);\n  box-shadow: 0 calc(var(--rpx) * 8) calc(var(--rpx) * 22) rgba(18, 36, 31, 0.04);\n}\n.person-avatar {\n  flex: 0 0 calc(var(--rpx) * 94); height: calc(var(--rpx) * 94); border-radius: calc(var(--rpx) * 30);\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 36); font-weight: 700; color: #2f5c49;\n  background: linear-gradient(145deg, #e5f0ea, #d7e7df);\n  box-shadow: inset 0 0 0 calc(var(--rpx) * 1) rgba(47, 107, 87, 0.08);\n}\n.person-name-row { display: flex; align-items: center; gap: calc(var(--rpx) * 10); }\n.person-name { font-size: calc(var(--rpx) * 30); font-weight: 680; color: #1e372c; }\n.person-relation {\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 19);\n  color: #8a5f27; background: #f6eddd;\n}\n.person-meta { margin-top: calc(var(--rpx) * 5); font-size: calc(var(--rpx) * 21); color: #7c8981; }\n.person-state { margin-top: calc(var(--rpx) * 7); font-size: calc(var(--rpx) * 20); }\n.person-state.on { color: #2f6b57; }\n.person-state.off { color: #a8423a; }\n.person-side { display: flex; align-items: center; gap: calc(var(--rpx) * 4); flex: none; }\n.person-side .chevron { color: #b6c0ba; font-size: calc(var(--rpx) * 30); }\n.locked-tag {\n  padding: calc(var(--rpx) * 4) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 19);\n  color: #6b7a73; background: #eef2ee;\n}\n.demo-banner {\n  display: flex; align-items: flex-start; gap: calc(var(--rpx) * 12); margin-top: calc(var(--rpx) * 18);\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 18);\n  font-size: calc(var(--rpx) * 22); line-height: 1.55; color: #7b5a26;\n  background: #f6eddd; border: calc(var(--rpx) * 1) solid rgba(168, 115, 47, 0.16);\n}\n.demo-tag {\n  flex: none; padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 12);\n  font-size: calc(var(--rpx) * 19); font-weight: 650; color: #ffffff; background: #a8732f;\n}\n\n.toggle-note {\n  margin-top: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\n  font-size: calc(var(--rpx) * 21); line-height: 1.55; color: #6f7e75; background: #eef4f0;\n}\n\n.stranger-note {\n  display: flex; align-items: flex-start; gap: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 24);\n  padding: calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 22);\n  background: #eef4f0; border: calc(var(--rpx) * 1) solid rgba(47, 107, 87, 0.12);\n}\n.stranger-icon {\n  width: calc(var(--rpx) * 52); height: calc(var(--rpx) * 52); border-radius: calc(var(--rpx) * 16); flex: none;\n  display: flex; align-items: center; justify-content: center; background: #ffffff;\n}\n.stranger-title { font-size: calc(var(--rpx) * 25); font-weight: 650; color: #24483c; }\n.stranger-sub { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 21); line-height: 1.55; color: #6f7e75; }\n\n.people-foot { margin-top: calc(var(--rpx) * 24); text-align: center; font-size: calc(var(--rpx) * 22); color: #2f6b57; }\n\n.state-card { margin-top: calc(var(--rpx) * 24); padding: calc(var(--rpx) * 46) calc(var(--rpx) * 28); text-align: center; }\n.state-card .empty-mark { margin: 0 auto calc(var(--rpx) * 12); }\n.state-card .empty-title { font-size: calc(var(--rpx) * 30); font-weight: 650; color: #263e33; }\n.state-card .empty-sub { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 23); line-height: 1.6; color: #7c8981; }\n\n.people-loading { margin-top: calc(var(--rpx) * 22); display: flex; flex-direction: column; gap: calc(var(--rpx) * 14); }\n.skeleton-card {\n  display: flex; align-items: center; gap: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 24) calc(var(--rpx) * 22);\n  border-radius: calc(var(--rpx) * 24); background: #ffffff; border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.05);\n}\n.skeleton-avatar { width: calc(var(--rpx) * 94); height: calc(var(--rpx) * 94); border-radius: calc(var(--rpx) * 30); background: #eef1ec; }\n.skeleton-line { height: calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 10); background: #eef1ec; margin: calc(var(--rpx) * 10) 0; }\n.skeleton-line.w60 { width: 60%; }\n.skeleton-line.w40 { width: 40%; }\n",
+render:function(__d){return __fl([__h("view",{class:"page people-page"},__fl([__h("view",{class:"people-hero"},__fl([__h("view",{class:"people-orbit"},__fl([]),null),__h("view",{class:"people-kicker"},__fl(["PEOPLE · MEMORY ARCHIVE"]),null),__h("view",{class:"people-title"},__fl(["人物档案"]),null),__h("view",{class:"people-sub"},__fl(["云班长只在识别到已登记人物时，按授权读取和使用记忆。"]),null),__h("view",{class:"people-hero-stats"},__fl([__h("view",{class:"hero-stat"},__fl([__h("view",{class:"hero-value"},__fl([(__s(__x[0](__d,{})))]),null),__h("view",{class:"hero-label"},__fl(["人物"]),null)]),null),__h("view",{class:"hero-stat"},__fl([__h("view",{class:"hero-value"},__fl([(__s(__x[1](__d,{})))]),null),__h("view",{class:"hero-label"},__fl(["条记忆"]),null)]),null),__h("view",{class:"hero-stat"},__fl([__h("view",{class:"hero-value"},__fl([(__s(__x[2](__d,{})))]),null),__h("view",{class:"hero-label"},__fl(["已授权"]),null)]),null)]),null)]),null),__fl([((__x[3](__d,{})) ? __h("view",{class:"demo-banner"},__fl([__h("view",{class:"demo-tag"},__fl(["演示数据"]),null),__h("view",{class:"flex1"},__fl(["后台人物接口尚未就绪，当前仅用于界面验收，不代表真实用户数据。"]),null)]),null) : null)]),__fl([((__x[4](__d,{})) ? __h("view",{class:"toggle-note"},__fl(["\n    当前版本记忆默认开启；人物记忆授权开关将在后续版本开放。\n  "]),null) : null)]),__fl([((__x[5](__d,{})) ? __h("view",{class:"people-loading"},__fl([__each(__x[19](__d,{}),function(item,index,__s2){return __h("view",{class:"skeleton-card"},__fl([__h("view",{class:"skeleton-avatar"},__fl([]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"skeleton-line w60"},__fl([]),null),__h("view",{class:"skeleton-line w40"},__fl([]),null)]),null)]),String(item));},function(item,index,__s2){return String(item);},{},"item","index")]),null) : ((__x[6](__d,{})) ? __h("view",{class:"card state-card"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["人物档案暂时不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[6](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-20","onTap":"retry"},__fl(["重新加载"]),null)]),null) : ((__x[7](__d,{})) ? __h("view",{class:"card state-card"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/scan-face-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有人物档案"]),null),__h("view",{class:"empty-sub"},__fl(["先在机器人旁录入人脸与称呼，云班长认识家人后才能建立记忆。"]),null),__h("button",{class:"btn btn-primary mt-20","onTap":"goFaces"},__fl(["去录入人脸"]),null)]),null) : __fl([__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["已登记人物"]),null),__h("view",{class:"section-more"},__fl([("记忆总量 " + __s(__x[1](__d,{})))]),null)]),null),__h("view",{class:"people-list"},__fl([__each(__x[8](__d,{}),function(item,index,__s1){return __h("view",{class:"person-card","data-id":__x[9](__d,__s1),"onTap":"goDetail"},__fl([__h("view",{class:"person-avatar"},__fl([(__s(__x[10](__d,__s1)))]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"person-name-row"},__fl([__h("view",{class:"person-name"},__fl([(__s(__x[11](__d,__s1)))]),null),__h("view",{class:"person-relation"},__fl([(__s(__x[12](__d,__s1)))]),null)]),null),__h("view",{class:"person-meta"},__fl([(__s(__x[13](__d,__s1)) + " · " + __s(__x[14](__d,__s1)) + " 条记忆")]),null),__h("view",{class:"person-state " + __s(__x[15](__d,__s1))},__fl([(__s(__x[16](__d,__s1)))]),null)]),null),__h("view",{class:"person-side","onTap":"noop",stop:true},__fl([__fl([((__x[17](__d,__s1)) ? __h("switch",{checked:__x[18](__d,__s1),color:"#2f6b57","data-id":__x[9](__d,__s1),"onChange":"togglePerson"},__fl([]),null) : __h("view",{class:"locked-tag"},__fl(["默认开启"]),null))]),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null)]),null),__h("view",{class:"stranger-note"},__fl([__h("view",{class:"stranger-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"stranger-title"},__fl(["陌生人不会读取任何记忆"]),null),__h("view",{class:"stranger-sub"},__fl(["未登记人脸只能进行普通对话，不关联人物档案，也不会注入已有记忆。"]),null)]),null)]),null),__h("view",{class:"people-foot"},__fl([__h("text",{"onTap":"goHelp"},__fl(["了解记忆与隐私规则"]),null)]),null)]))))])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.people);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.memories);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.enabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (demo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!canToggle && !loading && !error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!people.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (people);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.initial);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.relation);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.memoryCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.memoryEnabled ? 'on' : 'off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.memoryEnabled ? '记忆已授权' : '记忆已关闭');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (canToggle);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.memoryEnabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return ([1,2,3]);}}}catch(err){return '';}}]
 });
 __page("pages/people/detail/index",{
 cfg:{"navigationBarTitleText":"人物档案"},
-css:".detail-page { padding-bottom: calc(var(--rpx) * 64); }\n\n.person-hero {\n  position: relative;\n  overflow: hidden;\n  padding: calc(var(--rpx) * 30) calc(var(--rpx) * 30) calc(var(--rpx) * 20);\n  border-radius: calc(var(--rpx) * 30);\n  color: #f5f1e7;\n  background:\n    radial-gradient(calc(var(--rpx) * 380) calc(var(--rpx) * 240) at 94% -10%, rgba(217, 176, 113, 0.3), rgba(217, 176, 113, 0) 68%),\n    linear-gradient(150deg, #10231c 0%, #1d3b30 58%, #2d5845 100%);\n  box-shadow: 0 calc(var(--rpx) * 18) calc(var(--rpx) * 44) rgba(18, 36, 31, 0.22);\n}\n.person-orbit {\n  position: absolute; width: calc(var(--rpx) * 230); height: calc(var(--rpx) * 230); right: calc(var(--rpx) * -90); bottom: calc(var(--rpx) * -110);\n  border-radius: 50%; border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.22);\n}\n.person-hero-top { position: relative; z-index: 2; display: flex; align-items: flex-start; gap: calc(var(--rpx) * 20); }\n.person-avatar-lg {\n  flex: 0 0 calc(var(--rpx) * 108); height: calc(var(--rpx) * 108); border-radius: calc(var(--rpx) * 32);\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 44); font-weight: 750; color: #12241f;\n  background: linear-gradient(145deg, #e4c184, #b77d38);\n  box-shadow: inset 0 0 0 calc(var(--rpx) * 2) rgba(255, 255, 255, 0.3);\n}\n.person-name-row { display: flex; align-items: center; gap: calc(var(--rpx) * 12); flex-wrap: wrap; }\n.person-name { font-size: calc(var(--rpx) * 38); font-weight: 740; letter-spacing: calc(var(--rpx) * 1); }\n.person-relation {\n  padding: calc(var(--rpx) * 3) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 14); font-size: calc(var(--rpx) * 20);\n  color: #3a2a15; background: #d9b071;\n}\n.person-line { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 22); color: #c6d7ce; }\n.person-line.soft { color: #9db4a8; }\n.hero-switch { position: relative; z-index: 2; }\n.locked-switch {\n  padding: calc(var(--rpx) * 5) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 14); white-space: nowrap;\n  font-size: calc(var(--rpx) * 19); color: #f0d9b5; background: rgba(255, 255, 255, 0.1);\n  border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.24);\n}\n.toggle-note {\n  margin-top: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\n  font-size: calc(var(--rpx) * 21); line-height: 1.55; color: #6f7e75; background: #eef4f0;\n}\n.person-hero-actions {\n  position: relative; z-index: 2; display: flex; justify-content: flex-end;\n  margin-top: calc(var(--rpx) * 18); padding-top: calc(var(--rpx) * 16); border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\n}\n.hero-action {\n  display: inline-flex; align-items: center; gap: calc(var(--rpx) * 8);\n  height: calc(var(--rpx) * 58); padding: 0 calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 16);\n  font-size: calc(var(--rpx) * 22); color: #f0d9b5; background: rgba(255, 255, 255, 0.1);\n  border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.24);\n}\n.hero-action::after { border: none; }\n.hero-action-icon { width: calc(var(--rpx) * 30); height: calc(var(--rpx) * 30); }\n\n.demo-banner {\n  display: flex; align-items: flex-start; gap: calc(var(--rpx) * 12); margin-top: calc(var(--rpx) * 18);\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 18);\n  font-size: calc(var(--rpx) * 22); line-height: 1.55; color: #7b5a26;\n  background: #f6eddd; border: calc(var(--rpx) * 1) solid rgba(168, 115, 47, 0.16);\n}\n.demo-tag {\n  flex: none; padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 12);\n  font-size: calc(var(--rpx) * 19); font-weight: 650; color: #ffffff; background: #a8732f;\n}\n.disabled-banner {\n  margin-top: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 20) calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 18);\n  background: #f8e7e4; border: calc(var(--rpx) * 1) solid rgba(168, 66, 58, 0.14);\n}\n.disabled-title { font-size: calc(var(--rpx) * 25); font-weight: 650; color: #8f352e; }\n.disabled-sub { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 21); line-height: 1.55; color: #8a5f59; }\n\n.section { margin-top: calc(var(--rpx) * 28); }\n.section-more { font-size: calc(var(--rpx) * 22); color: #7d8a82; }\n.filter-row { display: flex; gap: calc(var(--rpx) * 10); overflow-x: auto; padding: calc(var(--rpx) * 2) calc(var(--rpx) * 2) calc(var(--rpx) * 12); white-space: nowrap; }\n.filter-chip {\n  flex: none; padding: calc(var(--rpx) * 10) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 18);\n  font-size: calc(var(--rpx) * 22); color: #6b7a73; background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.08);\n}\n.filter-chip.active { color: #ffffff; background: #2f6b57; border-color: #2f6b57; }\n\n.memory-list { display: flex; flex-direction: column; gap: calc(var(--rpx) * 14); }\n.memory-card {\n  padding: calc(var(--rpx) * 22) calc(var(--rpx) * 22) calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 22); background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.07);\n  box-shadow: 0 calc(var(--rpx) * 8) calc(var(--rpx) * 22) rgba(18, 36, 31, 0.04);\n}\n.memory-top { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 12); }\n.type-tag { padding: calc(var(--rpx) * 3) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 19); font-weight: 620; }\n.type-fact { color: #2f6b57; background: #e3efe9; }\n.type-pref { color: #8a5f27; background: #f6eddd; }\n.type-event { color: #526b7d; background: #e8eef2; }\n.memory-time { font-size: calc(var(--rpx) * 20); color: #95a19a; }\n.memory-content { margin-top: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 25); line-height: 1.65; color: #2f473b; }\n.memory-actions {\n  display: flex; justify-content: flex-end; gap: calc(var(--rpx) * 22);\n  margin-top: calc(var(--rpx) * 12); padding-top: calc(var(--rpx) * 12); border-top: calc(var(--rpx) * 1) solid #f0f2ed;\n}\n.memory-action { font-size: calc(var(--rpx) * 22); color: #2f6b57; padding: calc(var(--rpx) * 4) 0; }\n.memory-action.danger { color: #a8423a; }\n\n.stranger-note {\n  display: flex; align-items: flex-start; gap: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 24);\n  padding: calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 22);\n  background: #eef4f0; border: calc(var(--rpx) * 1) solid rgba(47, 107, 87, 0.12);\n}\n.stranger-icon {\n  width: calc(var(--rpx) * 52); height: calc(var(--rpx) * 52); border-radius: calc(var(--rpx) * 16); flex: none;\n  display: flex; align-items: center; justify-content: center; background: #ffffff;\n}\n.stranger-title { font-size: calc(var(--rpx) * 25); font-weight: 650; color: #24483c; }\n.stranger-sub { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 21); line-height: 1.55; color: #6f7e75; }\n.detail-foot { margin-top: calc(var(--rpx) * 22); padding: 0 calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 20); line-height: 1.6; color: #95a19a; }\n\n.state-card { margin-top: calc(var(--rpx) * 22); padding: calc(var(--rpx) * 46) calc(var(--rpx) * 28); text-align: center; }\n.state-card.small { padding: calc(var(--rpx) * 34) calc(var(--rpx) * 24); }\n.state-card .empty-mark { margin: 0 auto calc(var(--rpx) * 12); }\n.state-card .empty-title { font-size: calc(var(--rpx) * 29); font-weight: 650; color: #263e33; }\n.state-card .empty-sub { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 22); line-height: 1.6; color: #7c8981; }\n\n.detail-loading { display: flex; flex-direction: column; gap: calc(var(--rpx) * 16); }\n.skeleton-hero { height: calc(var(--rpx) * 250); border-radius: calc(var(--rpx) * 30); background: #e8ede7; }\n.skeleton-card { height: calc(var(--rpx) * 170); border-radius: calc(var(--rpx) * 22); background: #eef1ec; }\n\n.sheet-mask {\n  position: fixed; left: 0; right: 0; top: 0; bottom: 0; z-index: 90;\n  background: rgba(18, 36, 31, 0.45);\n  display: flex; align-items: flex-end;\n}\n.edit-sheet {\n  width: 100%; padding: calc(var(--rpx) * 16) calc(var(--rpx) * 28) calc(calc(var(--rpx) * 28) + env(safe-area-inset-bottom));\n  border-radius: calc(var(--rpx) * 30) calc(var(--rpx) * 30) 0 0; background: #ffffff; box-sizing: border-box;\n}\n.sheet-handle { width: calc(var(--rpx) * 70); height: calc(var(--rpx) * 8); margin: 0 auto calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 4); background: #d8ded9; }\n.sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: calc(var(--rpx) * 16); }\n.sheet-title { font-size: calc(var(--rpx) * 31); font-weight: 700; color: #1e372c; }\n.sheet-sub { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 21); color: #7c8981; }\n.sheet-close { font-size: calc(var(--rpx) * 38); color: #95a19a; line-height: 1; padding: 0 calc(var(--rpx) * 6); }\n.edit-textarea { width: 100%; min-height: calc(var(--rpx) * 210); margin-top: calc(var(--rpx) * 18); box-sizing: border-box; }\n.sheet-counter { margin-top: calc(var(--rpx) * 8); text-align: right; font-size: calc(var(--rpx) * 20); color: #9aa69f; }\n.sheet-actions { display: flex; gap: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 20); }\n.sheet-actions .btn { flex: 1; }\n",
-render:function(__d){return __fl([__h("view",{class:"page detail-page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"detail-loading"},__fl([__h("view",{class:"skeleton-hero"},__fl([]),null),__h("view",{class:"skeleton-card"},__fl([]),null),__h("view",{class:"skeleton-card"},__fl([]),null)]),null) : ((__x[1](__d,{})) ? __h("view",{class:"card state-card"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["人物档案暂时不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[1](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-20","onTap":"retry"},__fl(["重新加载"]),null)]),null) : __fl([__h("view",{class:"person-hero"},__fl([__h("view",{class:"person-orbit"},__fl([]),null),__h("view",{class:"person-hero-top"},__fl([__h("view",{class:"person-avatar-lg"},__fl([(__s(__x[2](__d,{})))]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"person-name-row"},__fl([__h("view",{class:"person-name"},__fl([(__s(__x[3](__d,{})))]),null),__h("view",{class:"person-relation"},__fl([(__s(__x[4](__d,{})))]),null)]),null),__h("view",{class:"person-line"},__fl([("首次对话 " + __s(__x[5](__d,{})))]),null),__h("view",{class:"person-line soft"},__fl([(__s(__x[6](__d,{})) + " 条记忆 · " + __s(__x[7](__d,{})))]),null)]),null),__h("view",{class:"hero-switch","onTap":"noop",stop:true},__fl([__fl([((__x[8](__d,{})) ? __h("switch",{checked:__x[9](__d,{}),color:"#d9b071",disabled:__x[10](__d,{}),"onChange":"toggleMemoryEnabled"},__fl([]),null) : __h("view",{class:"locked-switch"},__fl(["默认开启"]),null))])]),null)]),null),__h("view",{class:"person-hero-actions"},__fl([__h("button",{class:"hero-action",loading:__x[11](__d,{}),"onTap":"exportJson"},__fl([__h("image",{class:"hero-action-icon",src:"assets/icons/notebook-pen-jade.png"},__fl([]),null),"\n          导出 JSON\n        "]),null)]),null)]),null),__fl([((__x[12](__d,{})) ? __h("view",{class:"demo-banner"},__fl([__h("view",{class:"demo-tag"},__fl(["演示数据"]),null),__h("view",{class:"flex1"},__fl(["后台人物接口尚未就绪；编辑、删除和开关仅在本机演示中生效。"]),null)]),null) : null)]),__fl([((__x[13](__d,{})) ? __h("view",{class:"toggle-note"},__fl(["\n      当前版本记忆默认开启；人物记忆授权开关将在后续版本开放。\n    "]),null) : null)]),__fl([((__x[14](__d,{})) ? __h("view",{class:"disabled-banner"},__fl([__h("view",{class:"disabled-title"},__fl(["记忆授权已关闭"]),null),__h("view",{class:"disabled-sub"},__fl([("机器人不会为 " + __s(__x[3](__d,{})) + " 写入新记忆，也不会在对话中注入已有记忆。历史记忆仍可查看和删除。")]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["记忆列表"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[15](__d,{})) + " 条")]),null)]),null),__h("view",{class:"filter-row"},__fl([__h("view",{class:"filter-chip " + __s(__x[16](__d,{})),"data-type":"all","onTap":"pickFilter"},__fl([("全部 " + __s(__x[15](__d,{})))]),null),__h("view",{class:"filter-chip " + __s(__x[17](__d,{})),"data-type":"fact","onTap":"pickFilter"},__fl([("事实 " + __s(__x[18](__d,{})))]),null),__h("view",{class:"filter-chip " + __s(__x[19](__d,{})),"data-type":"pref","onTap":"pickFilter"},__fl([("偏好 " + __s(__x[20](__d,{})))]),null),__h("view",{class:"filter-chip " + __s(__x[21](__d,{})),"data-type":"event","onTap":"pickFilter"},__fl([("事件 " + __s(__x[22](__d,{})))]),null)]),null),__fl([((__x[23](__d,{})) ? __h("view",{class:"memory-list"},__fl([__each(__x[24](__d,{}),function(item,index,__s1){return __h("view",{class:"memory-card"},__fl([__h("view",{class:"memory-top"},__fl([__h("view",{class:"type-tag " + __s(__x[25](__d,__s1))},__fl([(__s(__x[26](__d,__s1)))]),null),__h("view",{class:"memory-time"},__fl([(__s(__x[27](__d,__s1)))]),null)]),null),__h("view",{class:"memory-content"},__fl([(__s(__x[28](__d,__s1)))]),null),__h("view",{class:"memory-actions"},__fl([__h("view",{class:"memory-action","data-id":__x[29](__d,__s1),"onTap":"openEdit"},__fl(["编辑"]),null),__h("view",{class:"memory-action danger","data-id":__x[29](__d,__s1),"onTap":"deleteMemory"},__fl(["删除"]),null)]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null) : ((__x[15](__d,{})) ? __h("view",{class:"card state-card small"},__fl([__h("view",{class:"empty-title"},__fl(["这个类型下还没有记忆"]),null),__h("view",{class:"empty-sub"},__fl(["切换上方分类查看其他记忆。"]),null)]),null) : __h("view",{class:"card state-card small"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/history-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有保存记忆"]),null),__h("view",{class:"empty-sub"},__fl(["云班长只在明确说“记住我……”并获授权后保存。"]),null)]),null)))])]),null),__h("view",{class:"stranger-note"},__fl([__h("view",{class:"stranger-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"stranger-title"},__fl(["未登记人脸不会读取记忆"]),null),__h("view",{class:"stranger-sub"},__fl(["陌生人只能普通对话，不关联人物档案；关闭开关后，该人物的记忆也不会被写入或注入。"]),null)]),null)]),null),__h("view",{class:"detail-foot"},__fl(["删除为软删除并写入审计；导出包含人物信息与全部记忆。"]),null)])))]),__fl([((__x[30](__d,{})) ? __h("view",{class:"sheet-mask","onTap":"closeEdit",stop:true},__fl([__h("view",{class:"edit-sheet","onTap":"noop",stop:true},__fl([__h("view",{class:"sheet-handle"},__fl([]),null),__h("view",{class:"sheet-head"},__fl([__h("view",{},__fl([__h("view",{class:"sheet-title"},__fl(["编辑记忆"]),null),__h("view",{class:"sheet-sub"},__fl(["修改后会同步到机器人可使用的记忆。"]),null)]),null),__h("view",{class:"sheet-close","onTap":"closeEdit"},__fl(["×"]),null)]),null),__h("textarea",{class:"textarea edit-textarea",value:__x[31](__d,{}),maxlength:"300",placeholder:"请输入记忆内容","onInput":"onEditText"},__fl([]),null),__h("view",{class:"sheet-counter"},__fl([(__s(__x[32](__d,{})) + " / 300")]),null),__h("view",{class:"sheet-actions"},__fl([__h("button",{class:"btn btn-ghost flex1","onTap":"closeEdit"},__fl(["取消"]),null),__h("button",{class:"btn btn-primary flex1","onTap":"saveEdit"},__fl(["保存"]),null)]),null)]),null)]),null) : null)])]),null)]);},
-x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.initial);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.relation);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.firstTalkText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.memoryCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.memoryEnabled ? '记忆已授权' : '记忆已关闭');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (canToggle);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.memoryEnabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (toggling);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (exporting);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (demo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!canToggle);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!person.memoryEnabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (counts.all);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filter === 'all' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filter === 'fact' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (counts.fact);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filter === 'pref' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (counts.pref);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filter === 'event' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (counts.event);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (visible.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (visible);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.typeClass);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.typeLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.sourceAtText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.content);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (editing);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (editText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (editText.length);}}}catch(err){return '';}}]
+css:".detail-page { padding-bottom: calc(var(--rpx) * 64); }\n\n.person-hero {\n  position: relative;\n  overflow: hidden;\n  padding: calc(var(--rpx) * 30) calc(var(--rpx) * 30) calc(var(--rpx) * 20);\n  border-radius: calc(var(--rpx) * 30);\n  color: #f5f1e7;\n  background:\n    radial-gradient(calc(var(--rpx) * 380) calc(var(--rpx) * 240) at 94% -10%, rgba(217, 176, 113, 0.3), rgba(217, 176, 113, 0) 68%),\n    linear-gradient(150deg, #10231c 0%, #1d3b30 58%, #2d5845 100%);\n  box-shadow: 0 calc(var(--rpx) * 18) calc(var(--rpx) * 44) rgba(18, 36, 31, 0.22);\n}\n.person-orbit {\n  position: absolute; width: calc(var(--rpx) * 230); height: calc(var(--rpx) * 230); right: calc(var(--rpx) * -90); bottom: calc(var(--rpx) * -110);\n  border-radius: 50%; border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.22);\n}\n.person-hero-top { position: relative; z-index: 2; display: flex; align-items: flex-start; gap: calc(var(--rpx) * 20); }\n.person-avatar-lg {\n  flex: 0 0 calc(var(--rpx) * 108); height: calc(var(--rpx) * 108); border-radius: calc(var(--rpx) * 32);\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 44); font-weight: 750; color: #12241f;\n  background: linear-gradient(145deg, #e4c184, #b77d38);\n  box-shadow: inset 0 0 0 calc(var(--rpx) * 2) rgba(255, 255, 255, 0.3);\n}\n.person-name-row { display: flex; align-items: center; gap: calc(var(--rpx) * 12); flex-wrap: wrap; }\n.person-name { font-size: calc(var(--rpx) * 38); font-weight: 740; letter-spacing: calc(var(--rpx) * 1); }\n.person-relation {\n  padding: calc(var(--rpx) * 3) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 14); font-size: calc(var(--rpx) * 20);\n  color: #3a2a15; background: #d9b071;\n}\n\n.person-line { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 22); color: #c6d7ce; }\n.person-line.soft { color: #9db4a8; }\n.hero-switch { position: relative; z-index: 2; }\n.locked-switch {\n  padding: calc(var(--rpx) * 5) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 14); white-space: nowrap;\n  font-size: calc(var(--rpx) * 19); color: #f0d9b5; background: rgba(255, 255, 255, 0.1);\n  border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.24);\n}\n.toggle-note {\n  margin-top: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16);\n  font-size: calc(var(--rpx) * 21); line-height: 1.55; color: #6f7e75; background: #eef4f0;\n}\n.person-hero-actions {\n  position: relative; z-index: 2; display: flex; justify-content: flex-end;\n  margin-top: calc(var(--rpx) * 18); padding-top: calc(var(--rpx) * 16); border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\n}\n.hero-action {\n  display: inline-flex; align-items: center; gap: calc(var(--rpx) * 8);\n  height: calc(var(--rpx) * 58); padding: 0 calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 16);\n  font-size: calc(var(--rpx) * 22); color: #f0d9b5; background: rgba(255, 255, 255, 0.1);\n  border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.24);\n}\n.hero-action::after { border: none; }\n.hero-action-icon { width: calc(var(--rpx) * 30); height: calc(var(--rpx) * 30); }\n\n.disabled-banner {\n  margin-top: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 20) calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 18);\n  background: #f8e7e4; border: calc(var(--rpx) * 1) solid rgba(168, 66, 58, 0.14);\n}\n.disabled-title { font-size: calc(var(--rpx) * 25); font-weight: 650; color: #8f352e; }\n.disabled-sub { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 21); line-height: 1.55; color: #8a5f59; }\n\n.section { margin-top: calc(var(--rpx) * 28); }\n.section-more { font-size: calc(var(--rpx) * 22); color: #7d8a82; }\n.filter-row { display: flex; gap: calc(var(--rpx) * 10); overflow-x: auto; padding: calc(var(--rpx) * 2) calc(var(--rpx) * 2) calc(var(--rpx) * 12); white-space: nowrap; }\n.filter-chip {\n  flex: none; padding: calc(var(--rpx) * 10) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 18);\n  font-size: calc(var(--rpx) * 22); color: #6b7a73; background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.08);\n}\n.filter-chip.active { color: #ffffff; background: #2f6b57; border-color: #2f6b57; }\n\n.add-memory { color: #2f6b57; font-weight: 600; }\n.memory-list { display: flex; flex-direction: column; gap: calc(var(--rpx) * 14); }\n.memory-card {\n  padding: calc(var(--rpx) * 22) calc(var(--rpx) * 22) calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 22); background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.07);\n  box-shadow: 0 calc(var(--rpx) * 8) calc(var(--rpx) * 22) rgba(18, 36, 31, 0.04);\n}\n.memory-top { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 12); }\n.type-tag { padding: calc(var(--rpx) * 3) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 19); font-weight: 620; }\n.type-fact { color: #2f6b57; background: #e3efe9; }\n.type-pref { color: #8a5f27; background: #f6eddd; }\n.type-event { color: #526b7d; background: #e8eef2; }\n.memory-time { font-size: calc(var(--rpx) * 20); color: #95a19a; }\n.memory-content { margin-top: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 25); line-height: 1.65; color: #2f473b; }\n.memory-actions {\n  display: flex; justify-content: flex-end; gap: calc(var(--rpx) * 22);\n  margin-top: calc(var(--rpx) * 12); padding-top: calc(var(--rpx) * 12); border-top: calc(var(--rpx) * 1) solid #f0f2ed;\n}\n.memory-action { font-size: calc(var(--rpx) * 22); color: #2f6b57; padding: calc(var(--rpx) * 4) 0; }\n.memory-action.danger { color: #a8423a; }\n\n.stranger-note {\n  display: flex; align-items: flex-start; gap: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 24);\n  padding: calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 22);\n  background: #eef4f0; border: calc(var(--rpx) * 1) solid rgba(47, 107, 87, 0.12);\n}\n.stranger-icon {\n  width: calc(var(--rpx) * 52); height: calc(var(--rpx) * 52); border-radius: calc(var(--rpx) * 16); flex: none;\n  display: flex; align-items: center; justify-content: center; background: #ffffff;\n}\n.stranger-title { font-size: calc(var(--rpx) * 25); font-weight: 650; color: #24483c; }\n.stranger-sub { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 21); line-height: 1.55; color: #6f7e75; }\n.detail-foot { margin-top: calc(var(--rpx) * 22); padding: 0 calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 20); line-height: 1.6; color: #95a19a; }\n\n.state-card { margin-top: calc(var(--rpx) * 22); padding: calc(var(--rpx) * 46) calc(var(--rpx) * 28); text-align: center; }\n.state-card.small { padding: calc(var(--rpx) * 34) calc(var(--rpx) * 24); }\n.state-card .empty-mark { margin: 0 auto calc(var(--rpx) * 12); }\n.state-card .empty-title { font-size: calc(var(--rpx) * 29); font-weight: 650; color: #263e33; }\n.state-card .empty-sub { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 22); line-height: 1.6; color: #7c8981; }\n\n.detail-loading { display: flex; flex-direction: column; gap: calc(var(--rpx) * 16); }\n.skeleton-hero { height: calc(var(--rpx) * 250); border-radius: calc(var(--rpx) * 30); background: #e8ede7; }\n.skeleton-card { height: calc(var(--rpx) * 170); border-radius: calc(var(--rpx) * 22); background: #eef1ec; }\n\n.sheet-mask {\n  position: fixed; left: 0; right: 0; top: 0; bottom: 0; z-index: 90;\n  background: rgba(18, 36, 31, 0.45);\n  display: flex; align-items: flex-end;\n}\n.edit-sheet {\n  width: 100%; padding: calc(var(--rpx) * 16) calc(var(--rpx) * 28) calc(calc(var(--rpx) * 28) + env(safe-area-inset-bottom));\n  border-radius: calc(var(--rpx) * 30) calc(var(--rpx) * 30) 0 0; background: #ffffff; box-sizing: border-box;\n}\n.sheet-handle { width: calc(var(--rpx) * 70); height: calc(var(--rpx) * 8); margin: 0 auto calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 4); background: #d8ded9; }\n.sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: calc(var(--rpx) * 16); }\n.sheet-title { font-size: calc(var(--rpx) * 31); font-weight: 700; color: #1e372c; }\n.sheet-sub { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 21); color: #7c8981; }\n.sheet-close { font-size: calc(var(--rpx) * 38); color: #95a19a; line-height: 1; padding: 0 calc(var(--rpx) * 6); }\n.edit-types { display: flex; gap: calc(var(--rpx) * 10); margin-top: calc(var(--rpx) * 16); }\n.edit-type {\n  padding: calc(var(--rpx) * 7) calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 16); font-size: calc(var(--rpx) * 21);\n  color: #6b7a73; background: #f1f3ef;\n}\n.edit-type.active { color: #ffffff; background: #2f6b57; }\n.edit-textarea { width: 100%; min-height: calc(var(--rpx) * 210); margin-top: calc(var(--rpx) * 18); box-sizing: border-box; }\n.sheet-counter { margin-top: calc(var(--rpx) * 8); text-align: right; font-size: calc(var(--rpx) * 20); color: #9aa69f; }\n.sheet-actions { display: flex; gap: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 20); }\n.sheet-actions .btn { flex: 1; }\n",
+render:function(__d){return __fl([__h("view",{class:"page detail-page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"detail-loading"},__fl([__h("view",{class:"skeleton-hero"},__fl([]),null),__h("view",{class:"skeleton-card"},__fl([]),null),__h("view",{class:"skeleton-card"},__fl([]),null)]),null) : ((__x[1](__d,{})) ? __h("view",{class:"card state-card"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["人物档案暂时不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[1](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-20","onTap":"retry"},__fl(["重新加载"]),null)]),null) : __fl([__h("view",{class:"person-hero"},__fl([__h("view",{class:"person-orbit"},__fl([]),null),__h("view",{class:"person-hero-top"},__fl([__h("view",{class:"person-avatar-lg"},__fl([(__s(__x[2](__d,{})))]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"person-name-row"},__fl([__h("view",{class:"person-name"},__fl([(__s(__x[3](__d,{})))]),null),__h("view",{class:"person-relation"},__fl([(__s(__x[4](__d,{})))]),null)]),null),__h("view",{class:"person-line"},__fl([(__s(__x[5](__d,{})))]),null),__h("view",{class:"person-line soft"},__fl([(__s(__x[6](__d,{})) + " 条记忆 · " + __s(__x[7](__d,{})))]),null)]),null),__h("view",{class:"hero-switch","onTap":"noop",stop:true},__fl([__fl([((__x[8](__d,{})) ? __h("switch",{checked:__x[9](__d,{}),color:"#d9b071",disabled:__x[10](__d,{}),"onChange":"toggleMemoryEnabled"},__fl([]),null) : __h("view",{class:"locked-switch"},__fl(["默认开启"]),null))])]),null)]),null),__h("view",{class:"person-hero-actions"},__fl([__h("button",{class:"hero-action",loading:__x[11](__d,{}),"onTap":"exportJson"},__fl([__h("image",{class:"hero-action-icon",src:"assets/icons/notebook-pen-jade.png"},__fl([]),null),"\n          导出 JSON\n        "]),null)]),null)]),null),__fl([((__x[12](__d,{})) ? __h("view",{class:"toggle-note"},__fl(["\n      当前版本记忆默认开启；人物记忆授权开关将在后续版本开放。\n    "]),null) : null)]),__fl([((__x[13](__d,{})) ? __h("view",{class:"disabled-banner"},__fl([__h("view",{class:"disabled-title"},__fl(["记忆授权已关闭"]),null),__h("view",{class:"disabled-sub"},__fl([("机器人不会为 " + __s(__x[3](__d,{})) + " 写入新记忆，也不会在对话中注入已有记忆。历史记忆仍可查看和删除。")]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["记忆列表"]),null),__h("view",{class:"row gap-12"},__fl([__h("view",{class:"section-more add-memory","onTap":"openAdd"},__fl(["+ 添加"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[14](__d,{})) + " 条")]),null)]),null)]),null),__h("view",{class:"filter-row"},__fl([__h("view",{class:"filter-chip " + __s(__x[15](__d,{})),"data-type":"all","onTap":"pickFilter"},__fl([("全部 " + __s(__x[14](__d,{})))]),null),__h("view",{class:"filter-chip " + __s(__x[16](__d,{})),"data-type":"fact","onTap":"pickFilter"},__fl([("事实 " + __s(__x[17](__d,{})))]),null),__h("view",{class:"filter-chip " + __s(__x[18](__d,{})),"data-type":"pref","onTap":"pickFilter"},__fl([("偏好 " + __s(__x[19](__d,{})))]),null),__h("view",{class:"filter-chip " + __s(__x[20](__d,{})),"data-type":"event","onTap":"pickFilter"},__fl([("事件 " + __s(__x[21](__d,{})))]),null)]),null),__fl([((__x[22](__d,{})) ? __h("view",{class:"memory-list"},__fl([__each(__x[23](__d,{}),function(item,index,__s1){return __h("view",{class:"memory-card"},__fl([__h("view",{class:"memory-top"},__fl([__h("view",{class:"type-tag " + __s(__x[24](__d,__s1))},__fl([(__s(__x[25](__d,__s1)))]),null),__h("view",{class:"memory-time"},__fl([(__s(__x[26](__d,__s1)))]),null)]),null),__h("view",{class:"memory-content"},__fl([(__s(__x[27](__d,__s1)))]),null),__h("view",{class:"memory-actions"},__fl([__h("view",{class:"memory-action","data-id":__x[28](__d,__s1),"onTap":"openEdit"},__fl(["编辑"]),null),__h("view",{class:"memory-action danger","data-id":__x[28](__d,__s1),"onTap":"deleteMemory"},__fl(["删除"]),null)]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null) : ((__x[14](__d,{})) ? __h("view",{class:"card state-card small"},__fl([__h("view",{class:"empty-title"},__fl(["这个类型下还没有记忆"]),null),__h("view",{class:"empty-sub"},__fl(["切换上方分类查看其他记忆。"]),null)]),null) : __h("view",{class:"card state-card small"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/history-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有保存记忆"]),null),__h("view",{class:"empty-sub"},__fl(["云班长只在明确说“记住我……”并获授权后保存。"]),null)]),null)))])]),null),__h("view",{class:"stranger-note"},__fl([__h("view",{class:"stranger-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"stranger-title"},__fl(["未登记人脸不会读取记忆"]),null),__h("view",{class:"stranger-sub"},__fl(["陌生人只能普通对话，不关联人物档案；关闭开关后，该人物的记忆也不会被写入或注入。"]),null)]),null)]),null),__h("view",{class:"detail-foot"},__fl(["删除为软删除并写入审计；导出包含人物信息与全部记忆。"]),null)])))]),__fl([((__x[29](__d,{})) ? __h("view",{class:"sheet-mask","onTap":"closeEdit",stop:true},__fl([__h("view",{class:"edit-sheet","onTap":"noop",stop:true},__fl([__h("view",{class:"sheet-handle"},__fl([]),null),__h("view",{class:"sheet-head"},__fl([__h("view",{},__fl([__h("view",{class:"sheet-title"},__fl([(__s(__x[30](__d,{})))]),null),__h("view",{class:"sheet-sub"},__fl([(__s(__x[31](__d,{})))]),null)]),null),__h("view",{class:"sheet-close","onTap":"closeEdit"},__fl(["×"]),null)]),null),__h("view",{class:"edit-types"},__fl([__each(__x[32](__d,{}),function(item,index,__s2){return __h("view",{class:"edit-type " + __s(__x[33](__d,__s2)),"data-type":__x[34](__d,__s2),"onTap":"pickEditType"},__fl([(__s(__x[35](__d,__s2)))]),String(item["key"]));},function(item,index,__s2){return String(item["key"]);},{},"item","index")]),null),__h("textarea",{class:"textarea edit-textarea",value:__x[36](__d,{}),maxlength:"300",placeholder:"请输入记忆内容","onInput":"onEditText"},__fl([]),null),__h("view",{class:"sheet-counter"},__fl([(__s(__x[37](__d,{})) + " / 300")]),null),__h("view",{class:"sheet-actions"},__fl([__h("button",{class:"btn btn-ghost flex1","onTap":"closeEdit"},__fl(["取消"]),null),__h("button",{class:"btn btn-primary flex1","onTap":"saveEdit"},__fl(["保存"]),null)]),null)]),null)]),null) : null)])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.initial);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.relation);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.timeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.memoryCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.memoryEnabled ? '记忆已授权' : '记忆已关闭');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (canToggle);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (person.memoryEnabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (toggling);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (exporting);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!canToggle);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!person.memoryEnabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (counts.all);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filter === 'all' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filter === 'fact' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (counts.fact);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filter === 'pref' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (counts.pref);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filter === 'event' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (counts.event);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (visible.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (visible);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.typeClass);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.typeLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.sourceAtText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.content);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (editing);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (adding ? '新增记忆' : '编辑记忆');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (adding ? '保存后会参与机器人后续对话。' : '修改后会同步到机器人可使用的记忆。');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (memoryTypes);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (editType === item.key ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.key);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.label);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (editText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (editText.length);}}}catch(err){return '';}}]
 });
 __page("pages/music/index",{
 cfg:{"navigationBarTitleText":"音乐"},
-css:".music-page { padding-bottom: calc(var(--rpx) * 64); }\n\n.music-hero {\n  position: relative;\n  overflow: hidden;\n  padding: calc(var(--rpx) * 34) calc(var(--rpx) * 30) 0;\n  border-radius: calc(var(--rpx) * 30);\n  color: #f5f1e7;\n  background:\n    radial-gradient(calc(var(--rpx) * 420) calc(var(--rpx) * 260) at 94% -10%, rgba(217, 176, 113, 0.3), rgba(217, 176, 113, 0) 66%),\n    linear-gradient(150deg, #0f211b 0%, #1c3a2e 58%, #2a5543 100%);\n  box-shadow: 0 calc(var(--rpx) * 18) calc(var(--rpx) * 44) rgba(18, 36, 31, 0.22);\n}\n.music-orbit {\n  position: absolute; width: calc(var(--rpx) * 240); height: calc(var(--rpx) * 240); right: calc(var(--rpx) * -90); bottom: calc(var(--rpx) * -110);\n  border-radius: 50%; border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.22);\n}\n.music-kicker { position: relative; z-index: 2; font-size: calc(var(--rpx) * 17); letter-spacing: calc(var(--rpx) * 2); color: #a9bfb4; }\n.music-title { position: relative; z-index: 2; margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 46); font-weight: 760; letter-spacing: calc(var(--rpx) * 3); }\n.music-sub { position: relative; z-index: 2; margin-top: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 24); line-height: 1.65; color: #c7d8ce; }\n.music-stats {\n  position: relative; z-index: 2; display: grid; grid-template-columns: repeat(3, 1fr);\n  margin: calc(var(--rpx) * 26) calc(var(--rpx) * -30) 0; padding: calc(var(--rpx) * 18) calc(var(--rpx) * 10) calc(var(--rpx) * 22);\n  border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\n  background: rgba(0, 0, 0, 0.1);\n}\n.m-stat { text-align: center; border-right: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.08); }\n.m-stat:last-child { border-right: none; }\n.m-value { font-size: calc(var(--rpx) * 34); font-weight: 750; color: #f0d9b5; line-height: 1.2; }\n.m-label { margin-top: calc(var(--rpx) * 2); font-size: calc(var(--rpx) * 19); color: #9fb3a8; }\n\n.playback-card {\n  margin-top: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 22) calc(var(--rpx) * 22) calc(var(--rpx) * 18);\n  border-radius: calc(var(--rpx) * 24); background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(47, 107, 87, 0.2);\n  box-shadow: 0 calc(var(--rpx) * 10) calc(var(--rpx) * 28) rgba(18, 36, 31, 0.06);\n}\n.muted-card { border-color: rgba(18, 36, 31, 0.08); }\n.playback-loading { font-size: calc(var(--rpx) * 23); color: #8b9890; }\n.playback-head { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 12); }\n.playback-label { font-size: calc(var(--rpx) * 20); letter-spacing: calc(var(--rpx) * 1); color: #2f6b57; }\n.playback-tags { display: flex; gap: calc(var(--rpx) * 8); }\n.demo-pill, .duck-pill {\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 18);\n  color: #8a5f27; background: #f6eddd;\n}\n.duck-pill { color: #516b7d; background: #e8eef2; }\n.playback-title { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 32); font-weight: 700; color: #1d362c; line-height: 1.3; }\n.robot-progress {\n  height: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 7);\n  background: #edf0ea; overflow: hidden;\n}\n.robot-bar {\n  height: 100%; border-radius: calc(var(--rpx) * 7);\n  background: linear-gradient(90deg, #357a63, #a8732f);\n  transition: width .5s linear;\n}\n.playback-foot { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 16); margin-top: calc(var(--rpx) * 12); }\n.playback-time { font-size: calc(var(--rpx) * 22); color: #7d8a82; font-family: \"SF Mono\", Menlo, monospace; }\n.stop-music-btn {\n  height: calc(var(--rpx) * 56); padding: 0 calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 14);\n  font-size: calc(var(--rpx) * 22); font-weight: 650; color: #a8423a;\n  background: #f8e7e4; border: calc(var(--rpx) * 1) solid rgba(168, 66, 58, 0.16);\n}\n.stop-music-btn::after { border: none; }\n.playback-error { margin-top: calc(var(--rpx) * 12); padding: calc(var(--rpx) * 12) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 21); line-height: 1.5; color: #8f352e; background: #fbf1ef; }\n.error-card { border-color: rgba(168, 66, 58, 0.16); }\n.robot-sent-card { border-color: rgba(168, 115, 47, 0.2); }\n.robot-sent-hint { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 20); color: #8b9890; }\n.empty-playback { display: flex; align-items: center; gap: calc(var(--rpx) * 14); padding: calc(var(--rpx) * 20) calc(var(--rpx) * 22); border-color: rgba(18, 36, 31, 0.08); }\n.empty-playback-mark {\n  width: calc(var(--rpx) * 58); height: calc(var(--rpx) * 58); border-radius: calc(var(--rpx) * 18); flex: none;\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 28); color: #7f9186; background: #f0f3ee;\n}\n.empty-playback-title { font-size: calc(var(--rpx) * 25); font-weight: 620; color: #3b4f45; }\n.empty-playback-sub { margin-top: calc(var(--rpx) * 2); font-size: calc(var(--rpx) * 20); color: #8b9890; }\n\n.music-search {\n  display: flex; align-items: center; gap: calc(var(--rpx) * 10);\n  margin-top: calc(var(--rpx) * 20); padding: 0 calc(var(--rpx) * 20); height: calc(var(--rpx) * 84);\n  border-radius: calc(var(--rpx) * 20); background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.07);\n  box-shadow: 0 calc(var(--rpx) * 6) calc(var(--rpx) * 18) rgba(18, 36, 31, 0.04);\n}\n.search-mark { font-size: calc(var(--rpx) * 30); color: #8aa095; }\n.search-input { flex: 1; height: calc(var(--rpx) * 84); font-size: calc(var(--rpx) * 25); color: #243d32; }\n\n.music-tabs {\n  display: flex; gap: calc(var(--rpx) * 8); margin-top: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 7);\n  border-radius: calc(var(--rpx) * 19); background: #e9ebe5;\n}\n.music-tab {\n  flex: 1; height: calc(var(--rpx) * 68); border-radius: calc(var(--rpx) * 14);\n  display: flex; align-items: center; justify-content: center; gap: calc(var(--rpx) * 8);\n  font-size: calc(var(--rpx) * 25); color: #5d6b63;\n}\n.music-tab.active { background: #ffffff; color: #17332a; font-weight: 650; box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.08); }\n.tab-count { font-size: calc(var(--rpx) * 19); color: #8d9991; }\n.music-tab.active .tab-count { color: #2f6b57; }\n\n.chip-scroll { margin-top: calc(var(--rpx) * 16); white-space: nowrap; width: 100%; }\n.chip {\n  display: inline-flex; align-items: center; height: calc(var(--rpx) * 60); padding: 0 calc(var(--rpx) * 20);\n  margin-right: calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 30); font-size: calc(var(--rpx) * 22);\n  color: #627168; background: #ffffff; border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.07);\n}\n.chip.active { color: #ffffff; background: #2f6b57; border-color: #2f6b57; }\n.sync-note { margin-top: calc(var(--rpx) * 14); font-size: calc(var(--rpx) * 21); color: #8b9890; }\n\n.music-list { margin-top: calc(var(--rpx) * 16); display: flex; flex-direction: column; gap: calc(var(--rpx) * 12); }\n.track-card {\n  padding: calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 22); background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.07);\n  box-shadow: 0 calc(var(--rpx) * 8) calc(var(--rpx) * 22) rgba(18, 36, 31, 0.04);\n}\n.track-card.playing { border-color: rgba(47, 107, 87, 0.3); box-shadow: 0 calc(var(--rpx) * 12) calc(var(--rpx) * 28) rgba(47, 107, 87, 0.09); }\n.track-main { display: flex; align-items: center; gap: calc(var(--rpx) * 16); }\n.cover {\n  width: calc(var(--rpx) * 96); height: calc(var(--rpx) * 96); border-radius: calc(var(--rpx) * 22); flex: none;\n  display: flex; align-items: center; justify-content: center;\n  box-shadow: inset 0 0 0 calc(var(--rpx) * 1) rgba(255, 255, 255, 0.22);\n}\n.tone-0 { background: linear-gradient(145deg, #2f6b57, #1b3e31); }\n.tone-1 { background: linear-gradient(145deg, #b8843f, #7e5323); }\n.tone-2 { background: linear-gradient(145deg, #516b7d, #2f4352); }\n.cover-icon { width: calc(var(--rpx) * 46); height: calc(var(--rpx) * 46); opacity: .95; }\n.track-title { font-size: calc(var(--rpx) * 28); font-weight: 660; color: #1d362c; line-height: 1.35; }\n.track-artist { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 22); color: #75837a; }\n.track-tags { display: flex; flex-wrap: wrap; gap: calc(var(--rpx) * 7); margin-top: calc(var(--rpx) * 9); }\n.track-tag {\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 18);\n  color: #577064; background: #eef4f0;\n}\n.track-tag.soft { color: #7b8a82; background: #f3f5f1; }\n.track-tag.sync-ok { color: #2f6b57; background: #e3efe9; }\n.track-tag.sync-off { color: #8a6a3e; background: #f6eddd; }\n.play-btn {\n  flex: none; min-width: calc(var(--rpx) * 112); height: calc(var(--rpx) * 60); padding: 0 calc(var(--rpx) * 14);\n  border-radius: calc(var(--rpx) * 16); font-size: calc(var(--rpx) * 22); font-weight: 650;\n  color: #2f6b57; background: #e8f1ec; border: calc(var(--rpx) * 1) solid rgba(47, 107, 87, 0.18);\n  display: flex; align-items: center; justify-content: center;\n}\n.play-btn::after { border: none; }\n.play-btn.stop { color: #a8423a; background: #f8e7e4; border-color: rgba(168, 66, 58, 0.16); }\n.play-btn[disabled] { opacity: .5; }\n.player-row { display: flex; align-items: center; gap: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 14); }\n.player-progress { flex: 1; height: calc(var(--rpx) * 8); border-radius: calc(var(--rpx) * 4); background: #edf0ea; overflow: hidden; }\n.player-bar { height: 100%; border-radius: calc(var(--rpx) * 4); background: linear-gradient(90deg, #357a63, #a8732f); transition: width .2s linear; }\n.player-time { flex: none; font-size: calc(var(--rpx) * 19); color: #85928a; font-family: \"SF Mono\", Menlo, monospace; }\n\n.music-loading { margin-top: calc(var(--rpx) * 18); display: flex; flex-direction: column; gap: calc(var(--rpx) * 12); }\n.skeleton-row { display: flex; align-items: center; gap: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 22); background: #ffffff; }\n.skeleton-cover { width: calc(var(--rpx) * 96); height: calc(var(--rpx) * 96); border-radius: calc(var(--rpx) * 22); background: #eef1ec; }\n.skeleton-line { height: calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 10); background: #eef1ec; margin: calc(var(--rpx) * 10) 0; }\n.skeleton-line.w60 { width: 60%; }\n.skeleton-line.w40 { width: 40%; }\n\n.state-card { margin-top: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 46) calc(var(--rpx) * 28); text-align: center; }\n.state-card.small { padding: calc(var(--rpx) * 34) calc(var(--rpx) * 24); }\n.state-card .empty-mark { margin: 0 auto calc(var(--rpx) * 12); }\n.state-card .empty-title { font-size: calc(var(--rpx) * 29); font-weight: 650; color: #263e33; }\n.state-card .empty-sub { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 22); line-height: 1.6; color: #7c8981; }\n\n.music-foot { margin-top: calc(var(--rpx) * 26); padding: 0 calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 20); line-height: 1.65; color: #95a19a; }\n",
-render:function(__d){return __fl([__h("view",{class:"page music-page"},__fl([__h("view",{class:"music-hero"},__fl([__h("view",{class:"music-orbit"},__fl([]),null),__h("view",{class:"music-kicker"},__fl(["MUSIC · 云班长曲库"]),null),__h("view",{class:"music-title"},__fl(["音乐"]),null),__h("view",{class:"music-sub"},__fl(["歌曲与氛围音频，只读浏览；已同步曲目可直接让机器人播放。"]),null),__h("view",{class:"music-stats"},__fl([__h("view",{class:"m-stat"},__fl([__h("view",{class:"m-value"},__fl([(__s(__x[0](__d,{})))]),null),__h("view",{class:"m-label"},__fl(["歌曲"]),null)]),null),__h("view",{class:"m-stat"},__fl([__h("view",{class:"m-value"},__fl([(__s(__x[1](__d,{})))]),null),__h("view",{class:"m-label"},__fl(["音频"]),null)]),null),__h("view",{class:"m-stat"},__fl([__h("view",{class:"m-value"},__fl([(__s(__x[2](__d,{})))]),null),__h("view",{class:"m-label"},__fl(["机器人可播"]),null)]),null)]),null)]),null),__fl([((__x[3](__d,{})) ? __h("view",{class:"playback-card muted-card"},__fl([__h("view",{class:"playback-loading"},__fl(["正在读取机器人播放状态…"]),null)]),null) : ((__x[4](__d,{})) ? __h("view",{class:"playback-card"},__fl([__h("view",{class:"playback-head"},__fl([__h("view",{class:"playback-label"},__fl(["机器人正在播放"]),null),__h("view",{class:"playback-tags"},__fl([__fl([((__x[6](__d,{})) ? __h("view",{class:"duck-pill"},__fl(["已降低音量"]),null) : null)])]),null)]),null),__h("view",{class:"playback-title"},__fl([(__s(__x[7](__d,{})))]),null),__h("view",{class:"robot-progress"},__fl([__h("view",{class:"robot-bar",style:"width: " + __s(__x[8](__d,{})) + "%"},__fl([]),null)]),null),__h("view",{class:"playback-foot"},__fl([__h("view",{class:"playback-time"},__fl([(__s(__x[9](__d,{})) + " / " + __s(__x[10](__d,{})))]),null),__h("button",{class:"stop-music-btn",loading:__x[11](__d,{}),"onTap":"confirmStopPlayback"},__fl(["停止"]),null)]),null),__fl([((__x[12](__d,{})) ? __h("view",{class:"playback-error"},__fl([(__s(__x[12](__d,{})))]),null) : null)])]),null) : ((__x[5](__d,{})) ? __h("view",{class:"playback-card error-card"},__fl([__h("view",{class:"playback-error"},__fl([(__s(__x[5](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-12","onTap":"retryPlayback"},__fl(["重试"]),null)]),null) : __h("view",{class:"playback-card empty-playback"},__fl([__h("view",{class:"empty-playback-mark"},__fl(["♪"]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"empty-playback-title"},__fl(["当前未播放音乐"]),null),__h("view",{class:"empty-playback-sub"},__fl(["在机器人旁点歌或让云班长播放"]),null)]),null)]),null))))]),__fl([((__x[13](__d,{})) ? __h("view",{class:"playback-card error-card"},__fl([__h("view",{class:"playback-error"},__fl([(__s(__x[5](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-12","onTap":"retryPlayback"},__fl(["重试"]),null)]),null) : null)]),__fl([((__x[14](__d,{})) ? __h("view",{class:"playback-card robot-sent-card"},__fl([__h("view",{class:"playback-head"},__fl([__h("view",{class:"playback-label"},__fl(["已发送到机器人播放"]),null),__h("view",{class:"duck-pill"},__fl(["本地状态"]),null)]),null),__h("view",{class:"playback-title"},__fl([(__s(__x[15](__d,{})))]),null),__h("view",{class:"robot-sent-hint"},__fl(["实时进度以后台音乐状态接口开放为准"]),null),__h("view",{class:"playback-foot"},__fl([__h("view",{class:"playback-time"},__fl(["机器人音乐"]),null),__h("button",{class:"stop-music-btn",loading:__x[16](__d,{}),"onTap":"stopRobotPlayback"},__fl(["停止"]),null)]),null)]),null) : null)]),__h("view",{class:"music-search"},__fl([__h("view",{class:"search-mark"},__fl(["⌕"]),null),__h("input",{class:"search-input",value:__x[17](__d,{}),placeholder:"搜索歌名、歌手或音频名称","onInput":"onSearch"},__fl([]),null)]),null),__h("view",{class:"music-tabs"},__fl([__h("view",{class:"music-tab " + __s(__x[18](__d,{})),"data-tab":"music","onTap":"switchTab"},__fl([__h("text",{},__fl(["歌曲"]),null),__h("text",{class:"tab-count"},__fl([(__s(__x[0](__d,{})))]),null)]),null),__h("view",{class:"music-tab " + __s(__x[19](__d,{})),"data-tab":"audio","onTap":"switchTab"},__fl([__h("text",{},__fl(["音频"]),null),__h("text",{class:"tab-count"},__fl([(__s(__x[1](__d,{})))]),null)]),null)]),null),__fl([((__x[20](__d,{})) ? __h("view",{class:"music-loading"},__fl([__each(__x[48](__d,{}),function(item,index,__s3){return __h("view",{class:"skeleton-row"},__fl([__h("view",{class:"skeleton-cover"},__fl([]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"skeleton-line w60"},__fl([]),null),__h("view",{class:"skeleton-line w40"},__fl([]),null)]),null)]),String(item));},function(item,index,__s3){return String(item);},{},"item","index")]),null) : ((__x[21](__d,{})) ? __h("view",{class:"card state-card"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["音乐库暂时不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[21](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-20","onTap":"retry"},__fl(["重新加载"]),null)]),null) : __fl([__fl([((__x[22](__d,{})) ? __h("view",{class:"sync-note"},__fl([(__s(__x[22](__d,{})))]),null) : null)]),__fl([((__x[23](__d,{})) ? __h("scroll-view",{scrollX:true,class:"chip-scroll"},__fl([__h("view",{class:"chip " + __s(__x[24](__d,{})),"data-category":"","onTap":"pickCategory"},__fl(["全部"]),null),__each(__x[25](__d,{}),function(item,index,__s1){return __h("view",{class:"chip " + __s(__x[26](__d,__s1)),"data-category":__x[27](__d,__s1),"onTap":"pickCategory"},__fl([(__s(__x[27](__d,__s1)))]),String(item));},function(item,index,__s1){return String(item);},{},"item","index")]),null) : null)]),__fl([((__x[28](__d,{})) ? __h("view",{class:"music-list"},__fl([__each(__x[31](__d,{}),function(item,index,__s2){return __h("view",{class:"track-card " + __s(__x[32](__d,__s2))},__fl([__h("view",{class:"track-main"},__fl([__h("view",{class:"cover tone-" + __s(__x[33](__d,__s2))},__fl([__h("image",{class:"cover-icon",src:"assets/icons/music-4-white.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"track-title"},__fl([(__s(__x[34](__d,__s2)))]),null),__h("view",{class:"track-artist"},__fl([(__s(__x[35](__d,__s2)) + __s(__x[36](__d,__s2)))]),null),__h("view",{class:"track-tags"},__fl([__h("text",{class:"track-tag"},__fl([(__s(__x[37](__d,__s2)))]),null),__fl([((__x[38](__d,__s2)) ? __h("text",{class:"track-tag soft"},__fl([(__s(__x[38](__d,__s2)))]),null) : null)]),__fl([((__x[39](__d,__s2)) ? __h("text",{class:"track-tag soft"},__fl([(__s(__x[39](__d,__s2)) + " BPM")]),null) : null)]),__fl([((__x[40](__d,__s2)) ? __h("text",{class:"track-tag soft"},__fl([(__s(__x[40](__d,__s2)))]),null) : null)]),__fl([((__x[41](__d,__s2)) ? __h("text",{class:"track-tag " + __s(__x[42](__d,__s2))},__fl([(__s(__x[43](__d,__s2)))]),null) : null)])]),null)]),null),__h("button",{class:"play-btn " + __s(__x[44](__d,__s2)),"data-item":__x[27](__d,__s2),disabled:__x[45](__d,__s2),loading:__x[46](__d,__s2),"onTap":"playOnRobot"},__fl([__fl([((__x[45](__d,__s2)) ? __h("text",{},__fl(["未同步"]),null) : ((__x[47](__d,__s2)) ? __h("text",{},__fl(["停止"]),null) : __h("text",{},__fl(["机器人播放"]),null)))])]),null)]),null)]),String(item["id"]));},function(item,index,__s2){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card state-card small"},__fl([__h("view",{class:"empty-mark"},__fl(["♪"]),null),__h("view",{class:"empty-title"},__fl([(__s(__x[29](__d,{})))]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[30](__d,{})))]),null)]),null))])])))]),__h("view",{class:"music-foot"},__fl(["只读曲库：不提供上传、编辑或删除；“机器人可播”按 Companion 音乐目录实时比对。手机试听需后台开放 App 音频流，当前请直接让机器人播放。"]),null)]),null)]);},
-x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.songs);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.audio);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.syncedText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playbackLoading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playbackError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback.ducked);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback.percent);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback.positionText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback.durationText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stopping);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stopError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback && playbackError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayingTitle && !playback);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayingTitle);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotStopLoading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (q);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tab === 'music' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tab === 'audio' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (syncNote);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (categories.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeCategory === '' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (categories);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeCategory === item ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (visible.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (q || activeCategory ? '没有匹配的音乐' : '暂无音乐');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (q || activeCategory ? '换个关键词或分类试试。' : '后台发布歌曲或音频后会显示在这里。');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (visible);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayingFile === item.robotName ? 'playing' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.tone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.artist);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.album ? ' · ' + item.album : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.category);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.language);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.bpm);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.duration);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (syncKnown);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.synced ? 'sync-ok' : 'sync-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.synced ? '机器人可播' : '未同步');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayingFile === item.robotName ? 'stop' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!item.synced);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayLoading === item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayingFile === item.robotName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return ([1,2,3]);}}}catch(err){return '';}}]
+css:".music-page { padding-bottom: calc(var(--rpx) * 64); }\n\n.music-hero {\n  position: relative;\n  overflow: hidden;\n  padding: calc(var(--rpx) * 34) calc(var(--rpx) * 30) 0;\n  border-radius: calc(var(--rpx) * 30);\n  color: #f5f1e7;\n  background:\n    radial-gradient(calc(var(--rpx) * 420) calc(var(--rpx) * 260) at 94% -10%, rgba(217, 176, 113, 0.3), rgba(217, 176, 113, 0) 66%),\n    linear-gradient(150deg, #0f211b 0%, #1c3a2e 58%, #2a5543 100%);\n  box-shadow: 0 calc(var(--rpx) * 18) calc(var(--rpx) * 44) rgba(18, 36, 31, 0.22);\n}\n.music-orbit {\n  position: absolute; width: calc(var(--rpx) * 240); height: calc(var(--rpx) * 240); right: calc(var(--rpx) * -90); bottom: calc(var(--rpx) * -110);\n  border-radius: 50%; border: calc(var(--rpx) * 1) solid rgba(217, 176, 113, 0.22);\n}\n.music-kicker { position: relative; z-index: 2; font-size: calc(var(--rpx) * 17); letter-spacing: calc(var(--rpx) * 2); color: #a9bfb4; }\n.music-title { position: relative; z-index: 2; margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 46); font-weight: 760; letter-spacing: calc(var(--rpx) * 3); }\n.music-sub { position: relative; z-index: 2; margin-top: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 24); line-height: 1.65; color: #c7d8ce; }\n.music-stats {\n  position: relative; z-index: 2; display: grid; grid-template-columns: repeat(3, 1fr);\n  margin: calc(var(--rpx) * 26) calc(var(--rpx) * -30) 0; padding: calc(var(--rpx) * 18) calc(var(--rpx) * 10) calc(var(--rpx) * 22);\n  border-top: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.1);\n  background: rgba(0, 0, 0, 0.1);\n}\n.m-stat { text-align: center; border-right: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.08); }\n.m-stat:last-child { border-right: none; }\n.m-value { font-size: calc(var(--rpx) * 34); font-weight: 750; color: #f0d9b5; line-height: 1.2; }\n.m-label { margin-top: calc(var(--rpx) * 2); font-size: calc(var(--rpx) * 19); color: #9fb3a8; }\n\n.playback-card {\n  margin-top: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 22) calc(var(--rpx) * 22) calc(var(--rpx) * 18);\n  border-radius: calc(var(--rpx) * 24); background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(47, 107, 87, 0.2);\n  box-shadow: 0 calc(var(--rpx) * 10) calc(var(--rpx) * 28) rgba(18, 36, 31, 0.06);\n}\n.muted-card { border-color: rgba(18, 36, 31, 0.08); }\n.playback-loading { font-size: calc(var(--rpx) * 23); color: #8b9890; }\n.playback-head { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 12); }\n.playback-label { font-size: calc(var(--rpx) * 20); letter-spacing: calc(var(--rpx) * 1); color: #2f6b57; }\n.playback-tags { display: flex; gap: calc(var(--rpx) * 8); }\n.demo-pill, .duck-pill {\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 18);\n  color: #8a5f27; background: #f6eddd;\n}\n.duck-pill { color: #516b7d; background: #e8eef2; }\n.playback-title { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 32); font-weight: 700; color: #1d362c; line-height: 1.3; }\n.robot-progress {\n  height: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 7);\n  background: #edf0ea; overflow: hidden;\n}\n.robot-bar {\n  height: 100%; border-radius: calc(var(--rpx) * 7);\n  background: linear-gradient(90deg, #357a63, #a8732f);\n  transition: width .5s linear;\n}\n.playback-foot { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 16); margin-top: calc(var(--rpx) * 12); }\n.playback-time { font-size: calc(var(--rpx) * 22); color: #7d8a82; font-family: \"SF Mono\", Menlo, monospace; }\n.stop-music-btn {\n  height: calc(var(--rpx) * 56); padding: 0 calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 14);\n  font-size: calc(var(--rpx) * 22); font-weight: 650; color: #a8423a;\n  background: #f8e7e4; border: calc(var(--rpx) * 1) solid rgba(168, 66, 58, 0.16);\n}\n.stop-music-btn::after { border: none; }\n.playback-error { margin-top: calc(var(--rpx) * 12); padding: calc(var(--rpx) * 12) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 21); line-height: 1.5; color: #8f352e; background: #fbf1ef; }\n.error-card { border-color: rgba(168, 66, 58, 0.16); }\n.robot-sent-card { border-color: rgba(168, 115, 47, 0.2); }\n.robot-sent-hint { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 20); color: #8b9890; }\n.empty-playback { display: flex; align-items: center; gap: calc(var(--rpx) * 14); padding: calc(var(--rpx) * 20) calc(var(--rpx) * 22); border-color: rgba(18, 36, 31, 0.08); }\n.empty-playback-mark {\n  width: calc(var(--rpx) * 58); height: calc(var(--rpx) * 58); border-radius: calc(var(--rpx) * 18); flex: none;\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 28); color: #7f9186; background: #f0f3ee;\n}\n.empty-playback-title { font-size: calc(var(--rpx) * 25); font-weight: 620; color: #3b4f45; }\n.empty-playback-sub { margin-top: calc(var(--rpx) * 2); font-size: calc(var(--rpx) * 20); color: #8b9890; }\n\n.music-search {\n  display: flex; align-items: center; gap: calc(var(--rpx) * 10);\n  margin-top: calc(var(--rpx) * 20); padding: 0 calc(var(--rpx) * 20); height: calc(var(--rpx) * 84);\n  border-radius: calc(var(--rpx) * 20); background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.07);\n  box-shadow: 0 calc(var(--rpx) * 6) calc(var(--rpx) * 18) rgba(18, 36, 31, 0.04);\n}\n.search-mark { font-size: calc(var(--rpx) * 30); color: #8aa095; }\n.search-input { flex: 1; height: calc(var(--rpx) * 84); font-size: calc(var(--rpx) * 25); color: #243d32; }\n\n.music-tabs {\n  display: flex; gap: calc(var(--rpx) * 8); margin-top: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 7);\n  border-radius: calc(var(--rpx) * 19); background: #e9ebe5;\n}\n.music-tab {\n  flex: 1; height: calc(var(--rpx) * 68); border-radius: calc(var(--rpx) * 14);\n  display: flex; align-items: center; justify-content: center; gap: calc(var(--rpx) * 8);\n  font-size: calc(var(--rpx) * 25); color: #5d6b63;\n}\n.music-tab.active { background: #ffffff; color: #17332a; font-weight: 650; box-shadow: 0 calc(var(--rpx) * 2) calc(var(--rpx) * 8) rgba(18, 36, 31, 0.08); }\n.tab-count { font-size: calc(var(--rpx) * 19); color: #8d9991; }\n.music-tab.active .tab-count { color: #2f6b57; }\n\n.chip-scroll { margin-top: calc(var(--rpx) * 16); white-space: nowrap; width: 100%; }\n.chip {\n  display: inline-flex; align-items: center; height: calc(var(--rpx) * 60); padding: 0 calc(var(--rpx) * 20);\n  margin-right: calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 30); font-size: calc(var(--rpx) * 22);\n  color: #627168; background: #ffffff; border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.07);\n}\n.chip.active { color: #ffffff; background: #2f6b57; border-color: #2f6b57; }\n.sync-note { margin-top: calc(var(--rpx) * 14); font-size: calc(var(--rpx) * 21); color: #8b9890; }\n\n.music-list { margin-top: calc(var(--rpx) * 16); display: flex; flex-direction: column; gap: calc(var(--rpx) * 12); }\n.track-card {\n  padding: calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 22); background: #ffffff;\n  border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.07);\n  box-shadow: 0 calc(var(--rpx) * 8) calc(var(--rpx) * 22) rgba(18, 36, 31, 0.04);\n}\n.track-card.playing { border-color: rgba(47, 107, 87, 0.3); box-shadow: 0 calc(var(--rpx) * 12) calc(var(--rpx) * 28) rgba(47, 107, 87, 0.09); }\n.track-main { display: flex; align-items: center; gap: calc(var(--rpx) * 16); }\n.cover {\n  width: calc(var(--rpx) * 96); height: calc(var(--rpx) * 96); border-radius: calc(var(--rpx) * 22); flex: none;\n  display: flex; align-items: center; justify-content: center;\n  box-shadow: inset 0 0 0 calc(var(--rpx) * 1) rgba(255, 255, 255, 0.22);\n}\n.tone-0 { background: linear-gradient(145deg, #2f6b57, #1b3e31); }\n.tone-1 { background: linear-gradient(145deg, #b8843f, #7e5323); }\n.tone-2 { background: linear-gradient(145deg, #516b7d, #2f4352); }\n.cover-icon { width: calc(var(--rpx) * 46); height: calc(var(--rpx) * 46); opacity: .95; }\n.track-title { font-size: calc(var(--rpx) * 28); font-weight: 660; color: #1d362c; line-height: 1.35; }\n.track-artist { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 22); color: #75837a; }\n.track-tags { display: flex; flex-wrap: wrap; gap: calc(var(--rpx) * 7); margin-top: calc(var(--rpx) * 9); }\n.track-tag {\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 18);\n  color: #577064; background: #eef4f0;\n}\n.track-tag.soft { color: #7b8a82; background: #f3f5f1; }\n.track-tag.sync-ok { color: #2f6b57; background: #e3efe9; }\n.track-tag.sync-off { color: #8a6a3e; background: #f6eddd; }\n.preview-link {\n  display: inline-flex; align-items: center; margin-top: calc(var(--rpx) * 9);\n  padding: calc(var(--rpx) * 3) calc(var(--rpx) * 12); border-radius: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 19);\n  color: #8a5f27; background: #f6eddd;\n}\n.preview-error { color: #8f352e; background: #fbf1ef; padding: calc(var(--rpx) * 10) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 12); }\n.preview-retry { margin-left: calc(var(--rpx) * 10); color: #2f6b57; font-weight: 600; }\n.play-btn {\n  flex: none; min-width: calc(var(--rpx) * 112); height: calc(var(--rpx) * 60); padding: 0 calc(var(--rpx) * 14);\n  border-radius: calc(var(--rpx) * 16); font-size: calc(var(--rpx) * 22); font-weight: 650;\n  color: #2f6b57; background: #e8f1ec; border: calc(var(--rpx) * 1) solid rgba(47, 107, 87, 0.18);\n  display: flex; align-items: center; justify-content: center;\n}\n.play-btn::after { border: none; }\n.play-btn.stop { color: #a8423a; background: #f8e7e4; border-color: rgba(168, 66, 58, 0.16); }\n.play-btn[disabled] { opacity: .5; }\n.player-row { display: flex; align-items: center; gap: calc(var(--rpx) * 14); margin-top: calc(var(--rpx) * 14); }\n.player-progress { flex: 1; height: calc(var(--rpx) * 8); border-radius: calc(var(--rpx) * 4); background: #edf0ea; overflow: hidden; }\n.player-bar { height: 100%; border-radius: calc(var(--rpx) * 4); background: linear-gradient(90deg, #357a63, #a8732f); transition: width .2s linear; }\n.player-time { flex: none; font-size: calc(var(--rpx) * 19); color: #85928a; font-family: \"SF Mono\", Menlo, monospace; }\n\n.music-loading { margin-top: calc(var(--rpx) * 18); display: flex; flex-direction: column; gap: calc(var(--rpx) * 12); }\n.skeleton-row { display: flex; align-items: center; gap: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 18); border-radius: calc(var(--rpx) * 22); background: #ffffff; }\n.skeleton-cover { width: calc(var(--rpx) * 96); height: calc(var(--rpx) * 96); border-radius: calc(var(--rpx) * 22); background: #eef1ec; }\n.skeleton-line { height: calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 10); background: #eef1ec; margin: calc(var(--rpx) * 10) 0; }\n.skeleton-line.w60 { width: 60%; }\n.skeleton-line.w40 { width: 40%; }\n\n.state-card { margin-top: calc(var(--rpx) * 20); padding: calc(var(--rpx) * 46) calc(var(--rpx) * 28); text-align: center; }\n.state-card.small { padding: calc(var(--rpx) * 34) calc(var(--rpx) * 24); }\n.state-card .empty-mark { margin: 0 auto calc(var(--rpx) * 12); }\n.state-card .empty-title { font-size: calc(var(--rpx) * 29); font-weight: 650; color: #263e33; }\n.state-card .empty-sub { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 22); line-height: 1.6; color: #7c8981; }\n\n.music-foot { margin-top: calc(var(--rpx) * 26); padding: 0 calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 20); line-height: 1.65; color: #95a19a; }\n",
+render:function(__d){return __fl([__h("view",{class:"page music-page"},__fl([__h("view",{class:"music-hero"},__fl([__h("view",{class:"music-orbit"},__fl([]),null),__h("view",{class:"music-kicker"},__fl(["MUSIC · 云班长曲库"]),null),__h("view",{class:"music-title"},__fl(["音乐"]),null),__h("view",{class:"music-sub"},__fl(["歌曲与氛围音频，只读浏览；已同步曲目可直接让机器人播放。"]),null),__h("view",{class:"music-stats"},__fl([__h("view",{class:"m-stat"},__fl([__h("view",{class:"m-value"},__fl([(__s(__x[0](__d,{})))]),null),__h("view",{class:"m-label"},__fl(["歌曲"]),null)]),null),__h("view",{class:"m-stat"},__fl([__h("view",{class:"m-value"},__fl([(__s(__x[1](__d,{})))]),null),__h("view",{class:"m-label"},__fl(["音频"]),null)]),null),__h("view",{class:"m-stat"},__fl([__h("view",{class:"m-value"},__fl([(__s(__x[2](__d,{})))]),null),__h("view",{class:"m-label"},__fl(["机器人可播"]),null)]),null)]),null)]),null),__fl([((__x[3](__d,{})) ? __h("view",{class:"playback-card muted-card"},__fl([__h("view",{class:"playback-loading"},__fl(["正在读取机器人播放状态…"]),null)]),null) : ((__x[4](__d,{})) ? __h("view",{class:"playback-card"},__fl([__h("view",{class:"playback-head"},__fl([__h("view",{class:"playback-label"},__fl(["机器人正在播放"]),null),__h("view",{class:"playback-tags"},__fl([__fl([((__x[6](__d,{})) ? __h("view",{class:"duck-pill"},__fl(["已降低音量"]),null) : null)])]),null)]),null),__h("view",{class:"playback-title"},__fl([(__s(__x[7](__d,{})))]),null),__h("view",{class:"robot-progress"},__fl([__h("view",{class:"robot-bar",style:"width: " + __s(__x[8](__d,{})) + "%"},__fl([]),null)]),null),__h("view",{class:"playback-foot"},__fl([__h("view",{class:"playback-time"},__fl([(__s(__x[9](__d,{})) + " / " + __s(__x[10](__d,{})))]),null),__h("button",{class:"stop-music-btn",loading:__x[11](__d,{}),"onTap":"confirmStopPlayback"},__fl(["停止"]),null)]),null),__fl([((__x[12](__d,{})) ? __h("view",{class:"playback-error"},__fl([(__s(__x[12](__d,{})))]),null) : null)])]),null) : ((__x[5](__d,{})) ? __h("view",{class:"playback-card error-card"},__fl([__h("view",{class:"playback-error"},__fl([(__s(__x[5](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-12","onTap":"retryPlayback"},__fl(["重试"]),null)]),null) : __h("view",{class:"playback-card empty-playback"},__fl([__h("view",{class:"empty-playback-mark"},__fl(["♪"]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"empty-playback-title"},__fl(["当前未播放音乐"]),null),__h("view",{class:"empty-playback-sub"},__fl(["在机器人旁点歌或让云班长播放"]),null)]),null)]),null))))]),__fl([((__x[13](__d,{})) ? __h("view",{class:"playback-card error-card"},__fl([__h("view",{class:"playback-error"},__fl([(__s(__x[5](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-12","onTap":"retryPlayback"},__fl(["重试"]),null)]),null) : null)]),__fl([((__x[14](__d,{})) ? __h("view",{class:"playback-card robot-sent-card"},__fl([__h("view",{class:"playback-head"},__fl([__h("view",{class:"playback-label"},__fl(["已发送到机器人播放"]),null),__h("view",{class:"duck-pill"},__fl(["本地状态"]),null)]),null),__h("view",{class:"playback-title"},__fl([(__s(__x[15](__d,{})))]),null),__h("view",{class:"robot-sent-hint"},__fl(["实时进度以后台音乐状态接口开放为准"]),null),__h("view",{class:"playback-foot"},__fl([__h("view",{class:"playback-time"},__fl(["机器人音乐"]),null),__h("button",{class:"stop-music-btn",loading:__x[16](__d,{}),"onTap":"stopRobotPlayback"},__fl(["停止"]),null)]),null)]),null) : null)]),__h("view",{class:"music-search"},__fl([__h("view",{class:"search-mark"},__fl(["⌕"]),null),__h("input",{class:"search-input",value:__x[17](__d,{}),placeholder:"搜索歌名、歌手或音频名称","onInput":"onSearch"},__fl([]),null)]),null),__h("view",{class:"music-tabs"},__fl([__h("view",{class:"music-tab " + __s(__x[18](__d,{})),"data-tab":"music","onTap":"switchTab"},__fl([__h("text",{},__fl(["歌曲"]),null),__h("text",{class:"tab-count"},__fl([(__s(__x[0](__d,{})))]),null)]),null),__h("view",{class:"music-tab " + __s(__x[19](__d,{})),"data-tab":"audio","onTap":"switchTab"},__fl([__h("text",{},__fl(["音频"]),null),__h("text",{class:"tab-count"},__fl([(__s(__x[1](__d,{})))]),null)]),null)]),null),__fl([((__x[20](__d,{})) ? __h("view",{class:"music-loading"},__fl([__each(__x[52](__d,{}),function(item,index,__s3){return __h("view",{class:"skeleton-row"},__fl([__h("view",{class:"skeleton-cover"},__fl([]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"skeleton-line w60"},__fl([]),null),__h("view",{class:"skeleton-line w40"},__fl([]),null)]),null)]),String(item));},function(item,index,__s3){return String(item);},{},"item","index")]),null) : ((__x[21](__d,{})) ? __h("view",{class:"card state-card"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["音乐库暂时不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[21](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-20","onTap":"retry"},__fl(["重新加载"]),null)]),null) : __fl([__fl([((__x[22](__d,{})) ? __h("view",{class:"sync-note"},__fl([(__s(__x[22](__d,{})))]),null) : null)]),__fl([((__x[23](__d,{})) ? __h("view",{class:"sync-note preview-error"},__fl([("\n      " + __s(__x[23](__d,{}))),__fl([((__x[24](__d,{})) ? __h("text",{class:"preview-retry","onTap":"retryPreview"},__fl(["重试"]),null) : null)])]),null) : null)]),__fl([((__x[25](__d,{})) ? __h("scroll-view",{scrollX:true,class:"chip-scroll"},__fl([__h("view",{class:"chip " + __s(__x[26](__d,{})),"data-category":"","onTap":"pickCategory"},__fl(["全部"]),null),__each(__x[27](__d,{}),function(item,index,__s1){return __h("view",{class:"chip " + __s(__x[28](__d,__s1)),"data-category":__x[29](__d,__s1),"onTap":"pickCategory"},__fl([(__s(__x[29](__d,__s1)))]),String(item));},function(item,index,__s1){return String(item);},{},"item","index")]),null) : null)]),__fl([((__x[30](__d,{})) ? __h("view",{class:"music-list"},__fl([__each(__x[33](__d,{}),function(item,index,__s2){return __h("view",{class:"track-card " + __s(__x[34](__d,__s2))},__fl([__h("view",{class:"track-main"},__fl([__h("view",{class:"cover tone-" + __s(__x[35](__d,__s2))},__fl([__h("image",{class:"cover-icon",src:"assets/icons/music-4-white.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"track-title"},__fl([(__s(__x[36](__d,__s2)))]),null),__h("view",{class:"track-artist"},__fl([(__s(__x[37](__d,__s2)) + __s(__x[38](__d,__s2)))]),null),__h("view",{class:"track-tags"},__fl([__h("text",{class:"track-tag"},__fl([(__s(__x[39](__d,__s2)))]),null),__fl([((__x[40](__d,__s2)) ? __h("text",{class:"track-tag soft"},__fl([(__s(__x[40](__d,__s2)))]),null) : null)]),__fl([((__x[41](__d,__s2)) ? __h("text",{class:"track-tag soft"},__fl([(__s(__x[41](__d,__s2)) + " BPM")]),null) : null)]),__fl([((__x[42](__d,__s2)) ? __h("text",{class:"track-tag soft"},__fl([(__s(__x[42](__d,__s2)))]),null) : null)]),__fl([((__x[43](__d,__s2)) ? __h("text",{class:"track-tag " + __s(__x[44](__d,__s2))},__fl([(__s(__x[45](__d,__s2)))]),null) : null)])]),null),__fl([((__x[46](__d,__s2)) ? __h("view",{class:"preview-link","data-item":__x[29](__d,__s2),"onTap":"togglePreview"},__fl([("\n              " + __s(__x[47](__d,__s2)) + "\n            ")]),null) : null)])]),null),__h("button",{class:"play-btn " + __s(__x[48](__d,__s2)),"data-item":__x[29](__d,__s2),disabled:__x[49](__d,__s2),loading:__x[50](__d,__s2),"onTap":"playOnRobot"},__fl([__fl([((__x[49](__d,__s2)) ? __h("text",{},__fl(["未同步"]),null) : ((__x[51](__d,__s2)) ? __h("text",{},__fl(["停止"]),null) : __h("text",{},__fl(["机器人播放"]),null)))])]),null)]),null)]),String(item["id"]));},function(item,index,__s2){return String(item["id"]);},{},"item","index")]),null) : __h("view",{class:"card state-card small"},__fl([__h("view",{class:"empty-mark"},__fl(["♪"]),null),__h("view",{class:"empty-title"},__fl([(__s(__x[31](__d,{})))]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[32](__d,{})))]),null)]),null))])])))]),__h("view",{class:"music-foot"},__fl(["只读曲库：不提供上传、编辑或删除；“机器人可播”按 Companion 音乐目录实时比对。手机试听使用后台 5 分钟签名流，不可用时可直接让机器人播放。"]),null)]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.songs);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.audio);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.syncedText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playbackLoading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playbackError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback.ducked);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback.percent);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback.positionText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback.durationText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stopping);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stopError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (playback && playbackError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayingTitle && !playback);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayingTitle);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotStopLoading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (q);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tab === 'music' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tab === 'audio' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (syncNote);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (previewError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (previewCanRetry);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (categories.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeCategory === '' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (categories);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeCategory === item ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (visible.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (q || activeCategory ? '没有匹配的音乐' : '暂无音乐');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (q || activeCategory ? '换个关键词或分类试试。' : '后台发布歌曲或音频后会显示在这里。');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (visible);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayingFile === item.robotName ? 'playing' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.tone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.artist);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.album ? ' · ' + item.album : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.category);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.language);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.bpm);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.duration);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (syncKnown);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.synced ? 'sync-ok' : 'sync-off');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.synced ? '机器人可播' : '未同步');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.streamUrl);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (previewLoading === item.id ? '加载中…' : (previewId === item.id ? '停止手机试听' : '手机试听'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayingFile === item.robotName ? 'stop' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!item.synced);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayLoading === item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (robotPlayingFile === item.robotName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return ([1,2,3]);}}}catch(err){return '';}}]
+});
+__page("pages/jobs/index",{
+cfg:{"navigationBarTitleText":"岗位中心","enablePullDownRefresh":true,"backgroundTextStyle":"dark"},
+css:".jobs-hero { padding-bottom: calc(var(--rpx) * 34); }\n.jobs-hero-mark {\n  width: calc(var(--rpx) * 96);\n  height: calc(var(--rpx) * 96);\n  border-radius: calc(var(--rpx) * 28);\n  flex: none;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  background: rgba(255, 255, 255, 0.12);\n  border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.18);\n}\n\n.quick-card { padding: calc(var(--rpx) * 24) calc(var(--rpx) * 22); }\n.quick-line { display: flex; align-items: center; gap: calc(var(--rpx) * 12); }\n.quick-title { font-size: calc(var(--rpx) * 26); font-weight: 650; color: #24483c; }\n.quick-sub { font-size: calc(var(--rpx) * 21); color: #6b7a73; margin-top: calc(var(--rpx) * 8); }\n\n.demo-banner {\n  display: flex;\n  align-items: flex-start;\n  gap: calc(var(--rpx) * 12);\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20);\n  border-radius: calc(var(--rpx) * 18);\n  font-size: calc(var(--rpx) * 22);\n  line-height: 1.55;\n  color: #7b5a26;\n  background: #f6eddd;\n  border: calc(var(--rpx) * 1) solid rgba(168, 115, 47, 0.16);\n}\n.demo-tag {\n  flex: none;\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12);\n  border-radius: calc(var(--rpx) * 12);\n  font-size: calc(var(--rpx) * 19);\n  font-weight: 650;\n  color: #ffffff;\n  background: #a8732f;\n}\n\n.picker-inline {\n  display: inline-flex;\n  align-items: center;\n  gap: calc(var(--rpx) * 4);\n  max-width: calc(var(--rpx) * 300);\n  font-size: calc(var(--rpx) * 24);\n  color: #2f6b57;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n\n.job-card { transition: transform 0.15s ease; }\n.job-card:active { transform: scale(0.995); }\n.job-name { font-size: calc(var(--rpx) * 30); font-weight: 700; color: #12241f; }\n.job-desc {\n  margin-top: calc(var(--rpx) * 10);\n  font-size: calc(var(--rpx) * 23);\n  line-height: 1.6;\n  color: #5f6f66;\n}\n.job-meta { margin-top: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 21); color: #98a39d; letter-spacing: calc(var(--rpx) * .5); }\n.job-go {\n  flex: none;\n  margin-left: calc(var(--rpx) * 20);\n  display: flex;\n  align-items: center;\n  gap: calc(var(--rpx) * 2);\n  font-size: calc(var(--rpx) * 24);\n  font-weight: 650;\n  color: #2f6b57;\n}\n\n.small-empty { padding: calc(var(--rpx) * 32) calc(var(--rpx) * 16); }\n",
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"guard-overlay"},__fl([__h("view",{class:"guard-card"},__fl([__h("view",{class:"guard-mark"},__fl(["!"]),null),__h("view",{class:"guard-title"},__fl(["仅服务站顾问可用"]),null),__h("view",{class:"guard-sub"},__fl(["当前账号无权访问此页面"]),null),__h("view",{class:"guard-note"},__fl(["您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。"]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"goHome"},__fl(["返回首页"]),null)]),null)]),null) : null)]),__fl([((__x[1](__d,{})) ? __fl([__h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["岗"]),null),__h("view",{class:"empty-title"},__fl(["正在读取岗位…"]),null)]),null)]),null)]) : ((__x[2](__d,{})) ? __fl([__h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["岗位服务暂不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[2](__d,{})))]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"retry"},__fl(["重新加载"]),null)]),null)]) : __fl([__h("view",{class:"hero jobs-hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"hero-sub"},__fl(["让机器人上岗办事"]),null),__h("view",{class:"hero-title mt-8"},__fl(["岗位中心"]),null),__h("view",{class:"hero-meta mt-8"},__fl(["看 → 想 → 做 → 检查 → 记录"]),null)]),null),__h("view",{class:"jobs-hero-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/clipboard-list-white.png"},__fl([]),null)]),null)]),null)]),null),__fl([((__x[3](__d,{})) ? __h("view",{class:"demo-banner mt-16"},__fl([__h("view",{class:"demo-tag"},__fl(["演示数据"]),null),__h("view",{class:"flex1"},__fl([("后台岗位接口尚未就绪" + __s(__x[4](__d,{})) + "；本页为本地演示，不代表真实执行。")]),null)]),null) : null)]),__h("view",{class:"grid-3 mt-20"},__fl([__h("view",{class:"card quick-card","onTap":"goApprovals"},__fl([__h("view",{class:"quick-line"},__fl([__h("image",{class:"ico-md",src:"assets/icons/shield-check-jade.png"},__fl([]),null),__h("view",{class:"quick-title"},__fl(["审批中心"]),null)]),null),__h("view",{class:"quick-sub"},__fl([(__s(__x[5](__d,{})))]),null)]),null),__h("view",{class:"card quick-card","onTap":"goReports"},__fl([__h("view",{class:"quick-line"},__fl([__h("image",{class:"ico-md",src:"assets/icons/history-jade.png"},__fl([]),null),__h("view",{class:"quick-title"},__fl(["执行记录"]),null)]),null),__h("view",{class:"quick-sub"},__fl(["会话、步骤与证据"]),null)]),null),__h("view",{class:"card quick-card","onTap":"goSchedule"},__fl([__h("view",{class:"quick-line"},__fl([__h("image",{class:"ico-md",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null),__h("view",{class:"quick-title"},__fl(["排班"]),null)]),null),__h("view",{class:"quick-sub"},__fl(["配置与开关"]),null)]),null)]),null),__fl([((__x[6](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["进行中的岗位"]),null),__h("view",{class:"section-more","onTap":"goReports"},__fl(["全部记录"]),null)]),null),__h("view",{class:"card"},__fl([__each(__x[7](__d,{}),function(item,index,__s1){return __h("view",{class:"list-item","data-id":__x[8](__d,__s1),"onTap":"openSession"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/activity-ink.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[9](__d,__s1)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[10](__d,__s1)) + " · " + __s(__x[11](__d,__s1)))]),null)]),null),__h("view",{class:"tag " + __s(__x[12](__d,__s1))},__fl([(__s(__x[11](__d,__s1)))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["可启动岗位"]),null)]),null),__h("view",{class:"card card-tight"},__fl([__h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/cpu-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["执行设备"]),null),__h("view",{class:"list-sub"},__fl(["岗位将在所选设备上执行"]),null)]),null),__fl([((__x[13](__d,{})) ? __h("picker",{mode:"selector",range:__x[14](__d,{}),value:__x[15](__d,{}),"onChange":"pickDevice"},__fl([__h("view",{class:"picker-inline"},__fl([(__s(__x[16](__d,{})) + " "),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null) : __h("view",{class:"tiny muted"},__fl(["未绑定设备"]),null))])]),null)]),null),__each(__x[17](__d,{}),function(item,index,__s2){return __h("view",{class:"card job-card mt-16","data-code":__x[18](__d,__s2),"onTap":"openJob"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8"},__fl([__h("view",{class:"job-name"},__fl([(__s(__x[19](__d,__s2)))]),null),__h("view",{class:"tag tag-jade"},__fl([(__s(__x[20](__d,__s2)))]),null)]),null),__h("view",{class:"job-desc"},__fl([(__s(__x[21](__d,__s2)))]),null),__h("view",{class:"job-meta"},__fl([("v" + __s(__x[22](__d,__s2)) + " · " + __s(__x[23](__d,__s2)))]),null)]),null),__h("view",{class:"job-go"},__fl(["启动",__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]),String(item["code"]));},function(item,index,__s2){return String(item["code"]);},{},"item","index"),__fl([((__x[24](__d,{})) ? __h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["暂无已发布岗位"]),null),__h("view",{class:"empty-sub"},__fl(["请先在后台发布岗位"]),null)]),null)]),null) : null)])]),null),__fl([((__x[25](__d,{})) ? __h("view",{class:"banner mt-24"},__fl(["还没有绑定设备，绑定后即可启动岗位。"]),null) : null)]),__h("view",{class:"footer-note"},__fl(["P0 · 前台接待员 · 机器人物理验收 NOT-RUN"]),null)])))])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (forbidden);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (demo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (demoReason ? '（' + demoReason + '）' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (pendingCount ? pendingCount + ' 条待审批' : '暂无待审批');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeSessions.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeSessions);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.jobName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.goal || '岗位执行中');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.tone ? 'tag-' + item.tone : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceNames);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceIndex);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceNames[deviceIndex] || '请选择');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (jobs);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.code);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.roleText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.description || '按岗位流程自主执行，关键动作可审批。');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.version);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.paramSchema.length ? item.paramSchema.length + ' 项启动参数' : '无需启动参数');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!jobs.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!devices.length);}}}catch(err){return '';}}]
+});
+__page("pages/jobs/detail/index",{
+cfg:{"navigationBarTitleText":"启动岗位"},
+css:".demo-banner {\n  display: flex;\n  align-items: flex-start;\n  gap: calc(var(--rpx) * 12);\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20);\n  border-radius: calc(var(--rpx) * 18);\n  font-size: calc(var(--rpx) * 22);\n  line-height: 1.55;\n  color: #7b5a26;\n  background: #f6eddd;\n  border: calc(var(--rpx) * 1) solid rgba(168, 115, 47, 0.16);\n}\n.demo-tag {\n  flex: none;\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12);\n  border-radius: calc(var(--rpx) * 12);\n  font-size: calc(var(--rpx) * 19);\n  font-weight: 650;\n  color: #ffffff;\n  background: #a8732f;\n}\n\n.picker-inline {\n  display: inline-flex;\n  align-items: center;\n  gap: calc(var(--rpx) * 4);\n  font-size: calc(var(--rpx) * 24);\n  color: #2f6b57;\n}\n\n.field-label { font-size: calc(var(--rpx) * 24); color: #5f6f66; margin: calc(var(--rpx) * 26) 0 calc(var(--rpx) * 10); }\n.field-label:first-child { margin-top: 0; }\n.req { color: #a8423a; }\n.field-hint { font-size: calc(var(--rpx) * 21); color: #98a39d; margin: calc(var(--rpx) * -4) 0 calc(var(--rpx) * 10); line-height: 1.5; }\n\n.switch-row {\n  display: flex;\n  align-items: center;\n  padding: calc(var(--rpx) * 18) 0;\n}\n.switch-label { font-size: calc(var(--rpx) * 25); color: #33463d; }\n\n.confirm-card { background: linear-gradient(180deg, #ffffff, #fbfaf4); }\n.confirm-line { margin-top: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 25); line-height: 1.6; color: #24483c; font-weight: 600; }\n.small-empty { padding: calc(var(--rpx) * 28) calc(var(--rpx) * 12); }\n",
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"guard-overlay"},__fl([__h("view",{class:"guard-card"},__fl([__h("view",{class:"guard-mark"},__fl(["!"]),null),__h("view",{class:"guard-title"},__fl(["仅服务站顾问可用"]),null),__h("view",{class:"guard-sub"},__fl(["当前账号无权访问此页面"]),null),__h("view",{class:"guard-note"},__fl(["您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。"]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"goHome"},__fl(["返回首页"]),null)]),null)]),null) : null)]),__fl([((__x[1](__d,{})) ? __fl([__h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["岗"]),null),__h("view",{class:"empty-title"},__fl(["正在读取岗位…"]),null)]),null)]),null)]) : ((__x[2](__d,{})) ? __fl([__h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["无法启动"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[2](__d,{})))]),null)]),null)]),null)]) : __fl([__h("view",{class:"hero"},__fl([__h("view",{class:"row gap-8"},__fl([__h("text",{class:"hero-meta"},__fl([(__s(__x[3](__d,{})))]),null),__h("text",{class:"tag tag-muted"},__fl([("v" + __s(__x[4](__d,{})))]),null)]),null),__h("view",{class:"hero-title mt-8"},__fl([(__s(__x[5](__d,{})))]),null),__h("view",{class:"hero-sub mt-8"},__fl([(__s(__x[6](__d,{})))]),null)]),null),__fl([((__x[7](__d,{})) ? __h("view",{class:"demo-banner mt-16"},__fl([__h("view",{class:"demo-tag"},__fl(["演示数据"]),null),__h("view",{class:"flex1"},__fl(["岗位接口尚未就绪，本次启动只会在本机生成演示会话，不会驱动机器人。"]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["执行设备"]),null)]),null),__h("view",{class:"card card-tight"},__fl([__h("view",{class:"list-item"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/cpu-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[8](__d,{})))]),null),__h("view",{class:"list-sub"},__fl(["启动后可在工作台查看进度与画面"]),null)]),null),__fl([((__x[9](__d,{})) ? __h("picker",{mode:"selector",range:__x[10](__d,{}),value:__x[11](__d,{}),"onChange":"pickDevice"},__fl([__h("view",{class:"picker-inline"},__fl(["切换 ",__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null) : null)])]),null)]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["启动参数"]),null)]),null),__h("view",{class:"card"},__fl([__fl([((__x[12](__d,{})) ? __h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["无需额外参数"]),null),__h("view",{class:"empty-sub"},__fl(["使用岗位默认配置启动"]),null)]),null) : null)]),__each(__x[13](__d,{}),function(item,index,__s1){return __fl([__h("view",{class:"field-label"},__fl([(__s(__x[14](__d,__s1))),__fl([((__x[15](__d,__s1)) ? __h("text",{class:"req"},__fl([" *"]),null) : null)])]),null),__fl([((__x[16](__d,__s1)) ? __h("view",{class:"field-hint"},__fl([(__s(__x[16](__d,__s1)))]),null) : null)]),__fl([((__x[17](__d,__s1)) ? __h("input",{class:"input","data-name":__x[24](__d,__s1),value:__x[23](__d,__s1),placeholder:__x[27](__d,__s1),"onInput":"onInput"},__fl([]),null) : ((__x[18](__d,__s1)) ? __h("input",{class:"input",type:"digit","data-name":__x[24](__d,__s1),value:__x[23](__d,__s1),placeholder:__x[28](__d,__s1),"onInput":"onInput"},__fl([]),null) : ((__x[19](__d,__s1)) ? __h("textarea",{class:"textarea","data-name":__x[24](__d,__s1),value:__x[23](__d,__s1),placeholder:__x[27](__d,__s1),"onInput":"onInput"},__fl([]),null) : ((__x[20](__d,__s1)) ? __h("picker",{mode:"selector",range:__x[25](__d,__s1),"data-name":__x[24](__d,__s1),"onChange":"onPick"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[26](__d,__s1)))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null) : ((__x[21](__d,__s1)) ? __h("view",{class:"switch-row"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"switch-label"},__fl([(__s(__x[22](__d,__s1)))]),null)]),null),__h("switch",{checked:__x[23](__d,__s1),color:"#2f6b57","data-name":__x[24](__d,__s1),"onChange":"onSwitch"},__fl([]),null)]),null) : null)))))])]);},function(item,index,__s1){return String(item["name"]);},{},"item","index")]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"card confirm-card"},__fl([__h("view",{class:"card-title"},__fl(["启动确认"]),null),__h("view",{class:"confirm-line"},__fl([(__s(__x[29](__d,{})))]),null),__h("view",{class:"tiny muted mt-8"},__fl(["启动后机器人将按岗位流程自主执行；高风险动作会先发起审批。"]),null),__h("button",{class:"btn btn-primary btn-block mt-20",loading:__x[30](__d,{}),disabled:__x[31](__d,{}),"onTap":"start"},__fl([(__s(__x[32](__d,{})))]),null),__fl([((__x[33](__d,{})) ? __h("view",{class:"banner danger mt-16"},__fl([("启动失败：" + __s(__x[33](__d,{})))]),null) : null)]),__fl([((__x[34](__d,{})) ? __h("view",{class:"tiny danger-text mt-12"},__fl(["还没有绑定设备，无法启动。"]),null) : null)])]),null)]),null),__h("view",{class:"footer-note"},__fl(["物理执行需机器人在场；不在场时结果标 NOT-RUN"]),null)])))])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (forbidden);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (job.roleText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (job.version);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (job.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (job.description || '按岗位流程自主执行，关键动作可审批。');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (demo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceNames[deviceIndex] || '未绑定设备');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceNames);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceIndex);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!fields.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (fields);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.label);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.required);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.description);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.type === 'text');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.type === 'number');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.type === 'textarea');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.type === 'select');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.type === 'boolean');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (values[item.name] ? '已开启' : '未开启');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (values[item.name]);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.options);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (values[item.name] || '请选择');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.placeholder || '请输入' + item.label);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.placeholder || '请输入数字');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (confirmText || '请选择设备');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (starting);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (starting || !devices.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (starting ? '正在创建会话…' : '启动岗位');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (startError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!devices.length);}}}catch(err){return '';}}]
+});
+__page("pages/jobs/session/index",{
+cfg:{"navigationBarTitleText":"岗位工作台"},
+css:".session-hero { padding-bottom: calc(var(--rpx) * 30); }\n.progress-track {\n  height: calc(var(--rpx) * 12);\n  border-radius: calc(var(--rpx) * 6);\n  background: rgba(255, 255, 255, 0.16);\n  overflow: hidden;\n}\n.progress-fill {\n  height: 100%;\n  border-radius: calc(var(--rpx) * 6);\n  background: linear-gradient(90deg, #d9b071, #f0d9ae);\n  transition: width 0.4s ease;\n}\n.progress-sub { font-size: calc(var(--rpx) * 21); color: #b7c9c0; }\n\n.demo-banner {\n  display: flex;\n  align-items: flex-start;\n  gap: calc(var(--rpx) * 12);\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20);\n  border-radius: calc(var(--rpx) * 18);\n  font-size: calc(var(--rpx) * 22);\n  line-height: 1.55;\n  color: #7b5a26;\n  background: #f6eddd;\n  border: calc(var(--rpx) * 1) solid rgba(168, 115, 47, 0.16);\n}\n.demo-tag {\n  flex: none;\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12);\n  border-radius: calc(var(--rpx) * 12);\n  font-size: calc(var(--rpx) * 19);\n  font-weight: 650;\n  color: #ffffff;\n  background: #a8732f;\n}\n\n.approval-card {\n  padding: calc(var(--rpx) * 24);\n  border-radius: calc(var(--rpx) * 22);\n  background: #fdf6ec;\n  border: calc(var(--rpx) * 1) solid rgba(168, 66, 58, 0.26);\n  box-shadow: 0 calc(var(--rpx) * 12) calc(var(--rpx) * 30) rgba(168, 66, 58, 0.08);\n}\n.approval-title { font-size: calc(var(--rpx) * 28); font-weight: 700; color: #8d332c; }\n.approval-detail { margin-top: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 23); line-height: 1.6; color: #6f5a3f; }\n\n.emergency-btn { grid-column: span 2; }\n\n.frame-card { padding: calc(var(--rpx) * 20); }\n.frame-img {\n  width: 100%;\n  height: calc(var(--rpx) * 380);\n  border-radius: calc(var(--rpx) * 18);\n  background: #12241f;\n}\n.frame-empty {\n  padding: calc(var(--rpx) * 46) calc(var(--rpx) * 20);\n  text-align: center;\n  border-radius: calc(var(--rpx) * 18);\n  background: #f7f5ee;\n}\n.frame-empty .empty-title { font-size: calc(var(--rpx) * 26); }\n.frame-empty .empty-sub { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 22); color: #6b7a73; }\n\n.step-row {\n  display: flex;\n  align-items: flex-start;\n  gap: calc(var(--rpx) * 16);\n  padding: calc(var(--rpx) * 20) 0;\n  border-bottom: calc(var(--rpx) * 1) solid #edf0ea;\n}\n.step-row:last-child { border-bottom: none; }\n.step-dot {\n  flex: none;\n  width: calc(var(--rpx) * 44);\n  height: calc(var(--rpx) * 44);\n  margin-top: calc(var(--rpx) * 2);\n  border-radius: 50%;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  font-size: calc(var(--rpx) * 22);\n  background: #eef2ee;\n  color: #8d9a92;\n}\n.dot-done { background: #e3efe9; color: #2f6b57; }\n.dot-running { background: #f5ead8; color: #a8732f; box-shadow: 0 0 0 calc(var(--rpx) * 6) rgba(217, 176, 113, 0.18); }\n.dot-failed { background: #f8e7e4; color: #a8423a; }\n.step-title { font-size: calc(var(--rpx) * 26); font-weight: 600; color: #33463d; }\n.step-active { color: #8a5f27; }\n.step-sub { margin-top: calc(var(--rpx) * 2); font-size: calc(var(--rpx) * 21); color: #98a39d; }\n.step-status { flex: none; font-size: calc(var(--rpx) * 21); color: #8d9a92; margin-top: calc(var(--rpx) * 4); }\n\n.tool-row {\n  display: flex;\n  align-items: flex-start;\n  gap: calc(var(--rpx) * 16);\n  padding: calc(var(--rpx) * 18) 0;\n  border-bottom: calc(var(--rpx) * 1) solid #edf0ea;\n}\n.tool-row:last-child { border-bottom: none; }\n.tool-name {\n  flex: none;\n  min-width: calc(var(--rpx) * 150);\n  font-size: calc(var(--rpx) * 23);\n  color: #24483c;\n  padding: calc(var(--rpx) * 4) calc(var(--rpx) * 12);\n  border-radius: calc(var(--rpx) * 10);\n  background: #eef4f0;\n}\n.tool-args { font-size: calc(var(--rpx) * 22); color: #5f6f66; word-break: break-all; }\n.tool-meta { margin-top: calc(var(--rpx) * 2); font-size: calc(var(--rpx) * 20); color: #98a39d; }\n\n.artifact-grid { display: flex; flex-direction: column; gap: calc(var(--rpx) * 16); }\n.artifact-img { width: 100%; height: calc(var(--rpx) * 300); border-radius: calc(var(--rpx) * 16); background: #12241f; }\n.artifact-row {\n  display: flex;\n  align-items: center;\n  gap: calc(var(--rpx) * 14);\n  padding: calc(var(--rpx) * 16) calc(var(--rpx) * 18);\n  border-radius: calc(var(--rpx) * 16);\n  background: #f7f5ee;\n}\n.artifact-name { font-size: calc(var(--rpx) * 24); color: #33463d; font-weight: 600; }\n.artifact-sub { margin-top: calc(var(--rpx) * 2); font-size: calc(var(--rpx) * 20); color: #98a39d; }\n\n.event-row {\n  display: flex;\n  align-items: flex-start;\n  gap: calc(var(--rpx) * 14);\n  padding: calc(var(--rpx) * 14) 0;\n  border-bottom: calc(var(--rpx) * 1) solid #edf0ea;\n}\n.event-row:last-child { border-bottom: none; }\n.event-type {\n  flex: none;\n  min-width: calc(var(--rpx) * 76);\n  text-align: center;\n  font-size: calc(var(--rpx) * 19);\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 8);\n  border-radius: calc(var(--rpx) * 8);\n  background: #eef2ee;\n  color: #5f6f66;\n}\n.type-status { background: #e3efe9; color: #2f6b57; }\n.type-approval { background: #f8e7e4; color: #a8423a; }\n.type-error { background: #f8e7e4; color: #a8423a; }\n.type-tool { background: #f5ead8; color: #8a5f27; }\n.event-text { font-size: calc(var(--rpx) * 22); color: #4d5d55; line-height: 1.5; }\n.event-time { font-size: calc(var(--rpx) * 19); color: #b0bab4; }\n\n.busy-note {\n  position: fixed;\n  left: 50%;\n  bottom: calc(var(--rpx) * 120);\n  transform: translateX(-50%);\n  padding: calc(var(--rpx) * 16) calc(var(--rpx) * 28);\n  border-radius: calc(var(--rpx) * 16);\n  background: rgba(18, 36, 31, 0.88);\n  color: #f4f0e6;\n  font-size: calc(var(--rpx) * 23);\n  z-index: 20;\n}\n\n.small-empty { padding: calc(var(--rpx) * 28) calc(var(--rpx) * 12); }\n\n.dot-retrying { background: #f5ead8; color: #a8732f; }\n\n.artifact-item { padding: calc(var(--rpx) * 6) 0 calc(var(--rpx) * 22); border-bottom: calc(var(--rpx) * 1) solid #edf0ea; }\n.artifact-item:last-child { border-bottom: none; padding-bottom: calc(var(--rpx) * 4); }\n.artifact-img-wrap { border-radius: calc(var(--rpx) * 18); overflow: hidden; background: #12241f; }\n.artifact-img-state {\n  min-height: calc(var(--rpx) * 220); display: flex; flex-direction: column; align-items: center; justify-content: center;\n  padding: calc(var(--rpx) * 28); text-align: center; background: #f7f5ee; border-radius: calc(var(--rpx) * 18);\n}\n.artifact-img-state .artifact-name { font-size: calc(var(--rpx) * 25); color: #33463d; margin-bottom: calc(var(--rpx) * 8); }\n.artifact-img-state .artifact-sub { font-size: calc(var(--rpx) * 22); color: #6b7a73; line-height: 1.5; }\n.artifact-meta-line { margin-top: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 20); color: #98a39d; }\n.artifact-question { margin-top: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 23); color: #6b7a73; line-height: 1.55; }\n.artifact-transcript {\n  margin-top: calc(var(--rpx) * 12); padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20); border-radius: calc(var(--rpx) * 16);\n  background: #f7f5ee; color: #24483c; font-size: calc(var(--rpx) * 28); font-weight: 600; line-height: 1.6;\n  word-break: break-all;\n}\n.artifact-error { padding: calc(var(--rpx) * 26) calc(var(--rpx) * 8) calc(var(--rpx) * 12); text-align: center; }\n.artifact-error .empty-sub { color: #8d332c; }\n\n.export-meta { margin-top: calc(var(--rpx) * 18); font-size: calc(var(--rpx) * 21); color: #6b7a73; line-height: 1.5; word-break: break-all; }\n.export-preview {\n  margin-top: calc(var(--rpx) * 12); max-height: calc(var(--rpx) * 420); padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20); box-sizing: border-box;\n  border-radius: calc(var(--rpx) * 16); background: #12241f; color: #e6efe9;\n}\n.export-text { font-size: calc(var(--rpx) * 20); line-height: 1.55; white-space: pre-wrap; word-break: break-all; }\n.export-path { margin-top: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 20); color: #2f6b57; word-break: break-all; line-height: 1.5; }\n.export-close { margin-top: calc(var(--rpx) * 16); text-align: center; font-size: calc(var(--rpx) * 22); color: #6b7a73; padding: calc(var(--rpx) * 8) 0; }\n",
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"guard-overlay"},__fl([__h("view",{class:"guard-card"},__fl([__h("view",{class:"guard-mark"},__fl(["!"]),null),__h("view",{class:"guard-title"},__fl(["仅服务站顾问可用"]),null),__h("view",{class:"guard-sub"},__fl(["当前账号无权访问此页面"]),null),__h("view",{class:"guard-note"},__fl(["您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。"]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"goHome"},__fl(["返回首页"]),null)]),null)]),null) : null)]),__fl([((__x[1](__d,{})) ? __fl([__h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["岗"]),null),__h("view",{class:"empty-title"},__fl(["正在读取会话…"]),null)]),null)]),null)]) : ((__x[2](__d,{})) ? __fl([__h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["会话不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[2](__d,{})))]),null)]),null)]),null)]) : __fl([__h("view",{class:"hero session-hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8"},__fl([__h("text",{class:"tag " + __s(__x[3](__d,{}))},__fl([(__s(__x[4](__d,{})))]),null),__h("text",{class:"hero-meta"},__fl([(__s(__x[5](__d,{})))]),null)]),null),__h("view",{class:"hero-title mt-8"},__fl([(__s(__x[6](__d,{})))]),null),__h("view",{class:"hero-sub mt-8"},__fl([(__s(__x[7](__d,{})))]),null),__h("view",{class:"hero-meta mt-8"},__fl([(__s(__x[8](__d,{})) + " · 用时 " + __s(__x[9](__d,{})))]),null)]),null)]),null),__h("view",{class:"progress-track mt-20"},__fl([__h("view",{class:"progress-fill",style:"width: " + __s(__x[10](__d,{})) + "%"},__fl([]),null)]),null),__h("view",{class:"between mt-8"},__fl([__h("text",{class:"progress-sub"},__fl([("已完成 " + __s(__x[11](__d,{})) + " 步")]),null),__h("text",{class:"progress-sub"},__fl([(__s(__x[10](__d,{})) + "%")]),null)]),null)]),null),__fl([((__x[12](__d,{})) ? __h("view",{class:"demo-banner mt-16"},__fl([__h("view",{class:"demo-tag"},__fl(["演示数据"]),null),__h("view",{class:"flex1"},__fl(["会话来自本地演示脚本；暂停、审批、停止只在本机生效，不会驱动机器人。"]),null)]),null) : null)]),__fl([((__x[13](__d,{})) ? __h("view",{class:"banner danger mt-16"},__fl([__h("view",{class:"flex1"},__fl([("实时事件中断，正在重试：" + __s(__x[13](__d,{})))]),null)]),null) : null)]),__fl([((__x[14](__d,{})) ? __h("view",{class:"banner mt-16"},__fl([__h("view",{class:"flex1"},__fl(["会话已完成，以下为执行记录。"]),null)]),null) : ((__x[15](__d,{})) ? __h("view",{class:"banner danger mt-16"},__fl([__h("view",{class:"flex1"},__fl([("会话执行失败，以下为执行记录。" + __s(__x[18](__d,{})))]),null)]),null) : ((__x[16](__d,{})) ? __h("view",{class:"banner mt-16"},__fl([__h("view",{class:"flex1"},__fl(["会话已停止（急停/取消），以下为执行记录。"]),null)]),null) : ((__x[17](__d,{})) ? __h("view",{class:"banner mt-16"},__fl([__h("view",{class:"flex1"},__fl(["会话已暂停：可点击“恢复”继续执行；如已请求人工接管，请等待服务站处理。"]),null)]),null) : null))))]),__fl([((__x[19](__d,{})) ? __h("view",{class:"approval-card mt-16"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"approval-title"},__fl([(__s(__x[21](__d,{})))]),null),__fl([((__x[22](__d,{})) ? __h("view",{class:"tag tag-danger"},__fl([(__s(__x[22](__d,{})))]),null) : null)])]),null),__h("view",{class:"approval-detail"},__fl([(__s(__x[23](__d,{})))]),null),__h("view",{class:"row gap-12 mt-16"},__fl([__h("button",{class:"btn btn-ghost btn-sm flex1","data-decision":"rejected",disabled:__x[24](__d,{}),"onTap":"decide"},__fl(["拒绝"]),null),__h("button",{class:"btn btn-primary btn-sm flex1","data-decision":"approved",disabled:__x[24](__d,{}),"onTap":"decide"},__fl(["同意"]),null)]),null),__h("view",{class:"tiny muted mt-12"},__fl(["超时未处理将默认拒绝。"]),null)]),null) : ((__x[20](__d,{})) ? __h("view",{class:"banner mt-16"},__fl([__h("view",{class:"flex1"},__fl(["等待审批中。",__h("text",{class:"jade-text","onTap":"goApprovals"},__fl(["去审批中心查看 ›"]),null)]),null)]),null) : null))]),__fl([((__x[25](__d,{})) ? __h("view",{class:"section"},__fl([__h("view",{class:"grid-2"},__fl([__fl([((__x[26](__d,{})) ? __h("button",{class:"btn btn-ghost",disabled:__x[24](__d,{}),"onTap":"pause"},__fl(["暂停"]),null) : null)]),__fl([((__x[17](__d,{})) ? __h("button",{class:"btn btn-primary",disabled:__x[24](__d,{}),"onTap":"resume"},__fl(["恢复"]),null) : null)]),__h("button",{class:"btn btn-ghost",disabled:__x[24](__d,{}),"onTap":"takeover"},__fl(["人工接管"]),null),__h("button",{class:"btn btn-danger",disabled:__x[24](__d,{}),"onTap":"stop"},__fl(["停止岗位"]),null),__h("button",{class:"btn btn-danger btn-block emergency-btn",disabled:__x[24](__d,{}),"onTap":"emergency"},__fl(["急停（立即停止机器人）"]),null)]),null),__h("view",{class:"tiny muted mt-12 action-note"},__fl(["急停 = 立即停止机器人并结束会话；人工接管 = 暂停会话并通知服务站。"]),null)]),null) : null)]),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["现场画面"]),null),__h("view",{class:"section-more","onTap":"toggleFrame"},__fl([(__s(__x[27](__d,{})))]),null)]),null),__h("view",{class:"card frame-card"},__fl([__fl([((__x[28](__d,{})) ? __fl([__fl([((__x[29](__d,{})) ? __h("image",{class:"frame-img",src:__x[29](__d,{}),mode:"aspectFill","onTap":"refreshFrame"},__fl([]),null) : ((__x[30](__d,{})) ? __h("view",{class:"frame-empty"},__fl([__h("view",{class:"empty-title"},__fl(["画面暂不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[30](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-16","onTap":"refreshFrame"},__fl(["重试"]),null)]),null) : __h("view",{class:"frame-empty"},__fl([__h("view",{class:"empty-sub"},__fl(["正在读取画面…"]),null)]),null)))]),__h("view",{class:"tiny muted mt-8"},__fl([("每 2.5 秒刷新 · " + __s(__x[31](__d,{}))),__fl([((__x[32](__d,{})) ? __h("text",{},__fl([(" · 第 " + __s(__x[32](__d,{})) + " 次")]),null) : null)])]),null)]) : ((__x[12](__d,{})) ? __h("view",{class:"frame-empty"},__fl([__h("view",{class:"empty-title"},__fl(["演示会话无画面"]),null),__h("view",{class:"empty-sub"},__fl(["真实会话可在此看到机器人视角。"]),null)]),null) : __h("view",{class:"frame-empty"},__fl([__h("view",{class:"empty-title"},__fl(["画面默认关闭"]),null),__h("view",{class:"empty-sub"},__fl(["为保护隐私，需要时手动查看。"]),null),__h("button",{class:"btn btn-ghost btn-sm mt-16","onTap":"toggleFrame"},__fl(["查看画面"]),null)]),null)))])]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["步骤进度"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[11](__d,{})) + "/" + __s(__x[33](__d,{})))]),null)]),null),__h("view",{class:"card"},__fl([__fl([((__x[34](__d,{})) ? __h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-sub"},__fl(["等待规划步骤…"]),null)]),null) : null)]),__each(__x[35](__d,{}),function(item,index,__s1){return __h("view",{class:"step-row"},__fl([__h("view",{class:"step-dot dot-" + __s(__x[36](__d,__s1))},__fl([(__s(__x[37](__d,__s1)))]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"step-title " + __s(__x[38](__d,__s1))},__fl([(__s(__x[39](__d,__s1)))]),null),__h("view",{class:"step-sub"},__fl([(__s(__x[40](__d,__s1)) + __s(__x[41](__d,__s1)))]),null)]),null),__h("view",{class:"step-status"},__fl([(__s(__x[42](__d,__s1)))]),null)]),String(item["seq"]));},function(item,index,__s1){return String(item["seq"]);},{},"item","index")]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["工具轨迹"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[43](__d,{})) + " 次调用")]),null)]),null),__h("view",{class:"card"},__fl([__fl([((__x[44](__d,{})) ? __h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-sub"},__fl(["还没有工具调用"]),null)]),null) : null)]),__each(__x[45](__d,{}),function(item,index,__s2){return __h("view",{class:"tool-row"},__fl([__h("view",{class:"tool-name mono"},__fl([(__s(__x[46](__d,__s2)))]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"tool-args"},__fl([(__s(__x[47](__d,__s2)))]),null),__h("view",{class:"tool-meta"},__fl([(__s(__x[48](__d,__s2)) + __s(__x[49](__d,__s2)) + __s(__x[41](__d,__s2)))]),null)]),null),__fl([((__x[50](__d,__s2)) ? __h("view",{class:"tag tag-danger"},__fl([(__s(__x[50](__d,__s2)))]),null) : null)])]),String(item["key"]));},function(item,index,__s2){return String(item["key"]);},{},"item","index")]),null)]),null),__h("view",{id:"report-artifacts",class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["证据"]),null),__h("view",{class:"section-more"},__fl([(__s(__x[51](__d,{})))]),null)]),null),__h("view",{class:"card"},__fl([__fl([((__x[52](__d,{})) ? __h("view",{class:"artifact-error"},__fl([__h("view",{class:"empty-title"},__fl(["证据加载失败"]),null),__h("view",{class:"empty-sub mt-8"},__fl([(__s(__x[52](__d,{})))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-16","onTap":"retryArtifacts"},__fl(["重试"]),null)]),null) : ((__x[53](__d,{})) ? __h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-title"},__fl(["暂无证据文件"]),null),__h("view",{class:"empty-sub"},__fl(["本会话没有图片或转写证据，不显示占位图。"]),null)]),null) : __fl([__each(__x[54](__d,{}),function(item,index,__s3){return __h("view",{class:"artifact-item"},__fl([__fl([((__x[55](__d,__s3)) ? __fl([__h("view",{class:"artifact-img-wrap"},__fl([__fl([((__x[65](__d,__s3)) ? __h("image",{class:"artifact-img",src:__x[65](__d,__s3),mode:"aspectFill","data-id":__x[67](__d,__s3),"onTap":"previewArtifact"},__fl([]),null) : ((__x[66](__d,__s3)) ? __h("view",{class:"artifact-img-state"},__fl([__h("view",{class:"artifact-name"},__fl(["图片加载失败"]),null),__h("view",{class:"artifact-sub"},__fl([(__s(__x[66](__d,__s3)))]),null),__h("button",{class:"btn btn-ghost btn-sm mt-12","data-id":__x[67](__d,__s3),"onTap":"retryArtifactImage"},__fl(["重试"]),null)]),null) : __h("view",{class:"artifact-img-state"},__fl([__h("view",{class:"artifact-sub"},__fl(["正在加载图片…"]),null)]),null)))])]),null),__h("view",{class:"artifact-meta-line"},__fl([(__s(__x[59](__d,__s3)) + __s(__x[68](__d,__s3)) + __s(__x[69](__d,__s3)) + __s(__x[70](__d,__s3)))]),null)]) : ((__x[56](__d,__s3)) ? __fl([__h("view",{class:"between"},__fl([__h("view",{class:"artifact-name"},__fl(["访客回答转写"]),null),__h("view",{class:"tag " + __s(__x[60](__d,__s3))},__fl([(__s(__x[61](__d,__s3)))]),null)]),null),__fl([((__x[62](__d,__s3)) ? __h("view",{class:"artifact-question"},__fl([("问：" + __s(__x[62](__d,__s3)))]),null) : null)]),__h("view",{class:"artifact-transcript"},__fl([(__s(__x[63](__d,__s3)))]),null),__h("view",{class:"artifact-meta-line"},__fl([(__s(__x[59](__d,__s3)) + " · timedOut=" + __s(__x[64](__d,__s3)))]),null)]) : __fl([__h("view",{class:"artifact-row","data-url":__x[57](__d,__s3),"onTap":"playAudio"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/clipboard-list-jade.png"},__fl([]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"artifact-name"},__fl([(__s(__x[58](__d,__s3)))]),null),__h("view",{class:"artifact-sub"},__fl([(__s(__x[59](__d,__s3)))]),null)]),null)]),null)])))])]),String(item["id"]));},function(item,index,__s3){return String(item["id"]);},{},"item","index")])))])]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["事件时间线"]),null),__h("view",{class:"section-more"},__fl([("最近 " + __s(__x[71](__d,{})) + " 条")]),null)]),null),__h("view",{class:"card"},__fl([__fl([((__x[72](__d,{})) ? __h("view",{class:"empty small-empty"},__fl([__h("view",{class:"empty-sub"},__fl(["还没有事件"]),null)]),null) : null)]),__each(__x[73](__d,{}),function(item,index,__s4){return __h("view",{class:"event-row"},__fl([__h("view",{class:"event-type type-" + __s(__x[74](__d,__s4))},__fl([(__s(__x[75](__d,__s4)))]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"event-text"},__fl([(__s(__x[76](__d,__s4)))]),null),__h("view",{class:"event-time"},__fl([(__s(__x[77](__d,__s4)))]),null)]),null)]),String(item["key"]));},function(item,index,__s4){return String(item["key"]);},{},"item","index")]),null)]),null),__h("view",{id:"report-export",class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["报告导出"]),null),__h("view",{class:"section-more","onTap":"openExport"},__fl([(__s(__x[78](__d,{})))]),null)]),null),__h("view",{class:"card"},__fl([__h("view",{class:"card-sub"},__fl(["导出当前会话摘要、步骤、审批与证据元数据（JSON），不包含图片二进制。"]),null),__h("button",{class:"btn btn-primary btn-block mt-16","onTap":"openExport"},__fl(["导出报告（JSON）"]),null),__fl([((__x[79](__d,{})) ? __fl([__h("view",{class:"export-meta"},__fl([(__s(__x[80](__d,{})) + " · " + __s(__x[81](__d,{})) + " 字符" + __s(__x[82](__d,{})) + __s(__x[83](__d,{})))]),null),__h("scroll-view",{scrollY:true,class:"export-preview"},__fl([__h("text",{class:"export-text mono",selectable:true},__fl([(__s(__x[84](__d,{})))]),null)]),null),__h("view",{class:"row gap-12 mt-16"},__fl([__h("button",{class:"btn btn-ghost btn-sm flex1","onTap":"copyExport"},__fl([(__s(__x[85](__d,{})))]),null),__h("button",{class:"btn btn-primary btn-sm flex1","onTap":"saveExport"},__fl(["保存本地文件"]),null)]),null),__fl([((__x[86](__d,{})) ? __h("view",{class:"export-path"},__fl([("已保存：" + __s(__x[86](__d,{})))]),null) : null)]),__h("view",{class:"export-close","onTap":"closeExport"},__fl(["收起导出预览"]),null)]) : null)])]),null)]),null),__fl([((__x[87](__d,{})) ? __h("view",{class:"busy-note"},__fl([(__s(__x[87](__d,{})) + "…")]),null) : null)]),__h("view",{class:"footer-note"},__fl([("会话 " + __s(__x[88](__d,{})) + " · 机器人物理验收 NOT-RUN")]),null)])))])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (forbidden);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tone ? 'tag-' + tone : 'tag-muted');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (session.jobCode || '岗位');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (session.jobName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (session.goal || '岗位执行中');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (device ? device.name : ('设备 ' + (session.deviceId || '—')));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (elapsedText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (progressPct);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (doneCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (demo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (pollError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (status === 'completed');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (status === 'failed');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (status === 'aborted');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (status === 'paused');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (session.error ? ' 失败原因：' + session.error : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (pendingApproval);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (status === 'waiting_approval');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (pendingApproval.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (pendingApproval.riskText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (pendingApproval.detail);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!!busy);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!readOnly);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (status === 'running' || status === 'waiting_approval');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (frameOn ? '关闭画面' : '查看画面');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (frameOn);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (framePath);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (frameError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (frameUpdatedText || '等待首帧');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (frameAttempts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (steps.length || '—');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!steps.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (steps);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'done' ? '✓' : (item.status === 'failed' ? '!' : '·'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'running' ? 'step-active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.kindText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.error ? ' · ' + item.error : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'done' ? '完成' : item.status === 'running' ? '进行中' : item.status === 'retrying' ? '重试中' : item.status === 'failed' ? '失败' : '待执行');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tools.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!tools.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tools);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.tool);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.argsText || '无参数');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'done' ? '完成' : item.status === 'failed' ? '失败' : item.status === 'denied' ? '已拒绝' : '执行中');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.latencyText ? ' · ' + item.latencyText : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.riskText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (artifactError ? '加载失败' : artifacts.length + ' 项');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (artifactError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!artifacts.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (artifacts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.kind === 'image');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.kind === 'transcript');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.url);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.createdAtText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timedOut ? 'tag-danger' : 'tag-jade');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timedOut ? '超时未识别' : '已识别');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.question);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.transcript || '（空转写）');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timedOut ? 'true' : 'false');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.localPath);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.imageError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.frameId ? ' · 帧 ' + item.frameId : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.resolution ? ' · ' + item.resolution : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.detectionCount ? ' · 检测 ' + item.detectionCount + ' 项' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (timeline.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!timeline.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (timeline);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.type);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.typeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.text);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (exportOpen ? '刷新导出' : '生成');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (exportOpen);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (exportFilename);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (exportSize);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (exportSavedPath ? ' · 已保存' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (exportCopied ? ' · 已复制' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (exportPreview);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (exportCopied ? '已复制' : '复制 JSON');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (exportSavedPath);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (busy);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (session.id);}}}catch(err){return '';}}]
+});
+__page("pages/jobs/approvals/index",{
+cfg:{"navigationBarTitleText":"审批中心","enablePullDownRefresh":true,"backgroundTextStyle":"dark"},
+css:".seg {\n  display: flex;\n  gap: calc(var(--rpx) * 8);\n  padding: calc(var(--rpx) * 6);\n  border-radius: calc(var(--rpx) * 18);\n  background: #e9eee8;\n}\n.seg-item {\n  flex: 1;\n  height: calc(var(--rpx) * 68);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  gap: calc(var(--rpx) * 8);\n  border-radius: calc(var(--rpx) * 14);\n  font-size: calc(var(--rpx) * 25);\n  color: #5f6f66;\n}\n.seg-item.active {\n  background: #ffffff;\n  color: #24483c;\n  font-weight: 650;\n  box-shadow: 0 calc(var(--rpx) * 4) calc(var(--rpx) * 12) rgba(18, 36, 31, 0.08);\n}\n.seg-count {\n  min-width: calc(var(--rpx) * 32);\n  padding: 0 calc(var(--rpx) * 8);\n  border-radius: calc(var(--rpx) * 16);\n  font-size: calc(var(--rpx) * 19);\n  line-height: calc(var(--rpx) * 32);\n  text-align: center;\n  color: #ffffff;\n  background: #a8423a;\n}\n\n.demo-banner {\n  display: flex;\n  align-items: flex-start;\n  gap: calc(var(--rpx) * 12);\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20);\n  border-radius: calc(var(--rpx) * 18);\n  font-size: calc(var(--rpx) * 22);\n  line-height: 1.55;\n  color: #7b5a26;\n  background: #f6eddd;\n  border: calc(var(--rpx) * 1) solid rgba(168, 115, 47, 0.16);\n}\n.demo-tag {\n  flex: none;\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12);\n  border-radius: calc(var(--rpx) * 12);\n  font-size: calc(var(--rpx) * 19);\n  font-weight: 650;\n  color: #ffffff;\n  background: #a8732f;\n}\n\n.approval-card {\n  border: calc(var(--rpx) * 1) solid rgba(168, 66, 58, 0.2);\n  background: #fffdf9;\n}\n.approval-title { font-size: calc(var(--rpx) * 28); font-weight: 700; color: #33463d; }\n.approval-detail { margin-top: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 23); line-height: 1.6; color: #5f6f66; }\n.approval-meta { margin-top: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 21); color: #98a39d; }\n.countdown { margin-top: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 22); color: #a8732f; font-weight: 600; }\n.session-link { margin-top: calc(var(--rpx) * 16); font-size: calc(var(--rpx) * 22); color: #2f6b57; }\n\n.history-card { background: #fdfdfa; }\n.history-card .approval-title { color: #4d5d55; }\n.decision-note {\n  margin-top: calc(var(--rpx) * 10);\n  padding: calc(var(--rpx) * 12) calc(var(--rpx) * 16);\n  border-radius: calc(var(--rpx) * 12);\n  background: #f7f5ee;\n  font-size: calc(var(--rpx) * 21);\n  color: #6b7a73;\n}\n",
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"guard-overlay"},__fl([__h("view",{class:"guard-card"},__fl([__h("view",{class:"guard-mark"},__fl(["!"]),null),__h("view",{class:"guard-title"},__fl(["仅服务站顾问可用"]),null),__h("view",{class:"guard-sub"},__fl(["当前账号无权访问此页面"]),null),__h("view",{class:"guard-note"},__fl(["您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。"]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"goHome"},__fl(["返回首页"]),null)]),null)]),null) : null)]),__h("view",{class:"seg"},__fl([__h("view",{class:"seg-item " + __s(__x[1](__d,{})),"data-tab":"pending","onTap":"switchTab"},__fl(["待处理",__fl([((__x[2](__d,{})) ? __h("text",{class:"seg-count"},__fl([(__s(__x[2](__d,{})))]),null) : null)])]),null),__h("view",{class:"seg-item " + __s(__x[3](__d,{})),"data-tab":"handled","onTap":"switchTab"},__fl(["已处理"]),null)]),null),__fl([((__x[4](__d,{})) ? __h("view",{class:"demo-banner mt-16"},__fl([__h("view",{class:"demo-tag"},__fl(["演示数据"]),null),__h("view",{class:"flex1"},__fl(["审批接口尚未就绪，同意/拒绝只在本机生效，不会驱动机器人。"]),null)]),null) : null)]),__fl([((__x[5](__d,{})) ? __fl([__h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["审"]),null),__h("view",{class:"empty-title"},__fl(["正在读取审批…"]),null)]),null)]),null)]) : ((__x[6](__d,{})) ? __fl([__h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["审批服务暂不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[6](__d,{})))]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"retry"},__fl(["重新加载"]),null)]),null)]) : ((__x[7](__d,{})) ? __fl([__fl([((__x[19](__d,{})) ? __h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/shield-check-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["没有待审批事项"]),null),__h("view",{class:"empty-sub"},__fl(["高风险动作会在这里等待您确认，超时默认拒绝。"]),null)]),null)]),null) : null)]),__each(__x[20](__d,{}),function(item,index,__s2){return __h("view",{class:"card approval-card mt-16"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"approval-title"},__fl([(__s(__x[11](__d,__s2)))]),null),__fl([((__x[21](__d,__s2)) ? __h("view",{class:"tag tag-danger"},__fl([(__s(__x[21](__d,__s2)))]),null) : null)])]),null),__h("view",{class:"approval-detail"},__fl([(__s(__x[22](__d,__s2)))]),null),__h("view",{class:"approval-meta"},__fl([(__s(__x[15](__d,__s2)) + __s(__x[23](__d,__s2)) + " · 发起于 " + __s(__x[24](__d,__s2)))]),null),__fl([((__x[25](__d,__s2)) ? __h("view",{class:"countdown " + __s(__x[26](__d,__s2))},__fl([(__s(__x[25](__d,__s2)))]),null) : null)]),__h("view",{class:"row gap-12 mt-16"},__fl([__h("button",{class:"btn btn-ghost btn-sm flex1","data-id":__x[27](__d,__s2),"data-decision":"rejected",disabled:__x[28](__d,__s2),"onTap":"decide"},__fl(["拒绝"]),null),__h("button",{class:"btn btn-primary btn-sm flex1","data-id":__x[27](__d,__s2),"data-decision":"approved",disabled:__x[28](__d,__s2),"onTap":"decide"},__fl(["同意"]),null)]),null),__h("view",{class:"session-link","data-session":__x[18](__d,__s2),"onTap":"openSession"},__fl([("查看会话 " + __s(__x[18](__d,__s2)) + " ›")]),null)]),String(item["id"]));},function(item,index,__s2){return String(item["id"]);},{},"item","index"),__h("view",{class:"footer-note"},__fl(["审批超时默认拒绝 · 全过程留痕"]),null)]) : __fl([__fl([((__x[8](__d,{})) ? __h("view",{class:"banner mt-16"},__fl(["当前后台仅支持查询待处理审批，历史记录请在后台查看。"]),null) : null)]),__fl([((__x[9](__d,{})) ? __h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-title"},__fl(["还没有处理记录"]),null),__h("view",{class:"empty-sub"},__fl(["同意或拒绝后会出现在这里。"]),null)]),null)]),null) : null)]),__each(__x[10](__d,{}),function(item,index,__s1){return __h("view",{class:"card history-card mt-16"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"approval-title"},__fl([(__s(__x[11](__d,__s1)))]),null),__h("view",{class:"tag " + __s(__x[12](__d,__s1))},__fl([(__s(__x[13](__d,__s1)))]),null)]),null),__h("view",{class:"approval-detail"},__fl([(__s(__x[14](__d,__s1)))]),null),__h("view",{class:"approval-meta"},__fl([(__s(__x[15](__d,__s1)) + " · 处理于 " + __s(__x[16](__d,__s1)))]),null),__fl([((__x[17](__d,__s1)) ? __h("view",{class:"decision-note"},__fl([("备注：" + __s(__x[17](__d,__s1)))]),null) : null)]),__h("view",{class:"session-link","data-session":__x[18](__d,__s1),"onTap":"openSession"},__fl(["查看会话 ›"]),null)]),String(item["id"]));},function(item,index,__s1){return String(item["id"]);},{},"item","index")]))))])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (forbidden);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tab === 'pending' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (pending.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tab === 'handled' ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (demo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (tab === 'pending');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (handledUnsupported);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!handled.length && !handledUnsupported);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (handled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.title);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'approved' ? 'tag-jade' : (item.status === 'rejected' ? 'tag-danger' : ''));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.detail || '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.jobName || '岗位会话');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.decidedText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.decisionNote);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.sessionId);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!pending.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (pending);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.riskText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.detail || '该动作需要人工确认后才能继续。');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceName ? ' · ' + item.deviceName : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.requestedText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.remainText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.expired ? 'danger-text' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (busyId === item.id || item.expired);}}}catch(err){return '';}}]
+});
+__page("pages/jobs/reports/index",{
+cfg:{"navigationBarTitleText":"执行记录","enablePullDownRefresh":true,"backgroundTextStyle":"dark"},
+css:".report-hero { padding-bottom: calc(var(--rpx) * 32); }\n.report-stats {\n  display: grid;\n  grid-template-columns: repeat(3, 1fr);\n  gap: calc(var(--rpx) * 16);\n}\n.report-stat {\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 10);\n  border-radius: calc(var(--rpx) * 18);\n  text-align: center;\n  background: rgba(255, 255, 255, 0.1);\n  border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.14);\n}\n.report-value { font-size: calc(var(--rpx) * 40); font-weight: 700; color: #f0d9ae; line-height: 1.2; }\n.report-label { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 20); color: #b7c9c0; }\n\n.demo-banner {\n  display: flex;\n  align-items: flex-start;\n  gap: calc(var(--rpx) * 12);\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20);\n  border-radius: calc(var(--rpx) * 18);\n  font-size: calc(var(--rpx) * 22);\n  line-height: 1.55;\n  color: #7b5a26;\n  background: #f6eddd;\n  border: calc(var(--rpx) * 1) solid rgba(168, 115, 47, 0.16);\n}\n.demo-tag {\n  flex: none;\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12);\n  border-radius: calc(var(--rpx) * 12);\n  font-size: calc(var(--rpx) * 19);\n  font-weight: 650;\n  color: #ffffff;\n  background: #a8732f;\n}\n\n.session-card:active { transform: scale(0.997); }\n.session-name { font-size: calc(var(--rpx) * 28); font-weight: 700; color: #12241f; }\n.session-goal { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 23); color: #5f6f66; }\n.session-meta { margin-top: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 21); color: #98a39d; }\n.session-error {\n  margin-top: calc(var(--rpx) * 12);\n  padding: calc(var(--rpx) * 12) calc(var(--rpx) * 16);\n  border-radius: calc(var(--rpx) * 12);\n  background: #f8e7e4;\n  font-size: calc(var(--rpx) * 21);\n  color: #8d332c;\n}\n",
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"guard-overlay"},__fl([__h("view",{class:"guard-card"},__fl([__h("view",{class:"guard-mark"},__fl(["!"]),null),__h("view",{class:"guard-title"},__fl(["仅服务站顾问可用"]),null),__h("view",{class:"guard-sub"},__fl(["当前账号无权访问此页面"]),null),__h("view",{class:"guard-note"},__fl(["您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。"]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"goHome"},__fl(["返回首页"]),null)]),null)]),null) : null)]),__h("view",{class:"hero report-hero"},__fl([__h("view",{class:"hero-sub"},__fl(["每一次上岗都有据可查"]),null),__h("view",{class:"hero-title mt-8"},__fl(["执行记录"]),null),__h("view",{class:"report-stats mt-20"},__fl([__h("view",{class:"report-stat"},__fl([__h("view",{class:"report-value"},__fl([(__s(__x[1](__d,{})))]),null),__h("view",{class:"report-label"},__fl(["全部会话"]),null)]),null),__h("view",{class:"report-stat"},__fl([__h("view",{class:"report-value"},__fl([(__s(__x[2](__d,{})))]),null),__h("view",{class:"report-label"},__fl(["已完成"]),null)]),null),__h("view",{class:"report-stat"},__fl([__h("view",{class:"report-value"},__fl([(__s(__x[3](__d,{})))]),null),__h("view",{class:"report-label"},__fl(["进行中"]),null)]),null)]),null)]),null),__fl([((__x[4](__d,{})) ? __h("view",{class:"demo-banner mt-16"},__fl([__h("view",{class:"demo-tag"},__fl(["演示数据"]),null),__h("view",{class:"flex1"},__fl(["记录接口尚未就绪，以下为本地演示会话，不代表真实执行。"]),null)]),null) : null)]),__h("scroll-view",{class:"chip-scroll mt-20",scrollX:true},__fl([__each(__x[5](__d,{}),function(item,index,__s1){return __h("view",{class:"chip " + __s(__x[6](__d,__s1)),"data-key":__x[7](__d,__s1),"onTap":"pickFilter"},__fl([(__s(__x[8](__d,__s1)))]),String(item["key"]));},function(item,index,__s1){return String(item["key"]);},{},"item","index")]),null),__fl([((__x[9](__d,{})) ? __fl([__h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["记"]),null),__h("view",{class:"empty-title"},__fl(["正在读取记录…"]),null)]),null)]),null)]) : ((__x[10](__d,{})) ? __fl([__h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["记录暂不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[10](__d,{})))]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"retry"},__fl(["重新加载"]),null)]),null)]) : __fl([__fl([((__x[11](__d,{})) ? __h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/history-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl([(__s(__x[12](__d,{})))]),null),__h("view",{class:"empty-sub"},__fl(["从岗位中心启动一次岗位后，这里会保留步骤与证据。"]),null),__fl([((__x[13](__d,{})) ? __h("button",{class:"btn btn-primary btn-block mt-16","onTap":"goJobs"},__fl(["去岗位中心"]),null) : null)])]),null)]),null) : null)]),__each(__x[14](__d,{}),function(item,index,__s2){return __h("view",{class:"card session-card mt-16","data-id":__x[15](__d,__s2),"onTap":"openSession"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8"},__fl([__h("view",{class:"session-name"},__fl([(__s(__x[16](__d,__s2)))]),null),__h("view",{class:"tag " + __s(__x[17](__d,__s2))},__fl([(__s(__x[18](__d,__s2)))]),null)]),null),__h("view",{class:"session-goal"},__fl([(__s(__x[19](__d,__s2)))]),null)]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null),__h("view",{class:"session-meta"},__fl([__h("text",{},__fl([(__s(__x[20](__d,__s2)))]),null),__fl([((__x[21](__d,__s2)) ? __h("text",{},__fl([(" · " + __s(__x[21](__d,__s2)))]),null) : null)]),__h("text",{},__fl([(" · 用时 " + __s(__x[22](__d,__s2)))]),null),__fl([((__x[23](__d,__s2)) ? __h("text",{},__fl([(" · " + __s(__x[23](__d,__s2)) + " 步")]),null) : null)])]),null),__fl([((__x[24](__d,__s2)) ? __h("view",{class:"session-error"},__fl([("失败原因：" + __s(__x[25](__d,__s2)))]),null) : null)])]),String(item["id"]));},function(item,index,__s2){return String(item["id"]);},{},"item","index"),__h("view",{class:"footer-note"},__fl(["记录保留在后台 · 证据需登录鉴权"]),null)])))])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (forbidden);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.total);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.completed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.active);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (demo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filters);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filter === item.key ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.key);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.label);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!shown.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (sessions.length ? '该筛选下没有记录' : '还没有岗位记录');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!sessions.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (shown);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.jobName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.tone ? 'tag-' + item.tone : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.statusText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.goal || '岗位会话');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.startedText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.durationText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.stepCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.status === 'failed' && item.error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.error);}}}catch(err){return '';}}]
+});
+__page("pages/jobs/schedule/index",{
+cfg:{"navigationBarTitleText":"岗位排班","enablePullDownRefresh":true,"backgroundTextStyle":"dark"},
+css:".hero-mark {\n  width: calc(var(--rpx) * 96);\n  height: calc(var(--rpx) * 96);\n  border-radius: calc(var(--rpx) * 28);\n  flex: none;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  background: rgba(255, 255, 255, 0.12);\n  border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.18);\n}\n\n.demo-banner {\n  display: flex;\n  align-items: flex-start;\n  gap: calc(var(--rpx) * 12);\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 20);\n  border-radius: calc(var(--rpx) * 18);\n  font-size: calc(var(--rpx) * 22);\n  line-height: 1.55;\n  color: #7b5a26;\n  background: #f6eddd;\n  border: calc(var(--rpx) * 1) solid rgba(168, 115, 47, 0.16);\n}\n.demo-tag {\n  flex: none;\n  padding: calc(var(--rpx) * 2) calc(var(--rpx) * 12);\n  border-radius: calc(var(--rpx) * 12);\n  font-size: calc(var(--rpx) * 19);\n  font-weight: 650;\n  color: #ffffff;\n  background: #a8732f;\n}\n\n.shift-name { font-size: calc(var(--rpx) * 28); font-weight: 700; color: #12241f; }\n.shift-sub { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 23); color: #5f6f66; }\n.shift-meta { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 21); color: #98a39d; }\n.shift-card switch { transform: scale(0.9); }\n\n.shift-times {\n  margin-top: calc(var(--rpx) * 12);\n  padding-top: calc(var(--rpx) * 12);\n  border-top: calc(var(--rpx) * 1) solid #edf0ea;\n  display: flex;\n  flex-direction: column;\n  gap: calc(var(--rpx) * 6);\n}\n.shift-time {\n  display: flex;\n  align-items: center;\n  gap: calc(var(--rpx) * 14);\n}\n.shift-time-label {\n  flex: none;\n  width: calc(var(--rpx) * 108);\n  font-size: calc(var(--rpx) * 21);\n  color: #8d9a92;\n}\n.shift-time-value {\n  font-size: calc(var(--rpx) * 23);\n  color: #24483c;\n  font-weight: 600;\n  font-variant-numeric: tabular-nums;\n}\n.shift-time-dim { color: #98a39d; font-weight: 500; }\n\n.cal-nav { display: flex; align-items: center; gap: calc(var(--rpx) * 10); }\n.cal-nav-btn {\n  width: calc(var(--rpx) * 50); height: calc(var(--rpx) * 50); border-radius: calc(var(--rpx) * 25);\n  background: #ffffff; border: calc(var(--rpx) * 1) solid rgba(18, 36, 31, 0.08);\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 32); color: #24483c; line-height: 1;\n}\n.cal-month { min-width: calc(var(--rpx) * 132); text-align: center; font-size: calc(var(--rpx) * 24); font-weight: 650; color: #24483c; }\n\n.cal-card { padding: calc(var(--rpx) * 22) calc(var(--rpx) * 20) calc(var(--rpx) * 18); }\n.cal-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: calc(var(--rpx) * 6); }\n.cal-week-cell { text-align: center; font-size: calc(var(--rpx) * 20); color: #98a39d; padding-bottom: calc(var(--rpx) * 6); }\n.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: calc(var(--rpx) * 6); margin-top: calc(var(--rpx) * 4); }\n.cal-cell {\n  height: calc(var(--rpx) * 88); border-radius: calc(var(--rpx) * 14); box-sizing: border-box;\n  display: flex; flex-direction: column; align-items: center;\n  padding-top: calc(var(--rpx) * 8); border: calc(var(--rpx) * 1) solid transparent;\n}\n.cal-blank { pointer-events: none; }\n.cal-day { font-size: calc(var(--rpx) * 22); color: #33463d; line-height: 1.3; }\n.cal-mark {\n  margin-top: calc(var(--rpx) * 4); max-width: 100%; padding: calc(var(--rpx) * 1) calc(var(--rpx) * 8);\n  border-radius: calc(var(--rpx) * 8); background: #e3efe9; color: #2f6b57;\n  font-size: calc(var(--rpx) * 18); line-height: 1.5; white-space: nowrap;\n  overflow: hidden; text-overflow: ellipsis; box-sizing: border-box;\n}\n.cal-today { border-color: rgba(47, 107, 87, 0.42); }\n.cal-selected { background: #24483c; border-color: #24483c; }\n.cal-selected .cal-day { color: #ffffff; font-weight: 650; }\n.cal-selected .cal-mark { background: rgba(255, 255, 255, 0.18); color: #f3f7f4; }\n\n.cal-empty { text-align: center; font-size: calc(var(--rpx) * 21); color: #98a39d; padding: calc(var(--rpx) * 18) 0 calc(var(--rpx) * 4); }\n.cal-foot { display: flex; align-items: center; justify-content: space-between; padding-top: calc(var(--rpx) * 14); }\n.cal-foot-text { font-size: calc(var(--rpx) * 20); color: #b0bab4; }\n.cal-today-btn {\n  font-size: calc(var(--rpx) * 21); color: #2f6b57; padding: calc(var(--rpx) * 4) calc(var(--rpx) * 14);\n  border-radius: calc(var(--rpx) * 14); background: #eef4f0;\n}\n\n.cal-day-card { padding: calc(var(--rpx) * 22) calc(var(--rpx) * 24); }\n.cal-day-empty { padding: calc(var(--rpx) * 24) 0 calc(var(--rpx) * 8); text-align: center; font-size: calc(var(--rpx) * 23); color: #98a39d; }\n.cal-shift { display: flex; align-items: center; gap: calc(var(--rpx) * 16); padding: calc(var(--rpx) * 18) 0; border-bottom: calc(var(--rpx) * 1) solid #edf0ea; }\n.cal-shift:last-child { border-bottom: none; padding-bottom: calc(var(--rpx) * 4); }\n.cal-shift-time {\n  flex: none; min-width: calc(var(--rpx) * 84); text-align: center; padding: calc(var(--rpx) * 6) calc(var(--rpx) * 10);\n  border-radius: calc(var(--rpx) * 12); background: #e3efe9; color: #2f6b57;\n  font-size: calc(var(--rpx) * 24); font-weight: 650; font-variant-numeric: tabular-nums;\n}\n",
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"guard-overlay"},__fl([__h("view",{class:"guard-card"},__fl([__h("view",{class:"guard-mark"},__fl(["!"]),null),__h("view",{class:"guard-title"},__fl(["仅服务站顾问可用"]),null),__h("view",{class:"guard-sub"},__fl(["当前账号无权访问此页面"]),null),__h("view",{class:"guard-note"},__fl(["您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。"]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"goHome"},__fl(["返回首页"]),null)]),null)]),null) : null)]),__h("view",{class:"hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"hero-sub"},__fl(["定时上岗配置"]),null),__h("view",{class:"hero-title mt-8"},__fl(["岗位排班"]),null),__h("view",{class:"hero-meta mt-8"},__fl(["班次由后台调度器定时执行 · 可随时开关"]),null)]),null),__h("view",{class:"hero-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/calendar-clock-white.png"},__fl([]),null)]),null)]),null)]),null),__fl([((__x[1](__d,{})) ? __h("view",{class:"demo-banner mt-16"},__fl([__h("view",{class:"demo-tag"},__fl(["演示数据"]),null),__h("view",{class:"flex1"},__fl(["排班接口尚未就绪，以下班次只保存在本机演示。"]),null)]),null) : null)]),__fl([((__x[2](__d,{})) ? __h("view",{class:"banner mt-16"},__fl([__h("view",{class:"flex1"},__fl([(__s(__x[2](__d,{})))]),null)]),null) : null)]),__fl([((__x[3](__d,{})) ? __fl([__h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["班"]),null),__h("view",{class:"empty-title"},__fl(["正在读取排班…"]),null)]),null)]),null)]) : ((__x[4](__d,{})) ? __fl([__h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["排班暂不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[4](__d,{})))]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"retry"},__fl(["重新加载"]),null)]),null)]) : __fl([__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["排班日历"]),null),__h("view",{class:"cal-nav"},__fl([__h("view",{class:"cal-nav-btn","onTap":"prevMonth"},__fl(["‹"]),null),__h("view",{class:"cal-month"},__fl([(__s(__x[5](__d,{})))]),null),__h("view",{class:"cal-nav-btn","onTap":"nextMonth"},__fl(["›"]),null)]),null)]),null),__h("view",{class:"card cal-card"},__fl([__h("view",{class:"cal-week"},__fl([__each(__x[6](__d,{}),function(item,index,__s1){return __h("view",{class:"cal-week-cell"},__fl([(__s(__x[7](__d,__s1)))]),String(item));},function(item,index,__s1){return String(item);},{},"item","index")]),null),__h("view",{class:"cal-grid"},__fl([__each(__x[8](__d,{}),function(item,index,__s2){return __h("view",{class:"cal-cell " + __s(__x[9](__d,__s2)) + " " + __s(__x[10](__d,__s2)) + " " + __s(__x[11](__d,__s2)),"data-date":__x[12](__d,__s2),"onTap":"pickDate"},__fl([__fl([((__x[13](__d,__s2)) ? __fl([__h("view",{class:"cal-day"},__fl([(__s(__x[14](__d,__s2)))]),null),__fl([((__x[15](__d,__s2)) ? __h("view",{class:"cal-mark"},__fl([(__s(__x[16](__d,__s2)))]),null) : null)])]) : null)])]),String(item["key"]));},function(item,index,__s2){return String(item["key"]);},{},"item","index")]),null),__fl([((__x[17](__d,{})) ? __h("view",{class:"cal-empty"},__fl([(__s(__x[17](__d,{})))]),null) : null)]),__fl([((__x[18](__d,{})) ? __h("view",{class:"cal-foot"},__fl([__h("text",{class:"cal-foot-text"},__fl(["点击日期查看当天班次"]),null),__h("view",{class:"cal-today-btn","onTap":"goToday"},__fl(["回到今天"]),null)]),null) : null)])]),null),__h("view",{class:"card cal-day-card mt-16"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"card-title"},__fl([(__s(__x[19](__d,{})))]),null),__h("view",{class:"tiny muted"},__fl([(__s(__x[20](__d,{})))]),null)]),null),__fl([((__x[21](__d,{})) ? __h("view",{class:"cal-day-empty"},__fl(["这一天没有排班"]),null) : null)]),__each(__x[22](__d,{}),function(item,index,__s3){return __h("view",{class:"cal-shift"},__fl([__h("view",{class:"cal-shift-time"},__fl([(__s(__x[23](__d,__s3)))]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl([(__s(__x[24](__d,__s3)) + " · " + __s(__x[25](__d,__s3)))]),null),__h("view",{class:"list-sub"},__fl([(__s(__x[26](__d,__s3)))]),null)]),null)]),String(item["id"]));},function(item,index,__s3){return String(item["id"]);},{},"item","index")]),null)]),null),__h("view",{class:"section"},__fl([__h("view",{class:"section-head"},__fl([__h("view",{class:"section-title"},__fl(["班次"]),null),__h("view",{class:"section-more","onTap":"toggleForm"},__fl([(__s(__x[27](__d,{})))]),null)]),null),__fl([((__x[28](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"field-label"},__fl(["班次名称"]),null),__h("input",{class:"input",value:__x[29](__d,{}),placeholder:"例如：早班接待","onInput":"onName"},__fl([]),null),__h("view",{class:"field-label"},__fl(["岗位"]),null),__fl([((__x[30](__d,{})) ? __h("picker",{mode:"selector",range:__x[31](__d,{}),value:__x[32](__d,{}),"onChange":"pickJob"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[33](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null) : __h("view",{class:"picker-field muted"},__fl(["暂无可用岗位"]),null))]),__h("view",{class:"field-label"},__fl(["设备"]),null),__fl([((__x[34](__d,{})) ? __h("picker",{mode:"selector",range:__x[35](__d,{}),value:__x[36](__d,{}),"onChange":"pickDevice"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[37](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null) : __h("view",{class:"picker-field muted"},__fl(["还没有绑定设备"]),null))]),__h("view",{class:"row gap-16"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"field-label"},__fl(["开始时间"]),null),__h("picker",{mode:"time",value:__x[38](__d,{}),"onChange":"onTime"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[38](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"field-label"},__fl(["重复"]),null),__h("picker",{mode:"selector",range:__x[39](__d,{}),value:__x[40](__d,{}),"onChange":"pickDay"},__fl([__h("view",{class:"picker-field"},__fl([__h("text",{},__fl([(__s(__x[41](__d,{})))]),null),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]),null)]),null),__h("button",{class:"btn btn-primary btn-block mt-24",loading:__x[42](__d,{}),disabled:__x[43](__d,{}),"onTap":"create"},__fl(["保存班次"]),null),__h("view",{class:"tiny muted mt-12"},__fl(["保存后由后台调度器按计划执行；也可随时在岗位中心手动启动。"]),null)]),null) : null)]),__fl([((__x[44](__d,{})) ? __h("view",{class:"card"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/calendar-clock-jade.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["还没有排班"]),null),__h("view",{class:"empty-sub"},__fl(["为常用岗位配置班次，方便按时间手动启动。"]),null),__h("button",{class:"btn btn-primary btn-block mt-16","onTap":"toggleForm"},__fl(["新增班次"]),null)]),null)]),null) : null)]),__each(__x[45](__d,{}),function(item,index,__s4){return __h("view",{class:"card shift-card mt-16"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8"},__fl([__h("view",{class:"shift-name"},__fl([(__s(__x[25](__d,__s4)))]),null),__h("view",{class:"tag " + __s(__x[46](__d,__s4))},__fl([(__s(__x[47](__d,__s4)))]),null)]),null),__h("view",{class:"shift-sub"},__fl([(__s(__x[24](__d,__s4)) + " · " + __s(__x[48](__d,__s4)))]),null),__h("view",{class:"shift-meta"},__fl([(__s(__x[26](__d,__s4)))]),null),__h("view",{class:"shift-times"},__fl([__h("view",{class:"shift-time"},__fl([__h("text",{class:"shift-time-label"},__fl(["下次执行"]),null),__h("text",{class:"shift-time-value " + __s(__x[49](__d,__s4))},__fl([(__s(__x[50](__d,__s4)))]),null)]),null),__h("view",{class:"shift-time"},__fl([__h("text",{class:"shift-time-label"},__fl(["上次执行"]),null),__h("text",{class:"shift-time-value " + __s(__x[51](__d,__s4))},__fl([(__s(__x[52](__d,__s4)))]),null)]),null)]),null)]),null),__h("switch",{checked:__x[53](__d,__s4),color:"#2f6b57","data-id":__x[54](__d,__s4),disabled:__x[55](__d,__s4),"onChange":"toggle"},__fl([]),null)]),null)]),String(item["id"]));},function(item,index,__s4){return String(item["id"]);},{},"item","index")]),null),__h("view",{class:"footer-note"},__fl(["班次由后台调度器执行 · 开关即时生效 · 不改变现有遥控与表演"]),null)])))])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (forbidden);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (demo);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (toggleNotice);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (monthLabel);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (weekdays);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (calendarCells);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.blank ? 'cal-blank' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.isSelected ? 'cal-selected' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.isToday ? 'cal-today' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.dateKey);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!item.blank);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.day);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.count);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.shortsText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (monthEmptyText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!monthEmptyText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selectedTitle);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selectedShifts.length ? selectedShifts.length + ' 个班次' : '无排班');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!selectedShifts.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (selectedShifts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.timeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.jobName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.scheduleText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showForm ? '收起' : '新增班次');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (showForm);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (form.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (jobs.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (jobNames);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (jobIndex);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (jobNames[jobIndex] || '请选择岗位');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceNames);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceIndex);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceNames[deviceIndex] || '请选择设备');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (form.time);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (dayOptions);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (dayIndex);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (dayOptions[dayIndex]);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (saving);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (saving || !jobs.length || !devices.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!shifts.length && !showForm);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (shifts);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.enabled ? 'tag-jade' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.enabled ? '已开启' : '已关闭');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceName);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.nextDim ? 'shift-time-dim' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.nextText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.lastDim ? 'shift-time-dim' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.lastText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.enabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.id);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (busyId === item.id);}}}catch(err){return '';}}]
+});
+__page("pages/skills/market/index",{
+cfg:{"navigationBarTitleText":"技能市场","enablePullDownRefresh":true,"backgroundTextStyle":"dark"},
+css:".skill-hero { padding-bottom: calc(var(--rpx) * 30); }\n.skill-hero-mark {\n  width: calc(var(--rpx) * 92); height: calc(var(--rpx) * 92); border-radius: calc(var(--rpx) * 26); flex: none;\n  display: flex; align-items: center; justify-content: center;\n  background: rgba(255, 255, 255, 0.12); border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.18);\n}\n.skill-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(var(--rpx) * 14); }\n.skill-stat {\n  padding: calc(var(--rpx) * 16) calc(var(--rpx) * 8); border-radius: calc(var(--rpx) * 18); text-align: center;\n  background: rgba(255, 255, 255, 0.1); border: calc(var(--rpx) * 1) solid rgba(255, 255, 255, 0.14);\n}\n.skill-stat-value { font-size: calc(var(--rpx) * 38); font-weight: 700; color: #f0d9ae; line-height: 1.2; }\n.skill-stat-label { margin-top: calc(var(--rpx) * 4); font-size: calc(var(--rpx) * 20); color: #b7c9c0; }\n\n.skill-device-row { padding: calc(var(--rpx) * 4) 0; border-bottom: none; }\n.skill-device-pick {\n  display: inline-flex; align-items: center; gap: calc(var(--rpx) * 4); max-width: calc(var(--rpx) * 280);\n  font-size: calc(var(--rpx) * 24); color: #2f6b57; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;\n}\n\n.skill-search-card { padding: calc(var(--rpx) * 14) calc(var(--rpx) * 18); }\n.skill-search { border-radius: calc(var(--rpx) * 16); }\n.skill-clear { font-size: calc(var(--rpx) * 23); color: #2f6b57; padding: calc(var(--rpx) * 8) calc(var(--rpx) * 6); flex: none; }\n\n.action-error {\n  display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 16);\n  padding: calc(var(--rpx) * 18) calc(var(--rpx) * 22); border-radius: calc(var(--rpx) * 18);\n  background: #f8e7e4; color: #8d332c; font-size: calc(var(--rpx) * 23); line-height: 1.5;\n}\n.action-error-ops { display: flex; align-items: center; gap: calc(var(--rpx) * 16); flex: none; }\n.action-link { color: #a8423a; font-weight: 650; font-size: calc(var(--rpx) * 23); }\n.muted-link { color: #6b7a73; font-weight: 500; }\n\n.skill-card { padding: calc(var(--rpx) * 24); }\n.skill-icon {\n  width: calc(var(--rpx) * 76); height: calc(var(--rpx) * 76); border-radius: calc(var(--rpx) * 22); flex: none;\n  display: flex; align-items: center; justify-content: center;\n  font-size: calc(var(--rpx) * 34); font-weight: 700; color: #f4f0e6;\n  background: linear-gradient(150deg, #357a63, #24503f);\n}\n.skill-name { font-size: calc(var(--rpx) * 30); font-weight: 700; color: #12241f; }\n.skill-meta { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 21); color: #98a39d; }\n.skill-desc { margin-top: calc(var(--rpx) * 14); font-size: calc(var(--rpx) * 23); line-height: 1.6; color: #5f6f66; }\n.skill-rating-line { margin-top: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 22); color: #6b7a73; }\n.skill-my-rating { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 22); color: #2f6b57; font-weight: 600; }\n.skill-note { margin-top: calc(var(--rpx) * 8); font-size: calc(var(--rpx) * 21); color: #8a5f27; line-height: 1.5; }\n.skill-actions .btn { flex: 1; }\n.skill-actions .btn[disabled] { opacity: .5; }\n\n.skill-rate-box {\n  margin-top: calc(var(--rpx) * 18); padding-top: calc(var(--rpx) * 18); border-top: calc(var(--rpx) * 1) solid #edf0ea;\n}\n.skill-rate-title { font-size: calc(var(--rpx) * 24); font-weight: 650; color: #24483c; }\n.stars { display: flex; align-items: center; gap: calc(var(--rpx) * 8); }\n.star { font-size: calc(var(--rpx) * 40); color: #d5dcd5; line-height: 1; padding: calc(var(--rpx) * 2); }\n.star-on { color: #d9b071; }\n.skill-comment {\n  margin-top: calc(var(--rpx) * 12); min-height: calc(var(--rpx) * 120); padding: calc(var(--rpx) * 16) calc(var(--rpx) * 18); font-size: calc(var(--rpx) * 24);\n  border-radius: calc(var(--rpx) * 16); line-height: 1.5;\n}\n.skill-rate-tip {\n  margin-top: calc(var(--rpx) * 14); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 14);\n  background: #f7f5ee; font-size: calc(var(--rpx) * 22); color: #6b7a73; line-height: 1.5;\n}\n\n.version-toggle-row {\n  display: flex; align-items: center; justify-content: space-between; gap: calc(var(--rpx) * 16);\n  margin-top: calc(var(--rpx) * 14); padding-top: calc(var(--rpx) * 14); border-top: calc(var(--rpx) * 1) solid #edf0ea;\n}\n.version-toggle { font-size: calc(var(--rpx) * 23); font-weight: 650; color: #2f6b57; padding: calc(var(--rpx) * 4) 0; }\n.version-panel {\n  margin-top: calc(var(--rpx) * 12); padding: calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 16);\n  background: #f7f8f5; border: calc(var(--rpx) * 1) solid #e8ede7;\n}\n.version-panel-title { font-size: calc(var(--rpx) * 24); font-weight: 650; color: #24483c; }\n.version-link { font-size: calc(var(--rpx) * 22); color: #2f6b57; padding: calc(var(--rpx) * 4) calc(var(--rpx) * 6); flex: none; }\n.version-state { margin-top: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 22); line-height: 1.5; color: #6b7a73; }\n.version-error {\n  margin-top: calc(var(--rpx) * 10); padding: calc(var(--rpx) * 12) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 12);\n  font-size: calc(var(--rpx) * 22); line-height: 1.5; color: #8f352e; background: #fbf1ef;\n}\n.version-error .version-link { color: #a8423a; margin-left: calc(var(--rpx) * 8); }\n.version-current {\n  margin-top: calc(var(--rpx) * 12); padding: calc(var(--rpx) * 14) calc(var(--rpx) * 16); border-radius: calc(var(--rpx) * 14);\n  background: #f1f6f2; border: calc(var(--rpx) * 1) solid #e0ebe2;\n}\n.version-current-ver { font-size: calc(var(--rpx) * 24); font-weight: 680; color: #24483c; }\n.version-current-time { flex: none; margin-left: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 20); color: #8b9890; white-space: nowrap; }\n.version-current-note { margin-top: calc(var(--rpx) * 6); font-size: calc(var(--rpx) * 21); line-height: 1.5; color: #5f6f66; word-break: break-all; }\n.version-count { margin-top: calc(var(--rpx) * 12); font-size: calc(var(--rpx) * 20); color: #8b9890; }\n.version-row {\n  margin-top: calc(var(--rpx) * 10); padding: calc(var(--rpx) * 12) calc(var(--rpx) * 14); border-radius: calc(var(--rpx) * 12);\n  background: #ffffff; border: calc(var(--rpx) * 1) solid #edf0ea;\n}\n.version-num { font-size: calc(var(--rpx) * 23); font-weight: 680; color: #24483c; }\n.version-action { font-size: calc(var(--rpx) * 19); padding: calc(var(--rpx) * 3) calc(var(--rpx) * 10); border-radius: calc(var(--rpx) * 999); font-weight: 600; }\n.version-action-seed { background: #e8efe9; color: #2f6b57; }\n.version-action-update { background: #f5ead8; color: #8a5f27; }\n.version-action-rollback { background: #e8eef2; color: #3d6075; }\n.version-current-tag { font-size: calc(var(--rpx) * 18); padding: calc(var(--rpx) * 3) calc(var(--rpx) * 8); border-radius: calc(var(--rpx) * 999); background: #24483c; color: #f4f0e6; }\n.version-time { flex: none; margin-left: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 20); color: #8b9890; white-space: nowrap; }\n.version-note { margin-top: calc(var(--rpx) * 5); font-size: calc(var(--rpx) * 21); line-height: 1.5; color: #5f6f66; word-break: break-all; }\n.version-footnote { margin-top: calc(var(--rpx) * 10); font-size: calc(var(--rpx) * 19); line-height: 1.5; color: #98a39d; }\n",
+render:function(__d){return __fl([__h("view",{class:"page"},__fl([__fl([((__x[0](__d,{})) ? __h("view",{class:"guard-overlay"},__fl([__h("view",{class:"guard-card"},__fl([__h("view",{class:"guard-mark"},__fl(["!"]),null),__h("view",{class:"guard-title"},__fl(["仅服务站顾问可用"]),null),__h("view",{class:"guard-sub"},__fl(["当前账号无权访问此页面"]),null),__h("view",{class:"guard-note"},__fl(["您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。"]),null),__h("button",{class:"btn btn-primary btn-block mt-24","onTap":"goHome"},__fl(["返回首页"]),null)]),null)]),null) : null)]),__h("view",{class:"hero skill-hero"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"flex1"},__fl([__h("view",{class:"hero-sub"},__fl(["按设备安装、启停与评价技能"]),null),__h("view",{class:"hero-title mt-8"},__fl(["技能市场"]),null),__h("view",{class:"hero-meta mt-8"},__fl([(__s(__x[1](__d,{})) + __s(__x[2](__d,{})))]),null)]),null),__h("view",{class:"skill-hero-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/sparkles-white.png"},__fl([]),null)]),null)]),null),__h("view",{class:"skill-stats mt-20"},__fl([__h("view",{class:"skill-stat"},__fl([__h("view",{class:"skill-stat-value"},__fl([(__s(__x[3](__d,{})))]),null),__h("view",{class:"skill-stat-label"},__fl(["技能总数"]),null)]),null),__h("view",{class:"skill-stat"},__fl([__h("view",{class:"skill-stat-value"},__fl([(__s(__x[4](__d,{})))]),null),__h("view",{class:"skill-stat-label"},__fl(["已安装"]),null)]),null),__h("view",{class:"skill-stat"},__fl([__h("view",{class:"skill-stat-value"},__fl([(__s(__x[5](__d,{})))]),null),__h("view",{class:"skill-stat-label"},__fl(["生效中"]),null)]),null)]),null)]),null),__fl([((__x[6](__d,{})) ? __h("view",{class:"card card-tight mt-16"},__fl([__h("view",{class:"list-item skill-device-row"},__fl([__h("view",{class:"list-icon"},__fl([__h("image",{class:"ico-sm",src:"assets/icons/cpu-jade.png"},__fl([]),null)]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"list-title"},__fl(["查看设备"]),null),__h("view",{class:"list-sub"},__fl(["技能安装状态按设备独立保存"]),null)]),null),__h("picker",{mode:"selector",range:__x[7](__d,{}),value:__x[8](__d,{}),"onChange":"pickDevice"},__fl([__h("view",{class:"skill-device-pick"},__fl([(__s(__x[9](__d,{})) + " "),__h("text",{class:"chevron"},__fl(["›"]),null)]),null)]),null)]),null)]),null) : null)]),__fl([((__x[10](__d,{})) ? __fl([__h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["技"]),null),__h("view",{class:"empty-title"},__fl(["正在读取技能目录…"]),null)]),null)]),null)]) : ((__x[11](__d,{})) ? __fl([__h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["!"]),null),__h("view",{class:"empty-title"},__fl(["技能市场暂不可用"]),null),__h("view",{class:"empty-sub"},__fl([(__s(__x[11](__d,{})))]),null)]),null),__h("button",{class:"btn btn-primary btn-block","onTap":"retryLoad"},__fl(["重新加载"]),null)]),null)]) : __fl([__fl([((__x[12](__d,{})) ? __h("view",{class:"banner mt-16"},__fl([__h("view",{class:"flex1"},__fl([(__s(__x[13](__d,{})))]),null)]),null) : null)]),__fl([((__x[14](__d,{})) ? __h("view",{class:"action-error mt-16"},__fl([__h("view",{class:"flex1"},__fl([(__s(__x[14](__d,{})))]),null),__h("view",{class:"action-error-ops"},__fl([__fl([((__x[15](__d,{})) ? __h("text",{class:"action-link","onTap":"retryLastAction"},__fl(["重试"]),null) : null)]),__h("text",{class:"action-link","onTap":"refreshCatalog"},__fl(["刷新目录"]),null),__h("text",{class:"action-link muted-link","onTap":"dismissError"},__fl(["关闭"]),null)]),null)]),null) : null)]),__h("view",{class:"card card-tight mt-16 skill-search-card"},__fl([__h("view",{class:"row gap-12"},__fl([__h("input",{class:"input flex1 skill-search",value:__x[16](__d,{}),placeholder:"搜索技能名称、描述或标识",confirmType:"search","onInput":"onSearch"},__fl([]),null),__fl([((__x[16](__d,{})) ? __h("text",{class:"skill-clear","onTap":"clearSearch"},__fl(["清除"]),null) : null)])]),null)]),null),__h("scroll-view",{class:"chip-scroll mt-16",scrollX:true},__fl([__each(__x[17](__d,{}),function(item,index,__s1){return __h("view",{class:"chip " + __s(__x[18](__d,__s1)),"data-name":__x[19](__d,__s1),"onTap":"pickCategory"},__fl([(__s(__x[19](__d,__s1)) + " " + __s(__x[20](__d,__s1)))]),String(item["name"]));},function(item,index,__s1){return String(item["name"]);},{},"item","index")]),null),__fl([((__x[21](__d,{})) ? __h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl([__h("image",{class:"ico-lg",src:"assets/icons/sparkles-copper.png"},__fl([]),null)]),null),__h("view",{class:"empty-title"},__fl(["当前设备暂无可用技能"]),null),__h("view",{class:"empty-sub"},__fl(["后台尚未发布技能目录，稍后刷新试试。"]),null),__h("button",{class:"btn btn-ghost btn-sm mt-16","onTap":"refreshCatalog"},__fl(["刷新目录"]),null)]),null)]),null) : ((__x[22](__d,{})) ? __h("view",{class:"card mt-16"},__fl([__h("view",{class:"empty"},__fl([__h("view",{class:"empty-mark"},__fl(["?"]),null),__h("view",{class:"empty-title"},__fl(["没有匹配的技能"]),null),__h("view",{class:"empty-sub"},__fl(["试试其他关键词或分类。"]),null),__h("button",{class:"btn btn-ghost btn-sm mt-16","onTap":"clearFilters"},__fl(["清除筛选"]),null)]),null)]),null) : __h("view",{},__fl([__each(__x[23](__d,{}),function(item,index,__s2){return __h("view",{class:"card skill-card mt-16"},__fl([__h("view",{class:"row gap-12"},__fl([__h("view",{class:"skill-icon"},__fl([(__s(__x[24](__d,__s2)))]),null),__h("view",{class:"flex1"},__fl([__h("view",{class:"row gap-8 wrap"},__fl([__h("view",{class:"skill-name"},__fl([(__s(__x[19](__d,__s2)))]),null),__h("view",{class:"tag " + __s(__x[25](__d,__s2))},__fl([(__s(__x[26](__d,__s2)))]),null)]),null),__h("view",{class:"skill-meta"},__fl([("v" + __s(__x[27](__d,__s2)) + " · " + __s(__x[28](__d,__s2)) + " · " + __s(__x[29](__d,__s2)) + __s(__x[30](__d,__s2)))]),null)]),null)]),null),__h("view",{class:"skill-desc"},__fl([(__s(__x[31](__d,__s2)))]),null),__h("view",{class:"skill-rating-line"},__fl([__h("text",{},__fl([("综合 " + __s(__x[32](__d,__s2)))]),null),__h("text",{},__fl([(" · 本设备 " + __s(__x[33](__d,__s2)))]),null)]),null),__fl([((__x[34](__d,__s2)) ? __h("view",{class:"skill-my-rating"},__fl([("我的评分：" + __s(__x[35](__d,__s2)) + " 星" + __s(__x[36](__d,__s2)))]),null) : null)]),__fl([((__x[37](__d,__s2)) ? __h("view",{class:"skill-note"},__fl([("更新：" + __s(__x[37](__d,__s2)))]),null) : null)]),__fl([((__x[38](__d,__s2)) ? __h("view",{class:"skill-note"},__fl([("兼容：" + __s(__x[38](__d,__s2)))]),null) : null)]),__h("view",{class:"version-toggle-row"},__fl([__h("text",{class:"version-toggle","data-key":__x[39](__d,__s2),"onTap":"toggleVersions"},__fl([(__s(__x[40](__d,__s2)))]),null),__h("text",{class:"tiny muted"},__fl([("当前 v" + __s(__x[27](__d,__s2)))]),null)]),null),__fl([((__x[41](__d,__s2)) ? __h("view",{class:"version-panel"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"version-panel-title"},__fl(["版本历史"]),null),__fl([((__x[42](__d,__s2)) ? __h("text",{class:"version-link","data-key":__x[39](__d,__s2),"onTap":"refreshVersions"},__fl(["刷新"]),null) : null)])]),null),__fl([((__x[43](__d,__s2)) ? __h("view",{class:"version-state"},__fl(["正在读取版本历史…"]),null) : ((__x[44](__d,__s2)) ? __h("view",{class:"version-error"},__fl([__h("view",{},__fl([(__s(__x[44](__d,__s2)))]),null),__h("text",{class:"version-link","data-key":__x[39](__d,__s2),"onTap":"retryVersions"},__fl(["重试"]),null)]),null) : __fl([__fl([((__x[45](__d,__s2)) ? __h("view",{class:"version-current"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"version-current-ver"},__fl([("当前版本 v" + __s(__x[46](__d,__s2)))]),null),__fl([((__x[47](__d,__s2)) ? __h("view",{class:"version-current-time"},__fl([(__s(__x[47](__d,__s2)))]),null) : null)])]),null),__fl([((__x[48](__d,__s2)) ? __h("view",{class:"version-current-note"},__fl([("更新说明：" + __s(__x[48](__d,__s2)))]),null) : null)]),__fl([((__x[49](__d,__s2)) ? __h("view",{class:"version-current-note"},__fl([("兼容：" + __s(__x[49](__d,__s2)))]),null) : null)])]),null) : null)]),__fl([((__x[50](__d,__s2)) ? __h("view",{class:"version-state"},__fl(["暂无历史版本记录"]),null) : __fl([__h("view",{class:"version-count"},__fl([("共 " + __s(__x[51](__d,__s2)) + " 条版本记录（最新在前）")]),null),__each(__x[52](__d,__s2),function(ver,index,__s3){return __h("view",{class:"version-row"},__fl([__h("view",{class:"between"},__fl([__h("view",{class:"row gap-8"},__fl([__h("text",{class:"version-num"},__fl([("v" + __s(__x[53](__d,__s3)))]),null),__h("text",{class:"version-action version-action-" + __s(__x[54](__d,__s3))},__fl([(__s(__x[55](__d,__s3)))]),null),__fl([((__x[56](__d,__s3)) ? __h("text",{class:"version-current-tag"},__fl(["当前"]),null) : null)])]),null),__h("text",{class:"version-time"},__fl([(__s(__x[57](__d,__s3)))]),null)]),null),__fl([((__x[58](__d,__s3)) ? __h("view",{class:"version-note"},__fl([("更新说明：" + __s(__x[58](__d,__s3)))]),null) : null)]),__fl([((__x[59](__d,__s3)) ? __h("view",{class:"version-note"},__fl([("兼容：" + __s(__x[59](__d,__s3)))]),null) : null)])]),String(ver["id"]));},function(ver,index,__s3){return String(ver["id"]);},__s2,"ver","index")]))])])))]),__h("view",{class:"version-footnote"},__fl(["版本历史只读；回滚与评分审核由后台管理员操作。"]),null)]),null) : null)]),__h("view",{class:"row gap-12 mt-16 skill-actions"},__fl([__fl([((__x[60](__d,__s2)) ? __h("button",{class:"btn btn-primary btn-sm flex1",disabled:__x[61](__d,__s2),"data-key":__x[39](__d,__s2),"data-action":"install","onTap":"onAction"},__fl([(__s(__x[64](__d,__s2)))]),null) : __fl([__h("button",{class:"btn btn-ghost btn-sm flex1",disabled:__x[61](__d,__s2),"data-key":__x[39](__d,__s2),"data-action":__x[62](__d,__s2),"onTap":"onAction"},__fl([(__s(__x[63](__d,__s2)))]),null),__h("button",{class:"btn btn-danger btn-sm flex1",disabled:__x[61](__d,__s2),"data-key":__x[39](__d,__s2),"data-action":"uninstall","onTap":"onAction"},__fl(["卸载"]),null)]))])]),null),__fl([((__x[65](__d,__s2)) ? __h("view",{class:"skill-rate-box"},__fl([__fl([((__x[66](__d,__s2)) ? __fl([__h("view",{class:"between"},__fl([__h("view",{class:"skill-rate-title"},__fl([(__s(__x[67](__d,__s2)))]),null),__h("view",{class:"stars"},__fl([__each(__x[68](__d,__s2),function(so,index,__s4){return __fl([__h("view",{class:"star " + __s(__x[69](__d,__s4)),"data-key":__x[39](__d,__s4),"data-star":__x[70](__d,__s4),"onTap":"setStars"},__fl(["★"]),null)]);},function(so,index,__s4){return String(so);},__s2,"so","index")]),null)]),null),__h("textarea",{class:"textarea skill-comment",maxlength:"500",value:__x[71](__d,__s2),placeholder:"可选评论（≤500 字）","data-key":__x[39](__d,__s2),"onInput":"onComment"},__fl([]),null),__h("button",{class:"btn btn-primary btn-sm btn-block mt-12",disabled:__x[72](__d,__s2),"data-key":__x[39](__d,__s2),"onTap":"submitRating"},__fl([(__s(__x[73](__d,__s2)))]),null),__h("view",{class:"tiny muted mt-8"},__fl(["评分为 1–5 星；1 星 = 很不满意，5 星 = 非常满意；重复提交会更新我的评分。"]),null)]) : __h("view",{class:"skill-rate-tip"},__fl(["只读权限：仅主人或家人可评分。"]),null))])]),null) : __h("view",{class:"skill-rate-tip"},__fl(["安装后可评分。"]),null))])]),String(item["skillKey"]));},function(item,index,__s2){return String(item["skillKey"]);},{},"item","index")]),null)))]),__h("view",{class:"footer-note"},__fl([("技能按设备生效 · 状态与评分来自后台，不伪造 · 版本 " + __s(__x[74](__d,{})) + "/" + __s(__x[75](__d,{})))]),null)])))])]),null)]);},
+x:[function(__d,__s){try{with(__d||{}){with(__s||{}){return (forbidden);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceName || '当前设备');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (relationLabel ? ' · ' + relationLabel : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.total);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.installed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (stats.enabled);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (devices.length > 1);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceNames);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceIndex);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (deviceNames[deviceIndex] || '选择');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (loading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (error);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!canWrite);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (readOnlyText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (actionError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (lastFailedAction);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (searchKeyword);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (categories);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (activeCategory === item.name ? 'active' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.name);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.count);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!catalog.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!filtered.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filtered);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.iconLetter);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.stateTone ? 'tag-' + item.stateTone : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.stateText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.version);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.sourceText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.category);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.groupName ? ' · ' + item.groupName : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.description || '暂无描述');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.ratingText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceRatingText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.myRating);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.myRating.rating);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.myRating.comment ? ' · ' + item.myRating.comment : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.changelog);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.compatibility);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.skillKey);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.versionOpen ? '收起版本历史' : '查看版本历史');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.versionOpen);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!item.versionsLoading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.versionsLoading);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.versionsError);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.versionCurrent);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.versionCurrent.version);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.versionCurrent.updatedAtText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.versionCurrent.changelog);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.versionCurrent.compatibility);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!item.versions.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.versionCount);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.versions);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ver.version);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ver.actionTone);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ver.actionText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ver.isCurrent);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ver.timeText);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ver.changelog);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ver.compatibility);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!item.installed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (!!actionBusyKey || !canWrite);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.deviceEnabled ? 'disable' : 'enable');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (actionBusyKey === item.skillKey ? '处理中…' : (item.deviceEnabled ? '禁用' : '启用'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (actionBusyKey === item.skillKey ? '处理中…' : '安装');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.installed);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (canWrite);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.myRating ? '更新我的评分' : '给这个技能评分');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (starOptions);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.draftStars >= so ? 'star-on' : '');}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (so);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (item.draftComment);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ratingBusyKey === item.skillKey);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (ratingBusyKey === item.skillKey ? '提交中…' : (item.myRating ? '更新评分' : '提交评分'));}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (filtered.length);}}}catch(err){return '';}},function(__d,__s){try{with(__d||{}){with(__s||{}){return (catalog.length);}}}catch(err){return '';}}]
 });

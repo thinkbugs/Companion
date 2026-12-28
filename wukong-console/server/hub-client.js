@@ -26,7 +26,8 @@ async function request(path, { method = 'GET', body, timeout = 15000, raw = fals
     return { ok: res.ok, status: res.status, data };
   } catch (e) {
     const message = e.name === 'AbortError' ? `Hub 请求超时（${timeout}ms）` : `Hub 不可达：${e.message}`;
-    return { ok: false, status: 503, data: { error: message } };
+    const code = e.name === 'AbortError' ? 'hub_timeout' : 'hub_unreachable';
+    return { ok: false, status: 503, data: { error: message, code } };
   } finally {
     clearTimeout(timer);
   }

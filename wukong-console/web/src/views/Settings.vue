@@ -29,12 +29,44 @@
       <el-tag v-else type="success" effect="plain">已使用 Companion</el-tag>
     </div>
 
+    <div class="card card-pad" id="motion-charging-card" style="margin-bottom: 14px">
+      <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+        <div>
+          <p class="section-title" style="margin: 0">允许充电时执行动作</p>
+          <p class="card-desc" style="margin: 4px 0 0">大厅常插电接待可开启；表演/展示请关闭并拔电。默认关闭以保持现有安全限制。</p>
+        </div>
+        <div class="spacer"></div>
+        <el-switch
+          v-model="motion.allowChargingMotion"
+          :disabled="!auth.can('settings:write')"
+          active-text="允许"
+          inactive-text="禁止"
+        />
+        <el-tag :type="motion.allowChargingMotion ? 'warning' : 'info'" effect="plain">
+          {{ motion.allowChargingMotion ? '当前全局：允许' : '当前全局：禁止（默认）' }}
+        </el-tag>
+        <el-button v-if="auth.can('settings:write')" size="small" type="primary" :loading="motionSaving" @click="saveMotion">保存开关</el-button>
+      </div>
+      <p class="muted" style="font-size: 12px; margin: 8px 0 0">
+        优先级：岗位任务级（config / params / guards）&gt; 设备级覆盖 &gt; 全局开关（默认 false）。保存后会尽力调用 Companion <code>/api/config/reload</code>，离线设备忽略并记录。
+      </p>
+      <div v-if="motion.devices && motion.devices.length" class="muted" style="font-size: 12px; margin-top: 6px">
+        设备生效值：
+        <span v-for="md in motion.devices" :key="md.id" style="margin-right: 12px">
+          {{ md.name || md.sn }}：<b>{{ md.effective ? '允许' : '禁止' }}</b>
+          <span v-if="md.deviceOverride !== null">（设备覆盖）</span>
+          <span v-else-if="md.source === 'global'">（全局）</span>
+          <span v-else>（默认）</span>
+        </span>
+      </div>
+    </div>
+
     <div class="grid grid-2">
       <div class="card card-pad">
         <p class="section-title">数据面</p>
         <div class="kv">
           <span class="k">Hub 地址</span><span class="mono">{{ cfg.hubUrl }}</span>
-          <span class="k">媒体地址</span><span><el-input v-model="mediaBase" :disabled="!auth.can('settings:write')" placeholder="http://192.168.0.23:8802" /></span>
+          <span class="k">媒体地址</span><span><el-input v-model="mediaBase" :disabled="!auth.can('settings:write')" placeholder="http://192.168.1.102:8802" /></span>
           <span class="k">控制面端口</span><span class="mono">{{ cfg.port }}</span>
         </div>
         <p class="card-desc" style="margin-top: 10px">媒体地址必须能被机器人访问（同网段），用于播放合成语音。</p>
@@ -231,6 +263,9 @@ const switching = ref(false);
 const robots = ref([]);
 const mediaBase = ref('');
 const saving = ref(false);
+const motionSaving = ref(false);
+const motionInitial = ref(false);
+const motion = reactive({ allowChargingMotion: false, devices: [] });
 const testing = ref('');
 const testResult = ref(null);
 const providers = reactive({
@@ -250,6 +285,10 @@ async function load() {
     Object.assign(cfg, data.config || {});
     mediaBase.value = cfg.mediaBase || '';
     robots.value = (cfg.robots || []).map((r) => ({ ...r }));
+    const motionData = data.motion || {};
+    motion.allowChargingMotion = !!(motionData.allowChargingMotion !== undefined ? motionData.allowChargingMotion : data.allowChargingMotion);
+    motion.devices = Array.isArray(motionData.devices) ? motionData.devices : [];
+    motionInitial.value = motion.allowChargingMotion;
     hubError.value = data.hub?.error || '';
     const h = data.hub?.providers ? data.hub : null;
     hub.value = h;
@@ -286,6 +325,9 @@ async function save() {
   saving.value = true;
   try {
     const body = { mediaBase: mediaBase.value, robots: robots.value, providers: {}, routing: { ...routing }, skills: { allowHosts: allowHostsText.value.split(',').map((x) => x.trim()).filter(Boolean) }, alerts: { allowHosts: alertsAllowHostsText.value.split(',').map((x) => x.trim()).filter(Boolean) } };
+    if (motion.allowChargingMotion !== motionInitial.value) {
+      body.motion = { allowChargingMotion: motion.allowChargingMotion };
+    }
     for (const kind of ['llm', 'tts', 'asr', 'embedding']) {
       body.providers[kind] = { ...providers[kind] };
       delete body.providers[kind].keySet;
@@ -304,6 +346,24 @@ async function save() {
     ElMessage.error(e.message);
   } finally {
     saving.value = false;
+  }
+}
+
+async function saveMotion() {
+  motionSaving.value = true;
+  try {
+    const r = await api('/api/settings', {
+      method: 'PUT',
+      body: { motion: { allowChargingMotion: !!motion.allowChargingMotion } },
+    });
+    const reloads = Array.isArray(r.reloads) ? r.reloads : [];
+    const offline = reloads.filter((x) => !x.ok && !x.skipped).length;
+    ElMessage.success(offline ? `已保存；${offline} 台设备 Companion 离线，已忽略重载` : '已保存并通知设备重载配置');
+    await load();
+  } catch (e) {
+    ElMessage.error(e.message || '保存失败');
+  } finally {
+    motionSaving.value = false;
   }
 }
 

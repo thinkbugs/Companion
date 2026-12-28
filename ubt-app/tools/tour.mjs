@@ -96,6 +96,8 @@ await evalJs(`(function(){
 })()`);
 await sleep(300);
 await evalJs(`(function(){
+  var alt = document.querySelector('.wx-login-alt');
+  if (alt) { alt.click(); return true; }
   var btns = document.querySelectorAll('button');
   for (var i=0;i<btns.length;i++){ if ((btns[i].innerText||'').indexOf('开发模式登录')>=0){ btns[i].click(); return true; } }
   return false;
@@ -134,6 +136,16 @@ const pages = [
   ['23-contact', 'pages/contact/index'],
   ['24-favorites', 'pages/favorites/index'],
   ['25-bind', 'pages/bind/index'],
+  ['26-jobs', 'pages/jobs/index'],
+  ['27-jobs-detail', 'pages/jobs/detail/index'],
+  ['28-jobs-session', 'pages/jobs/session/index'],
+  ['29-jobs-approvals', 'pages/jobs/approvals/index'],
+  ['30-jobs-reports', 'pages/jobs/reports/index'],
+  ['31-jobs-schedule', 'pages/jobs/schedule/index'],
+  ['32-skills-market', 'pages/skills/market/index'],
+  ['33-music', 'pages/music/index'],
+  ['34-wifi', 'pages/wifi/index'],
+  ['35-forbidden', 'pages/forbidden/index'],
 ];
 for (const [name, route] of pages) {
   await step(name, `wx.navigateTo({url:'/${route}'})`, 1400);

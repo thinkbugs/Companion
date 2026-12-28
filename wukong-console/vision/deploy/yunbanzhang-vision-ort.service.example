@@ -1,0 +1,21 @@
+[Unit]
+Description=YunBanZhang Vision ORT (YOLOv8n COCO + optional phone_stand aux)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/www/wwwroot/yunbanzhang/vision
+Environment=PYTHONUNBUFFERED=1
+Environment=YOLO_ONNX_MODEL=/www/wwwroot/yunbanzhang/vision/yolov8n.onnx
+Environment=YOLO_ONNX_MODEL_AUX=/www/wwwroot/yunbanzhang/vision/models/phone_stand_yolov8n.onnx
+Environment=YOLO_ONNX_CLASSES_AUX=/www/wwwroot/yunbanzhang/vision/models/phone_stand_classes.json
+Environment=ORT_INTRA_THREADS=2
+Environment=ORT_CPU_MEM_ARENA=0
+ExecStart=/www/wwwroot/yunbanzhang/vision/.venv-ort/bin/python -m uvicorn app_ort:app --host 127.0.0.1 --port 8090
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

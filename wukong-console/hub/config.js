@@ -5,9 +5,9 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const DATA_DIR = path.join(ROOT, 'data');
-const FILE = path.join(DATA_DIR, 'hub.config.json');
-const CONSOLE_CFG = path.join(ROOT, 'console.config.json');
+const DATA_DIR = process.env.HUB_DATA_DIR ? path.resolve(process.env.HUB_DATA_DIR) : path.join(ROOT, 'data');
+const FILE = process.env.HUB_CONFIG_FILE ? path.resolve(process.env.HUB_CONFIG_FILE) : path.join(DATA_DIR, 'hub.config.json');
+const CONSOLE_CFG = process.env.WC_CONFIG_FILE ? path.resolve(process.env.WC_CONFIG_FILE) : path.join(ROOT, 'console.config.json');
 const XIAOZHI_CFG = path.join(ROOT, '..', 'xiaozhi-server', 'data', 'config.json');
 
 let cache = null;
@@ -95,10 +95,10 @@ function load() {
     mediaBase: `http://${ip}:8802`,
     robots: Array.isArray(consoleCfg.robots) && consoleCfg.robots.length
       ? consoleCfg.robots
-      : [{ sn: 'EAA000UBT00000000', name: '示例机器人', ip: '192.168.1.100', sdkPort: 8800 }],
+      : [{ sn: 'EAA000UBT00000000', name: '云班长01', ip: '192.168.1.100', sdkPort: 8800 }],
     providers: seedProviders(),
     routing: {
-      topK: 3, minScore: 0, maxInjectChars: 1200, historyTurns: 6,
+      topK: 3, minScore: 0, maxInjectChars: 1200, historyTurns: 6, embeddingTimeoutMs: 800,
       vectorMinScore: 0.35, vectorWeight: 0.6, lexicalWeight: 0.4,
     },
     skills: { allowHosts: ['127.0.0.1', 'localhost'], timeoutMs: 8000 },

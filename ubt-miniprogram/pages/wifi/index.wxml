@@ -1,0 +1,168 @@
+<view class="page wifi-page">
+  <view wx:if="{{loading}}" class="card">
+    <view class="empty"><view class="empty-mark">网</view><view class="empty-title">正在读取设备信息…</view></view>
+  </view>
+
+  <view wx:elif="{{forbidden}}" class="card wifi-forbidden">
+    <view class="empty">
+      <view class="empty-mark">!</view>
+      <view class="empty-title">无权限配置网络</view>
+      <view class="empty-sub">{{forbiddenText || '仅设备主人或同服务站顾问可配置 WiFi 网络'}}</view>
+    </view>
+    <button class="btn btn-primary btn-block" bindtap="goHome">返回首页</button>
+  </view>
+
+  <view wx:elif="{{!device}}" class="card">
+    <view class="empty">
+      <view class="empty-mark"><image class="ico-xl" src="/assets/icons/wifi-jade.png"></image></view>
+      <view class="empty-title">还没有可用设备</view>
+      <view class="empty-sub">请先绑定设备，或由设备主人/服务站顾问操作</view>
+    </view>
+    <button class="btn btn-primary btn-block" bindtap="goHome">返回首页</button>
+  </view>
+
+  <block wx:else>
+    <view class="hero wifi-hero">
+      <view class="between">
+        <view class="flex1">
+          <view class="hero-sub">设备配网 · {{relationLabel}}</view>
+          <view class="hero-title mt-8">网络设置</view>
+          <view class="hero-meta mt-8">{{device.name}}{{device.sn ? ' · ' + device.sn : ''}}</view>
+        </view>
+        <view class="wifi-hero-mark"><image class="ico-lg" src="/assets/icons/qr-code-white.png"></image></view>
+      </view>
+    </view>
+
+    <view wx:if="{{devices.length > 1}}" class="card card-tight mt-16">
+      <view class="list-item">
+        <view class="list-icon"><image class="ico-sm" src="/assets/icons/cpu-jade.png"></image></view>
+        <view class="flex1"><view class="list-title">选择设备</view><view class="list-sub">仅显示你有权限的设备</view></view>
+        <picker mode="selector" range="{{deviceNames}}" value="{{deviceIndex}}" bindchange="pickDevice">
+          <view class="wifi-picker-link">{{deviceNames[deviceIndex] || '选择'}} <text class="chevron">›</text></view>
+        </picker>
+      </view>
+    </view>
+
+    <view id="wifi-status-card" class="section card">
+      <view class="between">
+        <view class="card-title row gap-8"><image class="title-ico" src="/assets/icons/wifi-jade.png"></image>当前网络</view>
+        <text class="wifi-link" bindtap="refreshStatus">{{statusLoading ? '读取中…' : '刷新'}}</text>
+      </view>
+      <view wx:if="{{statusLoading}}" class="wifi-loading">正在读取设备网络状态…</view>
+      <view wx:elif="{{statusError}}" class="wifi-error">
+        <view class="flex1">{{statusError}}</view>
+        <text class="wifi-retry-link" bindtap="refreshStatus">重试</text>
+      </view>
+      <block wx:else>
+        <view wx:if="{{!companionReachable}}" class="wifi-warn mt-12">机器人当前不可直连，以下为最近上报</view>
+        <view wx:if="{{!statusHasNetwork}}" class="wifi-empty">
+          <view class="empty-title">机器人尚未连接 Wi-Fi</view>
+          <view class="empty-sub">可使用下方“在线配置”或“无屏扫码配网”完成配网。</view>
+        </view>
+        <view wx:else class="wifi-status-grid mt-16">
+          <view class="wifi-stat wifi-stat-ssid">
+            <view class="device-label">当前 SSID</view>
+            <view class="wifi-ssid">{{statusInfo.ssid || '—'}}</view>
+          </view>
+          <view class="wifi-stat">
+            <view class="device-label">IP 地址</view>
+            <view class="wifi-stat-value">{{statusInfo.ip || '—'}}</view>
+          </view>
+          <view class="wifi-stat">
+            <view class="device-label">信号强度</view>
+            <view class="wifi-stat-value">{{statusInfo.signalText}}{{statusInfo.signalQuality ? ' · ' + statusInfo.signalQuality : ''}}</view>
+            <view class="wifi-signal-bar"><view class="wifi-signal-fill" style="width: {{statusInfo.signalPct}}%"></view></view>
+          </view>
+          <view class="wifi-stat">
+            <view class="device-label">连接状态</view>
+            <view class="tag tag-{{statusInfo.stateTone}} wifi-state-tag">{{statusInfo.stateText}}</view>
+          </view>
+        </view>
+        <view class="wifi-meta-row">
+          <text class="wifi-meta">数据来源：{{statusInfo.sourceText}}</text>
+          <text wx:if="{{statusInfo.updatedText}}" class="wifi-meta">更新时间：{{statusInfo.updatedText}}</text>
+        </view>
+        <view wx:if="{{companionReachable && statusHasNetwork && statusInfo.ssid}}" class="wifi-forget-row">
+          <text id="wifi-forget-link" class="wifi-forget-link" bindtap="forgetCurrentNetwork">{{forgetting ? '处理中…' : '忘记此网络'}}</text>
+        </view>
+      </block>
+      <view wx:if="{{forgetError}}" class="wifi-error mt-12">{{forgetError}} <text class="wifi-retry-link" bindtap="retryForget">重试</text></view>
+      <view wx:if="{{connectNotice}}" class="wifi-notice mt-12">{{connectNotice}}</view>
+    </view>
+
+    <view id="wifi-online-card" class="section card">
+      <view class="between">
+        <view class="card-title">在线配置</view>
+        <view class="tag tag-jade">Companion 直连</view>
+      </view>
+      <view wx:if="{{onlineDisabled}}" class="wifi-warn mt-12">机器人当前不可直连，在线扫描/连接不可用，请使用下方“无屏扫码配网”。</view>
+      <button id="wifi-scan-btn" class="btn btn-ghost btn-block mt-16" loading="{{scanning}}" disabled="{{scanning || onlineDisabled}}" bindtap="scanWifi">{{scanning ? '正在扫描附近 WiFi…' : '扫描附近 WiFi'}}</button>
+      <view wx:if="{{scanError}}" class="wifi-error mt-12">
+        <view class="flex1">{{scanError}}</view>
+        <text class="wifi-retry-link" bindtap="scanWifi">重试</text>
+      </view>
+      <view wx:if="{{scanNotice}}" class="tiny muted mt-12">{{scanNotice}}</view>
+      <view wx:if="{{networks.length}}" class="wifi-net-list">
+        <view class="tiny muted mt-12">点击选择附近网络，或直接在下方手动输入 SSID。</view>
+        <view wx:for="{{networks}}" wx:key="key" class="wifi-net-row {{selectedSsid === item.ssid ? 'selected' : ''}}" data-index="{{index}}" bindtap="pickNetwork">
+          <view class="flex1">
+            <view class="wifi-net-ssid">{{item.ssid}}</view>
+            <view class="wifi-net-meta">{{item.signalText}}{{item.signalQuality ? ' · ' + item.signalQuality : ''}} · {{item.securityLabel}}</view>
+          </view>
+          <view wx:if="{{item.secured}}" class="tag tag-copper">加密</view>
+          <view wx:else class="tag tag-jade">开放</view>
+          <view wx:if="{{selectedSsid === item.ssid}}" class="wifi-net-selected">已选</view>
+        </view>
+      </view>
+      <view class="wifi-form mt-16">
+        <view class="between">
+          <view class="field-label">WiFi 名称（SSID）</view>
+          <text wx:if="{{statusInfo && statusInfo.ssid}}" class="wifi-link" bindtap="useCurrentSsid">使用当前网络</text>
+        </view>
+        <input id="wifi-ssid-input" class="input" value="{{ssid}}" maxlength="64" placeholder="选择上方网络或手动输入 SSID" bindinput="onSsid" />
+        <view class="field-label">密码（不保存、不记录）</view>
+        <view class="row gap-8">
+          <input id="wifi-password-input" class="input flex1" password="{{!showPassword}}" value="{{password}}" maxlength="64" placeholder="请输入 WiFi 密码（开放网络可留空）" bindinput="onPassword" />
+          <text class="wifi-eye" bindtap="togglePassword">{{showPassword ? '隐藏' : '显示'}}</text>
+        </view>
+        <view class="field-label">加密方式</view>
+        <picker id="wifi-security-picker" mode="selector" range="{{securityLabels}}" value="{{securityIndex}}" bindchange="onSecurity">
+          <view class="picker-field"><text>{{securityLabels[securityIndex]}}</text><text class="chevron">›</text></view>
+        </picker>
+        <button id="wifi-connect-btn" class="btn btn-primary btn-block mt-16" loading="{{connecting}}" disabled="{{connecting || onlineDisabled}}" bindtap="connectWifi">{{connecting ? (connectStepText || '正在连接…') : '连接 WiFi'}}</button>
+        <view wx:if="{{connectError}}" class="wifi-error mt-12">{{connectError}}</view>
+        <view wx:if="{{connectUnknown}}" class="wifi-warn mt-12">连接结果未知，正在查询机器人状态；也可以点击上方“刷新状态”手动确认。</view>
+      </view>
+    </view>
+
+    <view id="wifi-qr-card" class="section card">
+      <view class="between">
+        <view class="card-title row gap-8">
+          <view class="wifi-qr-title-badge"><image class="title-ico" src="/assets/icons/qr-code-white.png"></image></view>
+          无屏扫码配网
+        </view>
+        <view class="tag tag-copper">离线可用</view>
+      </view>
+      <view class="tiny muted mt-8">使用上方填写的 WiFi 名称、密码与加密方式，在本机生成标准 WiFi 二维码；密码不会上传后台或第三方。</view>
+      <view wx:if="{{qrError}}" class="wifi-error mt-12">{{qrError}}</view>
+      <view wx:if="{{qrExpiredNotice}}" class="wifi-warn mt-12">{{qrExpiredNotice}}</view>
+      <button id="wifi-qr-generate" class="btn btn-primary btn-block mt-16" disabled="{{!ssid}}" bindtap="generateQr">生成 WiFi 二维码</button>
+      <view wx:if="{{qrVisible}}" class="wifi-qr-panel">
+        <view class="wifi-qr-box">
+          <canvas type="2d" id="wifi-qr-canvas" class="wifi-qr-canvas"></canvas>
+        </view>
+        <view class="wifi-qr-info">
+          <view class="wifi-qr-ssid">SSID：{{qrSsidText}}</view>
+          <view class="tiny muted">加密：{{qrSecurityText}} · 有效剩余 <text class="wifi-qr-count">{{qrRemainText}}</text></view>
+        </view>
+        <view class="wifi-qr-tip">请把手机屏幕对着机器人摄像头，对机器人说：云班长，配网/扫二维码；二维码临时有效，成功后自动关闭。</view>
+        <view class="row gap-12 mt-16">
+          <button class="btn btn-primary btn-sm flex1" loading="{{qrChecking}}" bindtap="qrCheckConnected">{{qrChecking ? '查询中…' : '已连接，刷新状态'}}</button>
+          <button class="btn btn-ghost btn-sm flex1" bindtap="closeQr">关闭二维码</button>
+        </view>
+      </view>
+    </view>
+
+    <view class="footer-note">网络配置仅限设备主人或同服务站顾问；密码仅用于本次提交或本机二维码，不在日志与证据中保存。</view>
+  </block>
+</view>

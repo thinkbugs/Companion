@@ -3,6 +3,8 @@ package com.ubt.companion;
 import android.content.Context;
 import android.util.Log;
 
+import com.ubt.companion.job.MotionPolicy;
+import com.ubt.companion.job.PosturePolicy;
 import com.ubt.companion.mini.MiniChannel;
 import com.ubt.companion.mini.MiniProto;
 
@@ -20,6 +22,14 @@ public final class SafetyMonitor implements MiniChannel.EventListener {
     private volatile boolean running;
     private volatile int lastDistance = -1;
     private volatile int lastPosture = -1;
+    private volatile long lastPostureAt;
+    private volatile long lastFallAt;
+    private volatile String lastPostureSource = "unknown";
+    private volatile long lastPostureResetAt;
+    private volatile String lastPostureResetReason = "";
+    private volatile long lastPostureRefreshFailedAt;
+    private final Object postureRefreshLock = new Object();
+    private volatile long lastPostureRefreshAt;
     private volatile long lastForwardAt;
     private volatile long lastAvoidAt;
     private volatile long lastStandAt;
@@ -48,8 +58,22 @@ public final class SafetyMonitor implements MiniChannel.EventListener {
         thread.start();
     }
 
-    public synchronized void stop() {
-        running = false;
+    /** Re-enter program mode and resubscribe after the channel reconnects. */
+    public synchronized void resubscribe() {
+        if (!running) {
+            return;
+        }
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                subscribeLoop();
+            }
+        }, "safety-resub");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public synchronized void stop() {        running = false;
         channel.setEventListener(null);
         Thread t = new Thread(new Runnable() {
             @Override
@@ -100,10 +124,115 @@ public final class SafetyMonitor implements MiniChannel.EventListener {
         return lastPosture;
     }
 
+    public long lastPostureAt() {
+        return lastPostureAt;
+    }
+
+    /** Timestamp of the last real posture event reporting a fall (7/8); 0 if never/reset. */
+    public long lastFallAt() {
+        return lastFallAt;
+    }
+
+    public String postureSource() {
+        return lastPostureSource == null ? "unknown" : lastPostureSource;
+    }
+
+    public long postureResetAt() {
+        return lastPostureResetAt;
+    }
+
+    public String postureResetReason() {
+        return lastPostureResetReason == null ? "" : lastPostureResetReason;
+    }
+
+    public long postureRefreshFailedAt() {
+        return lastPostureRefreshFailedAt;
+    }
+
+    public boolean isPostureStale(long now) {
+        return PosturePolicy.isStale(lastPosture, lastPostureAt, lastPostureRefreshFailedAt, now);
+    }
+
+    /**
+     * Explicit manual confirmation ("我已经站好了"/本地 token API) resets a stuck fall posture.
+     * Only allowed while posture is 7/8; clears fall timestamp; records manual_confirm source.
+     */
+    public synchronized boolean manualResetPosture(String reason) {
+        int prev = lastPosture;
+        if (!PosturePolicy.canManualReset(prev)) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        lastPosture = 1;
+        lastPostureAt = now;
+        lastPostureSource = "manual_confirm";
+        lastPostureResetAt = now;
+        lastPostureResetReason = reason == null || reason.trim().isEmpty()
+                ? "manual_confirm" : reason.trim();
+        lastFallAt = 0;
+        lastPostureRefreshFailedAt = 0;
+        Log.i(TAG, "posture manual reset prev=" + prev + " -> 1 source=manual_confirm reason="
+                + lastPostureResetReason + " at=" + now);
+        return true;
+    }
+
     public void debugPosture(int status) {
         int previous = lastPosture;
         lastPosture = status;
+        lastPostureAt = System.currentTimeMillis();
+        lastPostureSource = "event";
         maybeStand(previous, status);
+    }
+
+    public long postureRefreshCooldownRemaining() {
+        return PosturePolicy.cooldownRemaining(lastPostureRefreshAt, System.currentTimeMillis());
+    }
+
+    /**
+     * Re-subscribes posture (cmd 13) once with a bounded timeout and waits up to waitMs
+     * for a fresh event. No unsubscribe, no retry and no enterProgram fallback, so the
+     * channel gate is held at most SUBSCRIBE_TIMEOUT_MS; stop (priority 0) is unaffected.
+     * Repeated calls within REFRESH_COOLDOWN_MS return false immediately.
+     */
+    public boolean refreshPosture(long waitMs) {
+        final long start = System.currentTimeMillis();
+        synchronized (postureRefreshLock) {
+            if (PosturePolicy.inCooldown(lastPostureRefreshAt, start)) {
+                lastPostureRefreshFailedAt = start;
+                Log.i(TAG, "posture refresh skipped: cooldown remaining="
+                        + PosturePolicy.cooldownRemaining(lastPostureRefreshAt, start) + "ms");
+                return false;
+            }
+            lastPostureRefreshAt = start;
+        }
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    MiniChannel.Result r = channel.subscribePosture(true,
+                            PosturePolicy.SUBSCRIBE_TIMEOUT_MS);
+                    Log.i(TAG, "posture refresh resubscribe ok=" + (r != null && r.ok)
+                            + " timedOut=" + (r != null && r.timedOut)
+                            + " code=" + (r != null ? r.code : -1));
+                } catch (Throwable e) {
+                    Log.w(TAG, "posture refresh failed: " + e.getMessage());
+                }
+            }
+        }, "posture-refresh");
+        t.setDaemon(true);
+        t.start();
+        long deadline = start + Math.max(0, waitMs);
+        while (System.currentTimeMillis() < deadline) {
+            if (lastPostureAt >= start) {
+                return true;
+            }
+            sleep(60);
+        }
+        boolean fresh = lastPostureAt >= start;
+        if (!fresh) {
+            lastPostureRefreshFailedAt = start;
+        }
+        return fresh;
     }
 
     public String move(int direction, int step) {
@@ -112,10 +241,27 @@ public final class SafetyMonitor implements MiniChannel.EventListener {
             if (direction == DIR_FORWARD) {
                 lastForwardAt = System.currentTimeMillis();
             }
+            CompanionService.noteMoveAttempt();
             MiniChannel.Result r = channel.move(direction, s);
-            return r.ok ? "ok" : "failed";
+            if (r.ok) {
+                CompanionService.noteMoveOk();
+                return "ok";
+            }
+            if (r.dropped) {
+                Log.i(TAG, "move dropped during wait direction=" + direction);
+                return CompanionService.onSdkDrop(true, "move_drop");
+            }
+            Log.i(TAG, "move direction=" + direction + " code=" + r.code + " timedOut=" + r.timedOut);
+            return MotionPolicy.moveFailure(r.timedOut, r.code);
+        } catch (java.io.IOException e) {
+            Log.w(TAG, "move io error: " + e.getMessage());
+            if (!channel.isConnected()) {
+                return CompanionService.onSdkDrop(true, "move_send_drop");
+            }
+            return MotionPolicy.MOVE_FAILURE;
         } catch (Exception e) {
-            return String.valueOf(e.getMessage());
+            Log.w(TAG, "move error: " + e.getMessage());
+            return MotionPolicy.MOVE_FAILURE;
         }
     }
 
@@ -133,6 +279,16 @@ public final class SafetyMonitor implements MiniChannel.EventListener {
             int status = (int) frame.getLong(1, -1);
             int previous = lastPosture;
             lastPosture = status;
+            if (status >= 0) {
+                lastPostureAt = System.currentTimeMillis();
+                lastPostureSource = "event";
+            }
+            if (status == 7 || status == 8) {
+                lastFallAt = System.currentTimeMillis();
+                if (previous != 7 && previous != 8) {
+                    EmergencyManager.onFallDetected();
+                }
+            }
             maybeStand(previous, status);
             return;
         }

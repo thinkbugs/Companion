@@ -106,10 +106,13 @@ CREATE TABLE IF NOT EXISTS people (
   device_id INTEGER,
   owner_app_user_id INTEGER,
   org_id INTEGER,
+  memory_enabled INTEGER NOT NULL DEFAULT 1,
+  consent_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_people_face ON people(device_id, face_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_people_device_face_uniq ON people(device_id, face_id) WHERE face_id IS NOT NULL AND face_id <> '';
 CREATE TABLE IF NOT EXISTS memory_items (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL,
@@ -676,6 +679,31 @@ CREATE TABLE IF NOT EXISTS call_records (
   call_id TEXT,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS call_contacts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  number TEXT NOT NULL,
+  relation TEXT DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(device_id, number)
+);
+CREATE TABLE IF NOT EXISTS telephony_agent_jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  call_id TEXT NOT NULL,
+  device_id INTEGER,
+  action TEXT NOT NULL,
+  number TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'queued',
+  agent_id TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  claimed_at INTEGER,
+  completed_at INTEGER,
+  result_json TEXT DEFAULT '{}'
+);
 CREATE TABLE IF NOT EXISTS alert_channels (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -1054,6 +1082,8 @@ function ensureColumn(table, column, ddl) {
 ensureColumn('music_tracks', 'robot_synced', 'robot_synced INTEGER DEFAULT 0');
 ensureColumn('music_tracks', 'robot_synced_at', 'robot_synced_at INTEGER');
 ensureColumn('music_tracks', 'robot_file_name', 'robot_file_name TEXT');
+ensureColumn('people', 'memory_enabled', 'memory_enabled INTEGER NOT NULL DEFAULT 1');
+ensureColumn('people', 'consent_at', 'consent_at INTEGER');
 ensureColumn('app_users', 'login_name', 'login_name TEXT');
 ensureColumn('app_users', 'password_hash', 'password_hash TEXT');
 ensureColumn('app_users', 'password_salt', 'password_salt TEXT');
@@ -1073,6 +1103,13 @@ ensureColumn('turns', 'rag_mode', 'rag_mode TEXT');
 ensureColumn('handoffs', 'ticket', 'ticket TEXT');
 ensureColumn('leads', 'org_id', 'org_id INTEGER');
 ensureColumn('device_state', 'companion_online', 'companion_online INTEGER DEFAULT 0');
+ensureColumn('call_records', 'mode', "mode TEXT NOT NULL DEFAULT 'human'");
+ensureColumn('call_records', 'trigger', 'trigger TEXT');
+ensureColumn('call_records', 'emergency', 'emergency INTEGER NOT NULL DEFAULT 0');
+ensureColumn('call_records', 'summary', "summary TEXT DEFAULT ''");
+ensureColumn('call_records', 'ai_spoken', 'ai_spoken INTEGER NOT NULL DEFAULT 0');
+ensureColumn('call_records', 'alert_id', 'alert_id INTEGER');
+ensureColumn('call_records', 'contact_priority', 'contact_priority INTEGER NOT NULL DEFAULT 0');
 ensureColumn('devices', 'protocol', "protocol TEXT NOT NULL DEFAULT 'mini'");
 ensureColumn('devices', 'settings', "settings TEXT DEFAULT '{}'");
 ensureColumn('devices', 'remote_token', 'remote_token TEXT');
@@ -1156,6 +1193,11 @@ CREATE INDEX IF NOT EXISTS idx_leads_org_status ON leads(org_id, status, created
 CREATE INDEX IF NOT EXISTS idx_handoffs_device ON handoffs(device_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_reviews_status ON answer_reviews(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_calls_device ON call_records(device_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_calls_call_id ON call_records(call_id);
+CREATE INDEX IF NOT EXISTS idx_telephony_agent_jobs_status ON telephony_agent_jobs(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_telephony_agent_jobs_claim ON telephony_agent_jobs(status, claimed_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_telephony_agent_jobs_call_action ON telephony_agent_jobs(call_id, action);
+CREATE INDEX IF NOT EXISTS idx_call_contacts_device ON call_contacts(device_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_alerts_device_type ON alerts(device_id, type, created_at);
 CREATE INDEX IF NOT EXISTS idx_leases_group ON speak_leases(group_name, expires_at);
 CREATE INDEX IF NOT EXISTS idx_orch_status ON orchestrations(status, priority, category);
@@ -1464,7 +1506,414 @@ function kvSet(key, value) {
 
 try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_app_users_login_name ON app_users(login_name) WHERE login_name IS NOT NULL"); } catch { /* ignore */ }
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_audit_app_user ON audit_logs(app_user_id, ts)'); } catch { /* ignore */ }
-try { kvSet('schemaVersion', 23); } catch { /* ignore */ }
+
+function migrateV25() {
+  const current = Number(kvGet('schemaVersion', 0)) || 0;
+  if (current >= 25) return;
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    const file = path.join(BACKUP_DIR, `pre-v25-${Date.now()}.db`);
+    fs.copyFileSync(DB_PATH, file);
+    console.log(`schema v25 迁移前备份：${file}`);
+  } catch (e) {
+    throw new Error(`schema v25 备份失败，迁移中止：${e.message}`);
+  }
+  db.exec(`
+CREATE TABLE IF NOT EXISTS job_definitions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'receptionist',
+  description TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'draft',
+  current_version INTEGER NOT NULL DEFAULT 1,
+  config_json TEXT DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL,
+  version INTEGER NOT NULL,
+  manifest_json TEXT DEFAULT '{}',
+  prompt TEXT DEFAULT '',
+  tools_json TEXT DEFAULT '[]',
+  guards_json TEXT DEFAULT '{}',
+  changelog TEXT DEFAULT '',
+  created_by TEXT DEFAULT '',
+  created_at INTEGER NOT NULL,
+  published_at INTEGER,
+  UNIQUE(job_id, version)
+);
+CREATE TABLE IF NOT EXISTS job_tools (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL DEFAULT 'backend',
+  description TEXT DEFAULT '',
+  input_schema TEXT DEFAULT '{}',
+  output_schema TEXT DEFAULT '{}',
+  risk_level TEXT NOT NULL DEFAULT 'low',
+  requires_approval INTEGER NOT NULL DEFAULT 0,
+  timeout_ms INTEGER NOT NULL DEFAULT 15000,
+  idempotent INTEGER NOT NULL DEFAULT 1,
+  endpoint TEXT DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_sessions (
+  id TEXT PRIMARY KEY,
+  job_id INTEGER NOT NULL,
+  job_version INTEGER NOT NULL DEFAULT 1,
+  device_id INTEGER NOT NULL,
+  app_user_id INTEGER,
+  status TEXT NOT NULL DEFAULT 'created',
+  goal TEXT DEFAULT '',
+  params_json TEXT DEFAULT '{}',
+  context_json TEXT DEFAULT '{}',
+  plan_json TEXT DEFAULT '{}',
+  started_at INTEGER,
+  ended_at INTEGER,
+  last_heartbeat_at INTEGER,
+  resume_count INTEGER NOT NULL DEFAULT 0,
+  error TEXT DEFAULT '',
+  parent_session_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_job_sessions_device_status ON job_sessions(device_id, status);
+CREATE INDEX IF NOT EXISTS idx_job_sessions_started ON job_sessions(started_at);
+CREATE TABLE IF NOT EXISTS job_steps (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'act',
+  title TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  input_json TEXT DEFAULT '{}',
+  output_json TEXT DEFAULT '{}',
+  error TEXT DEFAULT '',
+  started_at INTEGER,
+  ended_at INTEGER,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(session_id, seq)
+);
+CREATE TABLE IF NOT EXISTS job_tool_calls (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  step_id TEXT,
+  tool TEXT NOT NULL,
+  args_json TEXT DEFAULT '{}',
+  result_json TEXT DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending',
+  risk_level TEXT NOT NULL DEFAULT 'low',
+  approval_id TEXT,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  latency_ms INTEGER,
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_job_tool_calls_session ON job_tool_calls(session_id, created_at);
+CREATE TABLE IF NOT EXISTS job_observations (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  step_id TEXT,
+  source TEXT NOT NULL DEFAULT 'robot',
+  kind TEXT NOT NULL DEFAULT 'status',
+  payload_json TEXT DEFAULT '{}',
+  media_url TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_job_observations_session ON job_observations(session_id, created_at);
+CREATE TABLE IF NOT EXISTS job_approvals (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  step_id TEXT,
+  tool_call_id TEXT,
+  risk_level TEXT NOT NULL DEFAULT 'high',
+  title TEXT DEFAULT '',
+  detail TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  requested_at INTEGER NOT NULL,
+  expires_at INTEGER,
+  decided_at INTEGER,
+  decided_by TEXT,
+  decision_note TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_job_approvals_status ON job_approvals(status, requested_at);
+CREATE TABLE IF NOT EXISTS job_artifacts (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  step_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'json',
+  url TEXT DEFAULT '',
+  meta_json TEXT DEFAULT '{}',
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  type TEXT NOT NULL DEFAULT 'status',
+  payload_json TEXT DEFAULT '{}',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_job_events_session_seq ON job_events(session_id, seq);
+CREATE TABLE IF NOT EXISTS job_zones (
+  id TEXT PRIMARY KEY,
+  device_id INTEGER,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'station',
+  polygon_json TEXT DEFAULT '{}',
+  config_json TEXT DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_waypoints (
+  id TEXT PRIMARY KEY,
+  zone_id TEXT,
+  name TEXT NOT NULL,
+  order_no INTEGER NOT NULL DEFAULT 0,
+  x REAL DEFAULT 0,
+  y REAL DEFAULT 0,
+  heading REAL DEFAULT 0,
+  marker TEXT DEFAULT '',
+  meta_json TEXT DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS job_shifts (
+  id TEXT PRIMARY KEY,
+  job_id INTEGER NOT NULL,
+  device_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  cron TEXT DEFAULT '',
+  timezone TEXT DEFAULT 'Asia/Shanghai',
+  enabled INTEGER NOT NULL DEFAULT 0,
+  params_json TEXT DEFAULT '{}',
+  last_run_at INTEGER,
+  next_run_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vision_models (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  version TEXT DEFAULT '',
+  classes_json TEXT DEFAULT '[]',
+  endpoint TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at INTEGER NOT NULL
+);
+`);
+  kvSet('schemaVersion', 25);
+  console.log('schema v25 迁移完成：job_* + vision_models');
+}
+migrateV25();
+
+try { if ((Number(kvGet('schemaVersion', 0)) || 0) < 25) kvSet('schemaVersion', 25); } catch { /* ignore */ }
+
+try {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS job_blocked_dates (
+  date TEXT PRIMARY KEY,
+  name TEXT DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_event_triggers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  event_code TEXT NOT NULL,
+  job_id INTEGER NOT NULL,
+  device_id INTEGER,
+  params_json TEXT DEFAULT '{}',
+  cooldown_ms INTEGER NOT NULL DEFAULT 60000,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_triggered_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_job_event_triggers_code ON job_event_triggers(event_code, enabled);
+CREATE TABLE IF NOT EXISTS job_shift_rotations (
+  shift_id TEXT PRIMARY KEY,
+  job_codes_json TEXT DEFAULT '[]',
+  mode TEXT NOT NULL DEFAULT 'sequence',
+  position INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+`);
+} catch (e) {
+  console.log(`调度器表初始化跳过：${e.message}`);
+}
+
+try {
+  const visionCols = db.prepare('PRAGMA table_info(vision_models)').all().map((c) => c.name);
+  const addVisionCols = [
+    ['model_path', "TEXT DEFAULT ''"],
+    ['classes_file', "TEXT DEFAULT ''"],
+    ['updated_at', 'INTEGER'],
+  ];
+  for (const [col, ddl] of addVisionCols) {
+    if (!visionCols.includes(col)) db.exec(`ALTER TABLE vision_models ADD COLUMN ${col} ${ddl}`);
+  }
+} catch (e) {
+  console.log(`vision_models 列初始化跳过：${e.message}`);
+}
+
+try {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS skill_catalog (
+  skill_key TEXT PRIMARY KEY,
+  version TEXT NOT NULL DEFAULT '1.0.0',
+  category TEXT DEFAULT '',
+  icon TEXT DEFAULT '',
+  changelog TEXT DEFAULT '',
+  compatibility TEXT DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'builtin',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS skill_installs (
+  device_id INTEGER NOT NULL,
+  skill_key TEXT NOT NULL,
+  installed INTEGER NOT NULL DEFAULT 1,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (device_id, skill_key)
+);
+CREATE INDEX IF NOT EXISTS idx_skill_installs_skill ON skill_installs(skill_key, installed, enabled);
+CREATE TABLE IF NOT EXISTS skill_ratings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  skill_key TEXT NOT NULL,
+  device_id INTEGER NOT NULL,
+  app_user_id INTEGER NOT NULL,
+  rating INTEGER NOT NULL,
+  comment TEXT NOT NULL DEFAULT '',
+  hidden INTEGER NOT NULL DEFAULT 0,
+  moderated_at INTEGER NOT NULL DEFAULT 0,
+  moderated_by TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (skill_key, device_id, app_user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_skill_ratings_skill ON skill_ratings(skill_key, device_id);
+CREATE TABLE IF NOT EXISTS skill_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  skill_key TEXT NOT NULL,
+  version TEXT NOT NULL,
+  changelog TEXT NOT NULL DEFAULT '',
+  compatibility TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  icon TEXT NOT NULL DEFAULT '',
+  snapshot_json TEXT NOT NULL DEFAULT '{}',
+  action TEXT NOT NULL DEFAULT 'update',
+  created_at INTEGER NOT NULL,
+  created_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_skill_versions_skill ON skill_versions(skill_key, version);
+`);
+} catch (e) {
+  console.log(`技能市场表初始化跳过：${e.message}`);
+}
+
+try {
+  const ratingCols = db.prepare('PRAGMA table_info(skill_ratings)').all().map((c) => c.name);
+  const addRatingCols = [
+    ['hidden', 'INTEGER NOT NULL DEFAULT 0'],
+    ['moderated_at', 'INTEGER NOT NULL DEFAULT 0'],
+    ['moderated_by', "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [col, ddl] of addRatingCols) {
+    if (!ratingCols.includes(col)) db.exec(`ALTER TABLE skill_ratings ADD COLUMN ${col} ${ddl}`);
+  }
+} catch (e) {
+  console.log(`skill_ratings 列初始化跳过：${e.message}`);
+}
+
+function migrateV26() {
+  const current = Number(kvGet('schemaVersion', 0)) || 0;
+  try {
+    db.exec(`
+CREATE TABLE IF NOT EXISTS emergency_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id INTEGER NOT NULL,
+  org_id INTEGER,
+  trigger TEXT NOT NULL DEFAULT 'fall',
+  mode TEXT NOT NULL DEFAULT 'ai',
+  status TEXT NOT NULL DEFAULT 'detected',
+  contact_name TEXT DEFAULT '',
+  contact_number TEXT DEFAULT '',
+  contact_priority INTEGER NOT NULL DEFAULT 0,
+  call_id TEXT DEFAULT '',
+  call_record_id INTEGER,
+  alert_id INTEGER,
+  family_message_id INTEGER,
+  attempt INTEGER NOT NULL DEFAULT 0,
+  contacts_tried TEXT DEFAULT '[]',
+  duration_sec INTEGER NOT NULL DEFAULT 0,
+  summary TEXT DEFAULT '',
+  reason TEXT DEFAULT '',
+  detail_json TEXT DEFAULT '{}',
+  ai_spoken INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  ended_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_emergency_calls_device ON emergency_calls(device_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_emergency_calls_alert ON emergency_calls(alert_id);
+CREATE TABLE IF NOT EXISTS app_notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  app_user_id INTEGER NOT NULL,
+  device_id INTEGER,
+  org_id INTEGER,
+  type TEXT NOT NULL DEFAULT 'emergency_call',
+  title TEXT NOT NULL DEFAULT '',
+  body TEXT DEFAULT '',
+  payload TEXT DEFAULT '{}',
+  related_type TEXT DEFAULT '',
+  related_id INTEGER,
+  read_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_notifications_user ON app_notifications(app_user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_app_notifications_related ON app_notifications(type, related_id);
+`);
+  } catch (e) {
+    console.log(`schema v26 表初始化跳过：${e.message}`);
+  }
+  if (current < 26) {
+    try { kvSet('schemaVersion', 26); } catch { /* ignore */ }
+    console.log('schema v26 迁移完成：call_records 扩展 + emergency_calls + app_notifications');
+  }
+}
+migrateV26();
+
+function migrateV27() {
+  const current = Number(kvGet('schemaVersion', 0)) || 0;
+  try {
+    db.exec(`
+CREATE TABLE IF NOT EXISTS device_wifi_state (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  ssid TEXT DEFAULT '',
+  ip TEXT DEFAULT '',
+  connected INTEGER NOT NULL DEFAULT 0,
+  rssi INTEGER,
+  link_speed INTEGER,
+  frequency INTEGER,
+  source TEXT DEFAULT '',
+  reported_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+`);
+  } catch (e) {
+    console.log(`schema v27 表初始化跳过：${e.message}`);
+  }
+  if (current < 27) {
+    try { kvSet('schemaVersion', 27); } catch { /* ignore */ }
+    console.log('schema v27 迁移完成：device_wifi_state（不存密码）');
+  }
+}
+migrateV27();
 
 module.exports = {
   db, all, get, run, audit, kvGet, kvSet, parseJson, toJson, DB_PATH,

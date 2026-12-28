@@ -50,6 +50,10 @@ function personView(row) {
     name: row.name,
     relation: row.relation || '',
     faceId: row.face_id || '',
+    deviceId: row.device_id || null,
+    ownerAppUserId: row.owner_app_user_id || null,
+    memoryEnabled: Number(row.memory_enabled) !== 0,
+    consentAt: row.consent_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at || row.created_at,
   };
@@ -120,8 +124,20 @@ function ensurePerson({ id, name, relation, faceId, deviceId } = {}) {
   return row;
 }
 
-function activeMemories(personId, limit = 20) {
-  return db.all(
+function updatePerson({ id, name, relation, memoryEnabled } = {}) {
+  const row = getPerson(id);
+  if (!row) return null;
+  const nextName = name !== undefined ? safeText(name, 40) : row.name;
+  if (!nextName) throw new Error('name 不能为空');
+  const nextRelation = relation !== undefined ? safeText(relation, 20) : (row.relation || '');
+  const nextEnabled = memoryEnabled !== undefined ? (memoryEnabled ? 1 : 0) : (Number(row.memory_enabled) !== 0 ? 1 : 0);
+  const consentAt = nextEnabled && !row.consent_at ? now() : row.consent_at;
+  db.run('UPDATE people SET name = ?, relation = ?, memory_enabled = ?, consent_at = ?, updated_at = ? WHERE id = ?',
+    nextName, nextRelation, nextEnabled, consentAt, now(), row.id);
+  return getPerson(row.id);
+}
+
+function activeMemories(personId, limit = 20) {  return db.all(
     `SELECT * FROM memory_items WHERE person_id = ? AND valid_to IS NULL
      ORDER BY confidence DESC, updated_at DESC LIMIT ?`,
     String(personId || ''), Math.max(1, Math.min(100, Number(limit) || 20))
@@ -153,6 +169,7 @@ function addMemory({ personId, type = 'fact', content, confidence = 0.7, sourceS
     id, pid, kind, text, Number.isFinite(conf) ? conf : 0.7, safeText(sourceSession, 120) || null,
     Number(validFrom) || ts, null, deviceId ? Number(deviceId) : null, ts, ts
   );
+  db.run('UPDATE people SET consent_at = COALESCE(consent_at, ?), updated_at = ? WHERE id = ?', ts, ts, pid);
   return { duplicate: false, memory: memoryView(db.get('SELECT * FROM memory_items WHERE id = ?', id)) };
 }
 
@@ -190,6 +207,9 @@ function realtimeContext({ personId, personName, deviceId } = {}) {
   const name = (person && person.name) || safeText(personName, 40) || '家人';
   const relation = (person && person.relation) || '';
   const head = `当前对话对象：${name}${relation ? `（${relation}）` : ''}。`;
+  if (person && Number(person.memory_enabled) === 0) {
+    return `${head}\n该人物已关闭记忆，不要引用任何历史偏好或经历，只使用本次对话内容。`;
+  }
   try {
     const rows = activeMemories(pid, 5);
     if (!rows.length) return `${head}\n暂无已知记忆，不要编造对方的偏好或经历。`;
@@ -242,6 +262,11 @@ function parseJsonObject(text) {
 async function summarizeSession({ personId, sessionId, deviceId, turns } = {}) {
   const pid = safeText(personId, 120);
   if (!pid) return { ok: false, error: 'guest session' };
+  const personRow = getPerson(pid);
+  if (personRow && Number(personRow.memory_enabled) === 0) {
+    if (sessionId) finishSession({ sessionId });
+    return { ok: true, added: 0, disabled: true, summary: '', topics: [] };
+  }
   const list = (Array.isArray(turns) ? turns : []).filter((t) => t && (t.user || t.assistant)).slice(-40);
   if (!list.length) {
     if (sessionId) finishSession({ sessionId });
@@ -312,7 +337,9 @@ function listVisiblePeople(user) {
     args.push(...deviceIds);
   }
   const rows = db.all(
-    `SELECT p.*, (SELECT COUNT(*) FROM memory_items m WHERE m.person_id = p.id AND m.valid_to IS NULL) AS memory_count
+    `SELECT p.*,
+       (SELECT COUNT(*) FROM memory_items m WHERE m.person_id = p.id AND m.valid_to IS NULL) AS memory_count,
+       (SELECT MAX(s.started_at) FROM sessions s WHERE s.person_id = p.id) AS last_seen_at
      FROM people p
      WHERE ${where.join(' OR ')}
      ORDER BY COALESCE(p.updated_at, p.created_at) DESC
@@ -324,8 +351,12 @@ function listVisiblePeople(user) {
     name: p.name,
     relation: p.relation || '',
     faceId: p.face_id || '',
+    deviceId: p.device_id || null,
     memoryCount: Number(p.memory_count) || 0,
-    memoryEnabled: true,
+    memoryEnabled: Number(p.memory_enabled) !== 0,
+    memoryEnabledToggle: true,
+    consentAt: p.consent_at || null,
+    lastSeenAt: p.last_seen_at || p.updated_at || p.created_at,
     updatedAt: p.updated_at || p.created_at,
   }));
 }
@@ -366,7 +397,7 @@ function exportPerson(personId, { includeDeleted = false } = {}) {
 
 module.exports = {
   TYPES, SUMMARY_EVERY_TURNS,
-  getPerson, byFace, ensurePerson, personView,
+  getPerson, byFace, ensurePerson, personView, updatePerson,
   activeMemories, listMemory, addMemory, updateMemory, deleteMemory,
   realtimeContext, startSession, finishSession, getSession, summarizeSession,
   relationForUser, userCanAccessPerson, exportPerson, memoryView, similar, listVisiblePeople,

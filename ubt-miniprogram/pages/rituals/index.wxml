@@ -92,5 +92,5 @@
     <view class="banner mt-24">仪式到点自动开演；电量不足或离线时会在后台记录“未开演”，不会伪造成功。</view>
   </block>
 
-  <view class="footer-note">每日仪式保存在设备排期，可在后台查看执行记录。</view>
+  <view class="footer-note">每日仪式保存在设备排期中，可在后台查看安排。</view>
 </view>

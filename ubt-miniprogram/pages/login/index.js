@@ -108,10 +108,17 @@ Page({
       wx.showToast({ title: '登录成功', icon: 'success' });
       setTimeout(() => wx.switchTab({ url: '/pages/home/index' }), 400);
     } catch (e) {
-      util.toastError(e);
+      this.loginError(e);
     } finally {
       this.setData({ loading: false });
     }
+  },
+  loginError(e) {
+    if (Number(e && e.status) === 429) {
+      wx.showToast({ title: '登录尝试过于频繁，请稍后再试', icon: 'none', duration: 2600 });
+      return;
+    }
+    util.toastError(e);
   },
   async doPasswordLogin() {
     const loginName = String(this.data.loginName || '').trim();
@@ -136,7 +143,7 @@ Page({
       wx.showToast({ title: '登录成功', icon: 'success' });
       setTimeout(() => wx.switchTab({ url: '/pages/home/index' }), 400);
     } catch (e) {
-      util.toastError(e);
+      this.loginError(e);
     } finally {
       this.setData({ passwordLoading: false });
     }

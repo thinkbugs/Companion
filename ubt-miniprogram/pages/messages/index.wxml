@@ -2,16 +2,87 @@
   <view class="msg-hero">
     <view class="between">
       <view>
-        <view class="msg-eyebrow">FAMILY VOICE</view>
-        <view class="msg-title">家人留言</view>
-        <view class="msg-sub">说一句话或录一段声音，让云班长转达给家人</view>
+        <view class="msg-eyebrow">{{isStaff ? 'STATION NOTICES' : 'FAMILY VOICE'}}</view>
+        <view class="msg-title">{{isStaff ? '消息通知' : '家人留言'}}</view>
+        <view class="msg-sub">{{isStaff ? '紧急呼叫与站内通知' : '说一句话或录一段声音，让云班长转达给家人'}}</view>
       </view>
       <view class="msg-hero-icon"><image class="ico-lg" src="/assets/icons/mic-2-white.png"></image></view>
     </view>
-    <view class="msg-device" wx:if="{{device}}">{{device.name}} · {{device.online ? '在线' : '离线，留言会先保存'}}</view>
+    <view class="msg-device" wx:if="{{device}}">{{device.name}} · {{isStaff ? '服务站顾问' : (device.online ? '在线' : '离线，留言会先保存')}}</view>
   </view>
 
-  <view id="msg-voice" wx:if="{{device && (device.relation === 'owner' || device.relation === 'family')}}" class="voice-entry" bindtap="goVoice">
+  <view id="msg-notifications" class="section notif-section">
+    <view class="section-head notif-head">
+      <view class="section-title row gap-8">紧急呼叫通知<view wx:if="{{unreadCount > 0}}" class="notif-badge">{{unreadCount}}</view></view>
+      <view class="notif-head-actions">
+        <text class="notif-refresh" bindtap="refreshNotifications">{{notifLoading ? '加载中…' : '刷新'}}</text>
+        <text wx:if="{{unreadCount > 0}}" class="notif-readall" bindtap="markAllRead">{{notifReadAllBusy ? '处理中…' : '全部已读'}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{notifActionError}}" class="notif-error-banner">
+      <view class="flex1">{{notifActionError}}</view>
+      <view class="notif-error-ops">
+        <text class="notif-retry-link" bindtap="retryNotificationAction">重试</text>
+        <text class="notif-dismiss-link" bindtap="dismissNotificationAction">关闭</text>
+      </view>
+    </view>
+    <view wx:if="{{notifActionNotice}}" class="notif-notice">{{notifActionNotice}}</view>
+
+    <view wx:if="{{notifLoading}}" class="card notif-state-card">
+      <view class="empty small-empty"><view class="empty-mark">铃</view><view class="empty-title">正在读取通知…</view></view>
+    </view>
+    <view wx:elif="{{notifError}}" class="card notif-state-card">
+      <view class="empty small-empty">
+        <view class="empty-mark">!</view>
+        <view class="empty-title">通知暂不可用</view>
+        <view class="empty-sub">{{notifError}}</view>
+      </view>
+      <button class="btn btn-primary btn-block" bindtap="refreshNotifications">重新加载</button>
+    </view>
+    <view wx:elif="{{!notifications.length}}" class="card notif-state-card">
+      <view class="empty small-empty">
+        <view class="empty-mark">铃</view>
+        <view class="empty-title">暂无紧急呼叫通知</view>
+        <view class="empty-sub">收到紧急呼叫或站内通知后会显示在这里</view>
+      </view>
+    </view>
+    <block wx:else>
+      <view wx:for="{{notifications}}" wx:key="id" id="notif-{{item.id}}" class="card notif-card {{item.read ? '' : 'notif-unread'}}" data-id="{{item.id}}" bindtap="openNotification">
+        <view class="between notif-top">
+          <view class="row gap-8 flex1">
+            <view wx:if="{{!item.read}}" class="notif-dot"></view>
+            <view class="notif-title">{{item.title}}</view>
+          </view>
+          <view class="notif-time">{{item.timeText}}</view>
+        </view>
+        <view wx:if="{{item.body}}" class="notif-body">{{item.body}}</view>
+        <view class="notif-meta-row">
+          <text class="tag tag-{{item.statusTone}}">{{item.statusText}}</text>
+          <text wx:if="{{item.deviceName}}" class="notif-meta">{{item.deviceName}}</text>
+          <text wx:if="{{item.contactName || item.contactNumber}}" class="notif-meta">联系人 {{item.contactName}}{{item.contactNumber ? ' ' + item.contactNumber : ''}}</text>
+          <text class="notif-meta">尝试 {{item.attempt}} 次</text>
+        </view>
+        <view wx:if="{{item.expanded}}" class="notif-detail">
+          <view class="notif-detail-row">触发：{{item.triggerText}}</view>
+          <view class="notif-detail-row">模式：{{item.modeText}}</view>
+          <view wx:if="{{item.durationText}}" class="notif-detail-row">持续：{{item.durationText}}</view>
+          <view wx:if="{{item.summary}}" class="notif-detail-row">摘要：{{item.summary}}</view>
+          <view wx:if="{{item.reason}}" class="notif-detail-row">原因：{{item.reason}}</view>
+          <view wx:if="{{!item.read}}" class="notif-detail-row">打开详情后将标记为已读</view>
+        </view>
+        <view class="notif-foot">
+          <text class="notif-type">{{item.typeText}}</text>
+          <view class="row gap-12">
+            <text class="notif-state">{{notifBusyId === item.id ? '标记已读中…' : (item.read ? '已读' : '未读')}}</text>
+            <text class="notif-expand">{{item.expanded ? '收起详情 ˄' : '查看详情 ˅'}}</text>
+          </view>
+        </view>
+      </view>
+    </block>
+  </view>
+
+  <view id="msg-voice" wx:if="{{!isStaff && device && (device.relation === 'owner' || device.relation === 'family')}}" class="voice-entry" bindtap="goVoice">
     <view class="voice-entry-main">
       <view class="voice-entry-title">我的声音</view>
       <view class="voice-entry-sub">{{voiceSub}}</view>
@@ -19,55 +90,57 @@
     <view class="tag tag-{{voiceTone}}">{{voiceTag}}</view>
   </view>
 
-  <view wx:if="{{loading}}" class="card mt-24"><view class="empty"><view class="empty-title">正在读取…</view></view></view>
+  <block wx:if="{{!isStaff}}">
+    <view wx:if="{{loading}}" class="card mt-24"><view class="empty"><view class="empty-title">正在读取…</view></view></view>
 
-  <view wx:elif="{{!device}}" class="card mt-24">
-    <view class="empty"><view class="empty-mark"><image class="ico-xl" src="/assets/icons/mic-2-jade.png"></image></view><view class="empty-title">还没有绑定设备</view></view>
-    <button class="btn btn-primary btn-block" bindtap="goBind">去绑定</button>
-  </view>
+    <view wx:elif="{{!device}}" class="card mt-24">
+      <view class="empty"><view class="empty-mark"><image class="ico-xl" src="/assets/icons/mic-2-jade.png"></image></view><view class="empty-title">还没有绑定设备</view></view>
+      <button class="btn btn-primary btn-block" bindtap="goBind">去绑定</button>
+    </view>
 
-  <block wx:else>
-    <view class="section">
-      <view class="section-head"><view class="section-title">最近留言</view><view class="section-more">{{messages.length}} 条</view></view>
-      <view class="card" wx:if="{{messages.length}}">
-        <view wx:for="{{messages}}" wx:key="id" class="message-item">
-          <view class="message-avatar">{{item.initial}}</view>
-          <view class="flex1">
-            <view class="between">
-              <view class="message-from">{{item.fromName}}</view>
-              <view class="message-time">{{item.timeText}}</view>
-            </view>
-            <view wx:if="{{item.parentName}}" class="reply-ref">回复 {{item.parentName}}</view>
-            <view wx:if="{{item.text}}" class="message-text">{{item.text}}</view>
-            <view class="message-foot">
-              <view class="tag {{item.status === 'played' ? 'tag-jade' : 'tag-copper'}}">{{item.statusText}}</view>
-              <view wx:if="{{item.hasAudio}}" class="tag tag-muted-light">语音</view>
-              <view class="message-reply" data-item="{{item}}" bindtap="replyTo">回复</view>
-              <view class="message-play" data-item="{{item}}" bindtap="play">
-                <image class="ico-sm" src="/assets/icons/play-jade.png"></image>
-                {{item.hasAudio ? '重播声音' : '再播一次'}}
+    <block wx:else>
+      <view class="section">
+        <view class="section-head"><view class="section-title">最近留言</view><view class="section-more">{{messages.length}} 条</view></view>
+        <view class="card" wx:if="{{messages.length}}">
+          <view wx:for="{{messages}}" wx:key="id" class="message-item">
+            <view class="message-avatar">{{item.initial}}</view>
+            <view class="flex1">
+              <view class="between">
+                <view class="message-from">{{item.fromName}}</view>
+                <view class="message-time">{{item.timeText}}</view>
+              </view>
+              <view wx:if="{{item.parentName}}" class="reply-ref">回复 {{item.parentName}}</view>
+              <view wx:if="{{item.text}}" class="message-text">{{item.text}}</view>
+              <view class="message-foot">
+                <view class="tag {{item.status === 'played' ? 'tag-jade' : 'tag-copper'}}">{{item.statusText}}</view>
+                <view wx:if="{{item.hasAudio}}" class="tag tag-muted-light">语音</view>
+                <view class="message-reply" data-item="{{item}}" bindtap="replyTo">回复</view>
+                <view class="message-play" data-item="{{item}}" bindtap="play">
+                  <image class="ico-sm" src="/assets/icons/play-jade.png"></image>
+                  {{item.hasAudio ? '重播声音' : '再播一次'}}
+                </view>
               </view>
             </view>
           </view>
         </view>
+        <view wx:else class="card"><view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/mic-2-jade.png"></image></view><view class="empty-title">还没有留言</view><view class="empty-sub">录一段声音，让云班长替您说出来</view></view></view>
       </view>
-      <view wx:else class="card"><view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/mic-2-jade.png"></image></view><view class="empty-title">还没有留言</view><view class="empty-sub">录一段声音，让云班长替您说出来</view></view></view>
-    </view>
 
-    <view class="card msg-composer">
-      <view wx:if="{{replyTo}}" class="reply-bar">回复 {{replyTo.name}} <text class="reply-cancel" bindtap="cancelReply">取消</text></view>
-      <view class="field-label">写一句想说的话</view>
-      <textarea class="textarea" value="{{text}}" maxlength="200" placeholder="例如：爸，今天降温，记得多穿点。" bindinput="onText"></textarea>
-      <view class="composer-actions">
-        <view class="record-btn {{recording ? 'on' : ''}}" bindtap="toggleRecord">
-          <image class="ico-sm" src="/assets/icons/mic-2-white.png"></image>
-          {{recording ? '停止录音 ' + recordSeconds + 's' : '录一段声音'}}
+      <view class="card msg-composer">
+        <view wx:if="{{replyTo}}" class="reply-bar">回复 {{replyTo.name}} <text class="reply-cancel" bindtap="cancelReply">取消</text></view>
+        <view class="field-label">写一句想说的话</view>
+        <textarea class="textarea" value="{{text}}" maxlength="200" placeholder="例如：爸，今天降温，记得多穿点。" bindinput="onText"></textarea>
+        <view class="composer-actions">
+          <view class="record-btn {{recording ? 'on' : ''}}" bindtap="toggleRecord">
+            <image class="ico-sm" src="/assets/icons/mic-2-white.png"></image>
+            {{recording ? '停止录音 ' + recordSeconds + 's' : '录一段声音'}}
+          </view>
+          <button class="btn btn-primary btn-sm" loading="{{sending}}" bindtap="sendText">发送</button>
         </view>
-        <button class="btn btn-primary btn-sm" loading="{{sending}}" bindtap="sendText">发送</button>
+        <view class="tiny muted mt-12">文字会由云班长播报；录音会保存并由机器人播放给家人听。机器人离线时留言先保存，上线后可重播。</view>
       </view>
-      <view class="tiny muted mt-12">文字会由云班长播报；录音会保存并由机器人播放给家人听。机器人离线时留言先保存，上线后可重播。</view>
-    </view>
+    </block>
   </block>
 
-  <view class="footer-note">家人留言仅绑定设备的家人可见。</view>
+  <view class="footer-note">{{isStaff ? '仅展示与本人账号相关的站内通知，未读状态按账号保存。' : '家人留言仅绑定设备的家人可见；紧急呼叫通知按账号单独展示。'}}</view>
 </view>

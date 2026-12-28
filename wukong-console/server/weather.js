@@ -2,7 +2,18 @@
 
 const db = require('./db');
 
-const TTL = 15 * 60 * 1000;
+function envInt(name, fallback) {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+const TTL = envInt('WEATHER_CACHE_TTL_MS', 15 * 60 * 1000);
+const STALE_TTL = envInt('WEATHER_STALE_TTL_MS', 2 * 3600 * 1000);
+const TIMEOUT_MS = envInt('WEATHER_TIMEOUT_MS', 8000) || 8000;
+const ATTEMPTS = Math.max(1, envInt('WEATHER_ATTEMPTS', 2));
+const RETRY_DELAY_MS = envInt('WEATHER_RETRY_DELAY_MS', 350);
+const FORECAST_BASE = String(process.env.OPEN_METEO_FORECAST_BASE || 'https://api.open-meteo.com').replace(/\/+$/, '');
+const GEOCODE_BASE = String(process.env.OPEN_METEO_GEOCODE_BASE || 'https://geocoding-api.open-meteo.com').replace(/\/+$/, '');
 const cache = new Map();
 
 const WMO = {
@@ -49,13 +60,67 @@ function cleanCity(text) {
     .split(/\s+/).filter(Boolean).pop() || '';
 }
 
+function weatherError(code, message, extra = {}) {
+  const e = new Error(message);
+  e.code = code;
+  Object.assign(e, extra);
+  return e;
+}
+
+function classifyFetchError(e, label) {
+  if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
+    return weatherError('weather_timeout', `${label}请求超时（${TIMEOUT_MS}ms）`, { retryable: true });
+  }
+  return weatherError('weather_unreachable', `${label}网络不可达：${(e && e.message) || e}`, { retryable: true });
+}
+
+async function fetchJsonOnce(url, label) {
+  let res;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch (e) {
+    throw classifyFetchError(e, label);
+  }
+  if (!res.ok) {
+    const code = res.status === 429 ? 'weather_rate_limited' : `weather_http_${res.status}`;
+    throw weatherError(code, `${label} HTTP ${res.status}`, { retryable: res.status === 429 || res.status >= 500 });
+  }
+  try {
+    const j = await res.json();
+    if (!j || typeof j !== 'object') throw new Error('空响应');
+    return j;
+  } catch (e) {
+    throw weatherError('weather_parse_failed', `${label}响应解析失败：${e.message}`, { retryable: true });
+  }
+}
+
+function isRetryable(err) {
+  if (!err) return false;
+  if (typeof err.retryable === 'boolean') return err.retryable;
+  return ['weather_timeout', 'weather_unreachable', 'weather_parse_failed'].includes(err.code);
+}
+
+async function fetchJsonRetry(url, label) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    try {
+      const json = await fetchJsonOnce(url, label);
+      return { json, attempts: attempt };
+    } catch (e) {
+      lastErr = e;
+      e.attempts = attempt;
+      if (attempt >= ATTEMPTS || !isRetryable(e)) break;
+      if (RETRY_DELAY_MS > 0) await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+    }
+  }
+  throw lastErr;
+}
+
 async function geocode(city) {
-  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh&format=json`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(7000) });
-  if (!res.ok) throw new Error(`geocode HTTP ${res.status}`);
-  const j = await res.json();
+  const url = `${GEOCODE_BASE}/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh&format=json`;
+  const { json: j } = await fetchJsonRetry(url, 'geocode');
   const hit = Array.isArray(j.results) ? j.results[0] : null;
-  if (!hit || hit.country_code !== 'CN') throw new Error(`无法确认「${city}」的国内位置`);
+  if (!hit || hit.country_code !== 'CN') throw weatherError('weather_geocode_failed', `无法确认「${city}」的国内位置`, { retryable: false });
   return {
     city: hit.name || city, district: hit.admin2 || '', latitude: hit.latitude, longitude: hit.longitude,
   };
@@ -65,32 +130,31 @@ async function resolveLocation(device, overrideCity) {
   if (overrideCity) {
     const hit = matchLocation(overrideCity);
     if (hit) return { ...hit, source: 'override' };
-    try { return { ...(await geocode(overrideCity)), source: 'geocode' }; } catch (e) { return { error: e.message }; }
+    try { return { ...(await geocode(overrideCity)), source: 'geocode' }; } catch (e) { return { error: e.message, code: e.code || 'weather_geocode_failed', attempts: e.attempts || undefined }; }
   }
   const org = device && device.org_id ? db.get('SELECT * FROM orgs WHERE id = ?', device.org_id) : null;
-  const text = [org && org.region, org && org.name].filter(Boolean).join(' ');
+  if (!org) return { error: '机构未配置城市，请在后台机构管理的“区域”字段填写所在城市', code: 'org_city_missing' };
+  const text = [org && org.region, org && org.name].filter(Boolean).join(' ').trim();
   const hit = matchLocation(text);
   if (hit) return { ...hit, orgName: (org && org.name) || '', source: 'org' };
   const city = cleanCity(text);
-  if (!city) return { error: '机构未配置城市，无法获取天气' };
-  try { return { ...(await geocode(city)), source: 'geocode' }; } catch (e) { return { error: e.message }; }
+  if (!city) return { error: '机构未配置城市，请在后台机构管理的“区域”字段填写所在城市', code: 'org_city_missing' };
+  try { return { ...(await geocode(city)), source: 'geocode' }; } catch (e) { return { error: e.message, code: e.code || 'weather_geocode_failed', attempts: e.attempts || undefined }; }
 }
 
 async function getForDevice(device, overrideCity, opts = {}) {
   const date = opts && opts.date === 'tomorrow' ? 'tomorrow' : 'today';
   const loc = await resolveLocation(device, overrideCity);
-  if (loc.error) return { ok: false, error: loc.error };
+  if (loc.error) return { ok: false, code: loc.code || 'org_city_missing', error: loc.error, attempts: loc.attempts || undefined };
   const key = `${loc.latitude.toFixed(2)},${loc.longitude.toFixed(2)},${date}`;
   const cached = cache.get(key);
   if (cached && Date.now() - cached.at < TTL) return { ...cached.data, cached: true };
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}`
+    const url = `${FORECAST_BASE}/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}`
       + '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m'
       + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max'
       + `&timezone=auto&forecast_days=${date === 'tomorrow' ? 2 : 1}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) throw new Error(`weather HTTP ${res.status}`);
-    const j = await res.json();
+    const { json: j, attempts } = await fetchJsonRetry(url, 'weather');
     const idx = date === 'tomorrow' ? 1 : 0;
     const code = date === 'tomorrow'
       ? Number(j.daily && j.daily.weather_code && j.daily.weather_code[idx])
@@ -124,12 +188,25 @@ async function getForDevice(device, overrideCity, opts = {}) {
       precipitationProbability: precip === null || !Number.isFinite(precip) ? null : precip,
       timezone: j.timezone || '', updatedAt: new Date().toISOString(),
       tip, text: text || `${cityText}${when}的天气暂不完整，请以当地预报为准。`,
-      fetchedAt: Date.now(), cached: false,
+      fetchedAt: Date.now(), cached: false, attempts,
     };
     cache.set(key, { at: Date.now(), data });
     return data;
   } catch (e) {
-    return { ok: false, error: `天气服务暂不可用：${e.message}` };
+    const stale = cache.get(key);
+    if (stale && Date.now() - stale.at <= STALE_TTL) {
+      return {
+        ...stale.data, cached: true, stale: true, staleAgeMs: Date.now() - stale.at,
+        upstreamCode: e.code || 'weather_upstream_failed', upstreamError: e.message,
+      };
+    }
+    return {
+      ok: false,
+      code: e.code || 'weather_upstream_failed',
+      error: e.message || '天气服务暂不可用',
+      attempts: e.attempts || ATTEMPTS,
+      source: loc.source || '',
+    };
   }
 }
 

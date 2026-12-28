@@ -64,4 +64,56 @@ public final class FaceStore {
         Bundle r = ctx.getContentResolver().call(URI, "method_check_state", null, new Bundle());
         return r == null ? -1 : r.getInt("resultCode", -1);
     }
+
+    public static final class Face {
+        public final String id;
+        public final String name;
+
+        Face(String id, String name) {
+            this.id = id == null ? "" : id;
+            this.name = name == null ? "" : name;
+        }
+    }
+
+    /** Sync list from the Sauron provider (method_list), no camera/SDK. */
+    public static java.util.List<Face> list(Context ctx) {
+        java.util.List<Face> out = new ArrayList<Face>();
+        try {
+            Bundle r = ctx.getContentResolver().call(URI, "method_list", null, new Bundle());
+            if (r == null) {
+                return out;
+            }
+            android.util.Log.i("UbFace", "method_list keys=" + r.keySet());
+            String[] keys = new String[]{"faces", "faceList", "faceInfos", "list", "data"};
+            for (String key : keys) {
+                ArrayList<Bundle> rows = r.getParcelableArrayList(key);
+                if (rows == null) {
+                    continue;
+                }
+                for (Bundle row : rows) {
+                    if (row == null) {
+                        continue;
+                    }
+                    String id = row.getString("id");
+                    if (id == null || id.isEmpty()) {
+                        id = row.getString("faceId");
+                    }
+                    if (id == null || id.isEmpty()) {
+                        id = row.getString("_id");
+                    }
+                    String name = row.getString("name");
+                    if (name == null) {
+                        name = row.getString("faceName");
+                    }
+                    out.add(new Face(id, name));
+                }
+                if (!out.isEmpty()) {
+                    break;
+                }
+            }
+        } catch (Throwable e) {
+            android.util.Log.w("UbFace", "provider list failed: " + e.getMessage());
+        }
+        return out;
+    }
 }

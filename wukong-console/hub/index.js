@@ -109,7 +109,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+      'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
       'Access-Control-Allow-Headers': 'content-type,x-hub-token',
     });
     res.end();
@@ -211,13 +211,57 @@ const server = http.createServer(async (req, res) => {
       json(res, 200, result);
       return;
     }
+    const histMatch = pathname.match(/^\/devices\/([^/]+)\/history$/);
+    if (histMatch && (req.method === 'DELETE' || req.method === 'POST')) {
+      const sn = decodeURIComponent(histMatch[1]);
+      let body = {};
+      try { body = await readBody(req); } catch { body = {}; }
+      const historyKey = String(body.historyKey || url.searchParams.get('historyKey') || '').slice(0, 200);
+      const out = hub.clearHistory(sn, historyKey);
+      json(res, 200, { ok: true, sn, historyKey: out.historyKey, cleared: out.cleared });
+      return;
+    }
     const turnMatch = pathname.match(/^\/devices\/([^/]+)\/turn$/);
     if (turnMatch && req.method === 'POST') {
       const sn = decodeURIComponent(turnMatch[1]);
       const body = await readBody(req);
       const text = String(body.text || '').slice(0, 500);
       if (!text) { json(res, 400, { error: 'text 不能为空' }); return; }
-      const result = await hub.turn(sn, text, { speak: body.speak !== false, personKey: body.personKey || '', historyKey: body.historyKey || '' });
+      const common = { speak: body.speak !== false, personKey: body.personKey || '', historyKey: body.historyKey || '' };
+      if (body.stream === true) {
+        const streamStarted = Date.now();
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        });
+        let closed = false;
+        const send = (event, data) => {
+          if (closed) return;
+          try { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { closed = true; }
+        };
+        try {
+          const result = await hub.turn(sn, text, Object.assign({}, common, {
+            streaming: true,
+            onSentence: (sentence) => { if (sentence) send('delta', { text: sentence }); },
+          }));
+          send('done', {
+            ok: true, reply: result.reply, model: result.model, provider: result.provider,
+            sources: result.sources || [], timing: result.timing || null,
+            metrics: result.metrics || null, error: result.error || '',
+          });
+        } catch (e) {
+          log.warn(`stream turn ${sn} failed: ${e.message}`);
+          send('done', {
+            ok: false, error: e.message,
+            timing: { ttftMs: 0, firstSentenceMs: 0, totalMs: Date.now() - streamStarted, toolRounds: 0, provider: '', model: '' },
+          });
+        }
+        if (!closed) { try { res.end(); } catch { /* ignore */ } }
+        return;
+      }
+      const result = await hub.turn(sn, text, common);
       json(res, 200, result);
       return;
     }
@@ -369,7 +413,12 @@ server.listen(cfg.port, cfg.host, () => {
   setInterval(() => media.cleanup(), 3600 * 1000).unref();
 });
 
-process.on('SIGINT', () => { server.close(() => process.exit(0)); });
-process.on('SIGTERM', () => { server.close(() => process.exit(0)); });
+function shutdown() {
+  try { server.closeAllConnections(); } catch { /* ignore */ }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 process.on('unhandledRejection', (e) => log.error(`unhandledRejection: ${e && e.stack ? e.stack : e}`));
 process.on('uncaughtException', (e) => log.error(`uncaughtException: ${e && e.stack ? e.stack : e}`));

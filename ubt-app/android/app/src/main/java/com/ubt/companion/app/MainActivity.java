@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
         s.setTextZoom(100);
-        s.setUserAgentString(s.getUserAgentString() + " UbtCompanionShell/0.20.0");
+        s.setUserAgentString(s.getUserAgentString() + " UbtCompanionShell/0.23.0");
         web.setBackgroundColor(0xFFF4F0E6);
         web.setWebViewClient(new WebViewClient() {
             @Override

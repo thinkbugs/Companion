@@ -57,6 +57,18 @@ class CompanionHttp {
   expression(name) { return this.request('/api/library/play', { type: 'expression', id: String(name || '') }, 15000); }
   behavior(name) { return this.request('/api/library/play', { type: 'behavior', id: String(name || '') }, 60000); }
   stop() { return this.request('/api/stop', {}, 8000); }
+  health() { return this.request('/api/health', {}, 5000); }
+  light(payload = {}) {
+    return this.request('/api/light', {
+      mode: String(payload.mode || 'normal'),
+      color: String(payload.color || ''),
+      duration: payload.duration === undefined ? '' : String(payload.duration),
+      breath: payload.breath === undefined ? '' : String(payload.breath),
+    }, 8000);
+  }
+  privacy(on) { return this.request('/api/privacy', { on: on ? 1 : 0 }, 8000); }
+  wiki(query) { return this.request('/api/wiki', { query: String(query || '') }, 20000); }
+  translate(text, target) { return this.request('/api/translate', { text: String(text || ''), target: String(target || 'en') }, 20000); }
   musicList() { return this.request('/api/music/list', {}, 6000); }
   musicStatus() { return this.request('/api/music/status', {}, 6000); }
   musicPlay(name) { return this.request('/api/music/play', { name: String(name || '') }, 10000); }
@@ -64,11 +76,11 @@ class CompanionHttp {
   musicStop() { return this.request('/api/music/stop', {}, 6000); }
   motionStop() { return this.request('/api/motion/stop', {}, 8000); }
   volume(value) { return this.request('/api/volume', { v: Math.max(0, Math.min(1, Number(value))) }, 6000); }
-  move(dir, step) { return this.request('/api/move', { dir: String(dir || ''), step: Math.max(1, Math.min(9, Number(step) || 3)) }, 15000); }
+  move(dir, step) { return this.request('/api/move', { dir: String(dir || ''), step: Math.max(1, Math.min(10, Number(step) || 3)) }, 15000); }
   reminders() { return this.request('/api/reminders', {}, 6000); }
   reminderAdd(at, text, repeat) { return this.request('/api/reminder/add', { at: Number(at), text: String(text || ''), repeat: repeat || 'none' }, 8000); }
   reminderDelete(id) { return this.request('/api/reminder/delete', { id: Number(id) }, 6000); }
-  faces() { return this.request('/api/face/list', {}, 8000); }
+  faces() { return this.request('/api/face/list', {}, 25000); }
   faceRegister(name) { return this.request('/api/face/register', { name: String(name || '') }, 30000); }
   faceForget(id) { return this.request('/api/face/forget', { id: String(id || '') }, 8000); }
   sensor() { return this.request('/api/sensor', {}, 5000); }

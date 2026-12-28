@@ -2,69 +2,322 @@
   <view wx:if="{{loading}}" class="card"><view class="empty"><view class="empty-mark">云</view><view class="empty-title">正在读取…</view></view></view>
 
   <block wx:elif="{{mode === 'staff'}}">
-    <view class="hero staff-hero">
-      <view class="between">
-        <view class="flex1">
-          <view class="hero-sub">{{dateText}} · {{greeting}}</view>
-          <view class="hero-title mt-8">{{staff && staff.org ? staff.org.name : '服务站工作台'}}</view>
-          <view class="hero-meta mt-8">{{user.nickname}} · 服务站员工</view>
+    <block wx:if="{{staffHomeLoading && !staff}}">
+      <view class="hero staff-hero staff-skeleton-hero">
+        <view class="sk-line sk-light sk-w40"></view>
+        <view class="sk-line sk-light sk-w70 sk-big mt-16"></view>
+        <view class="sk-line sk-light sk-w55 mt-12"></view>
+        <view class="staff-skeleton-device mt-20">
+          <view class="sk-line sk-light sk-w50"></view>
+          <view class="sk-line sk-light sk-w80 mt-12"></view>
         </view>
-        <view class="staff-badge"><image class="ico-md" src="/assets/icons/building-2-white.png"></image></view>
       </view>
-      <view class="staff-stats" wx:if="{{staff}}">
-        <view class="staff-stat"><view class="staff-value">{{staff.stats.online}}/{{staff.devices.length}}</view><view class="staff-label">在线设备</view></view>
-        <view class="staff-stat"><view class="staff-value">{{staff.stats.openAlerts}}</view><view class="staff-label">待处理告警</view></view>
-        <view class="staff-stat"><view class="staff-value">{{staff.stats.pendingHandoffs}}</view><view class="staff-label">转人工</view></view>
-        <view class="staff-stat"><view class="staff-value">{{staff.stats.todayTurns}}</view><view class="staff-label">今日对话</view></view>
+      <view class="card mt-16 staff-skeleton-card">
+        <view class="sk-line sk-w30"></view>
+        <view class="staff-skeleton-kpis mt-16">
+          <view wx:for="{{skeletonKpis}}" wx:key="*this" class="sk-kpi"></view>
+        </view>
       </view>
-    </view>
+      <view class="card mt-16 staff-skeleton-card">
+        <view class="sk-line sk-w45"></view>
+        <view class="sk-line sk-w90 mt-16"></view>
+        <view class="sk-line sk-w75 mt-12"></view>
+      </view>
+      <view class="tiny muted mt-16 text-center">正在读取服务站顾问工作台…</view>
+    </block>
 
-    <view class="section">
-      <view class="section-head"><view class="section-title">今日节目单</view><view class="section-more" bindtap="goStaff">全部</view></view>
-      <view class="card" wx:if="{{schedules.length}}">
-        <view wx:for="{{schedules}}" wx:key="id" class="list-item">
-          <view class="list-icon"><image class="ico-sm" src="/assets/icons/calendar-clock-jade.png"></image></view>
+    <block wx:elif="{{staffHomeError}}">
+      <view class="card mt-16 staff-error-card">
+        <view class="empty">
+          <view class="empty-mark">!</view>
+          <view class="empty-title">顾问工作台暂不可用</view>
+          <view class="empty-sub">{{staffHomeError}}</view>
+          <button class="btn btn-primary btn-block mt-16" bindtap="retryStaffHome">重新加载</button>
+        </view>
+      </view>
+    </block>
+
+    <block wx:else>
+      <view class="hero staff-hero">
+        <view class="between">
           <view class="flex1">
-            <view class="list-title">{{item.timeOfDay}} · {{item.programName}}</view>
-            <view class="list-sub">{{item.deviceName}} · {{item.statusText || '待执行'}}</view>
+            <view class="hero-sub">{{dateText}} · {{greeting}}</view>
+            <view class="hero-title mt-8">服务站顾问工作台</view>
+            <view class="hero-meta mt-8">{{staffOrgName || '服务站'}} · {{user.nickname}} · 服务站顾问</view>
           </view>
-          <view class="tag {{item.lastStatus === 'blocked' ? 'tag-danger' : 'tag-jade'}}">{{item.lastStatus === 'blocked' ? '未开演' : '排期'}}</view>
+          <view class="staff-badge"><image class="ico-md" src="/assets/icons/building-2-white.png"></image></view>
+        </view>
+        <view class="staff-current-device">
+          <block wx:if="{{staffCurrentDevice}}">
+            <view class="between">
+              <view class="row gap-8">
+                <view class="dot {{staffCurrentDevice.online ? 'dot-on' : 'dot-off'}}"></view>
+                <text class="staff-device-name">{{staffCurrentDevice.name}}</text>
+                <text class="tag tag-{{staffCurrentDevice.dutyTone}}">{{staffCurrentDevice.dutyText}}</text>
+              </view>
+              <text class="staff-device-meta">{{staffCurrentDevice.batteryText}}{{staffCurrentDevice.charging ? ' · 充电中' : ''}}</text>
+            </view>
+            <view class="staff-device-sub">{{staffCurrentDevice.onlineText}}{{staffCurrentDevice.personaName ? ' · ' + staffCurrentDevice.personaName : ''}}{{staffCurrentDevice.activeCount ? ' · ' + staffCurrentDevice.activeCount + ' 个岗位进行中' : ''}}</view>
+          </block>
+          <view wx:else class="staff-device-sub">本站暂无可切换设备</view>
+        </view>
+        <scroll-view wx:if="{{staffDevices.length > 1}}" class="staff-device-scroll mt-16" scroll-x>
+          <view wx:for="{{staffDevices}}" wx:key="id" class="staff-device-chip {{item.id === staffSelectedDeviceId ? 'active' : ''}}" data-id="{{item.id}}" bindtap="selectStaffHeroDevice">
+            <view class="dot {{item.online ? 'dot-on' : 'dot-off'}}"></view>
+            <text>{{item.name}}</text>
+          </view>
+        </scroll-view>
+      </view>
+
+      <view wx:if="{{staffActionError}}" class="action-error mt-16">
+        <view class="flex1">{{staffActionError}}</view>
+        <view class="action-error-ops">
+          <text class="action-link" bindtap="retryStaffAction">重试</text>
+          <text class="action-link muted-link" bindtap="dismissStaffAction">关闭</text>
         </view>
       </view>
-      <view wx:else class="card"><view class="empty small-empty"><view class="empty-title">今天还没有排期</view><view class="empty-sub">在后台节目库新增定时节目单</view></view></view>
-    </view>
+      <view wx:if="{{staffActionNotice}}" class="control-notice mt-16">{{staffActionNotice}}</view>
 
-    <view class="section">
-      <view class="section-head"><view class="section-title">本站设备</view><view class="section-more" bindtap="goStaff">管理</view></view>
-      <view class="card" wx:if="{{staff && staff.devices.length}}">
-        <view wx:for="{{staff.devices}}" wx:key="id" class="list-item">
-          <view class="list-icon"><image class="ico-sm" src="/assets/icons/{{item.online ? 'cpu' : 'wifi-off'}}-{{item.online ? 'jade' : 'muted'}}.png"></image></view>
+      <view id="home-staff-notices" class="card staff-notice-entry mt-16" bindtap="goMessages">
+        <view class="row gap-12">
+          <view class="staff-notice-icon"><image class="ico-md" src="/assets/icons/message-circle-jade.png"></image></view>
           <view class="flex1">
-            <view class="list-title">{{item.name}}</view>
-            <view class="list-sub">{{item.online ? '在线' : '离线'}} · {{item.battery === null ? '电量未知' : item.battery + '%'}} · {{item.persona ? item.persona.name : '未配置角色'}}</view>
+            <view class="card-title">消息通知</view>
+            <view class="card-sub">{{unreadNotifications ? unreadNotifications + ' 条未读紧急通知' : '紧急呼叫与站内通知'}}</view>
           </view>
-          <view class="tag tag-jade" data-id="{{item.id}}" bindtap="selectDevice">控制</view>
+          <view class="tag {{unreadNotifications ? 'tag-danger' : 'tag-jade'}}">{{unreadNotifications ? unreadNotifications + ' 未读' : '查看'}}</view>
         </view>
       </view>
-      <view wx:else class="card"><view class="empty small-empty"><view class="empty-title">本站还没有设备</view></view></view>
-    </view>
 
-    <view class="section grid-3">
-      <view class="card quick-card" bindtap="goStaff">
-        <view class="quick-line"><image class="ico-md" src="/assets/icons/ticket-jade.png"></image><view class="quick-title">发码 / 访客</view></view>
-        <view class="quick-sub">主人、家人、访客</view>
+      <view class="section">
+        <view class="section-head"><view class="section-title">工作台概览</view><view class="section-more" bindtap="refreshStaffHome">{{staffHomeUpdatedText ? '更新于 ' + staffHomeUpdatedText + ' · 刷新' : '刷新'}}</view></view>
+        <view class="card staff-kpi-card">
+          <view class="staff-kpi-grid">
+            <view wx:for="{{staffKpis}}" wx:key="key" class="staff-kpi staff-kpi-{{item.key}}">
+              <view class="staff-kpi-value">{{item.value}}</view>
+              <view class="staff-kpi-label">{{item.label}}</view>
+              <view class="staff-kpi-sub">{{item.sub}}</view>
+            </view>
+          </view>
+        </view>
       </view>
-      <view class="card quick-card" bindtap="goStaff">
-        <view class="quick-line"><image class="ico-md" src="/assets/icons/alert-triangle-copper.png"></image><view class="quick-title">告警 / 工单</view></view>
-        <view class="quick-sub">{{staff ? staff.stats.openAlerts : 0}} 条待处理</view>
-      </view>
-      <view class="card quick-card" bindtap="goStaff">
-        <view class="quick-line"><image class="ico-md" src="/assets/icons/users-jade.png"></image><view class="quick-title">排队叫号</view></view>
-        <view class="quick-sub">{{staff && staff.service ? staff.service.tickets.waiting : 0}} 人等待</view>
-      </view>
-    </view>
 
-    <view class="footer-note">服务站工作台 · {{user.nickname}}</view>
+      <view id="home-staff-quick" class="section">
+        <view class="section-head"><view class="section-title">功能模块</view><view class="section-more" bindtap="goStaff">服务台 ›</view></view>
+        <view class="grid-4 staff-module-grid">
+          <view class="service" bindtap="goJobs">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/clipboard-list-jade.png"></image></view>
+            <view class="service-label">岗位中心</view>
+            <view class="service-desc">岗位启动</view>
+          </view>
+          <view class="service" bindtap="goApprovals">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/shield-check-jade.png"></image></view>
+            <view class="service-label">审批中心</view>
+            <view class="service-desc">待审批</view>
+          </view>
+          <view class="service" bindtap="goSchedule">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/calendar-clock-jade.png"></image></view>
+            <view class="service-label">排班管理</view>
+            <view class="service-desc">班次日历</view>
+          </view>
+          <view class="service" bindtap="goReports">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/history-jade.png"></image></view>
+            <view class="service-label">执行记录</view>
+            <view class="service-desc">会话证据</view>
+          </view>
+          <view class="service" bindtap="goSkills">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/sparkles-copper.png"></image></view>
+            <view class="service-label">技能市场</view>
+            <view class="service-desc">安装启停</view>
+          </view>
+          <view class="service" bindtap="goStaff">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/building-2-jade.png"></image></view>
+            <view class="service-label">服务台</view>
+            <view class="service-desc">站内运营</view>
+          </view>
+          <view class="service" bindtap="goStaff">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/ticket-jade.png"></image></view>
+            <view class="service-label">取号叫号</view>
+            <view class="service-desc">排队队列</view>
+          </view>
+          <view class="service" bindtap="goStaff">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/calendar-clock-jade.png"></image></view>
+            <view class="service-label">预约窗口</view>
+            <view class="service-desc">今日预约</view>
+          </view>
+          <view class="service" bindtap="goStaff">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/heart-jade.png"></image></view>
+            <view class="service-label">评价看板</view>
+            <view class="service-desc">服务评价</view>
+          </view>
+          <view class="service" bindtap="goControl">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/gamepad-2-jade.png"></image></view>
+            <view class="service-label">设备运维</view>
+            <view class="service-desc">遥控画面</view>
+          </view>
+          <view class="service" bindtap="goStaff">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/shield-check-jade.png"></image></view>
+            <view class="service-label">发放绑定码</view>
+            <view class="service-desc">主人家人访客</view>
+          </view>
+          <view class="service" bindtap="goStaff">
+            <view class="service-icon"><image class="ico-md" src="/assets/icons/users-jade.png"></image></view>
+            <view class="service-label">家人访客</view>
+            <view class="service-desc">授权管理</view>
+          </view>
+        </view>
+      </view>
+
+      <view id="home-staff-todos" class="section">
+        <view class="section-head"><view class="section-title">今日待办 · 实时</view><view class="section-more" bindtap="goStaff">服务台 ›</view></view>
+
+        <view class="card staff-todo-card">
+          <view class="between"><view class="card-title">进行中岗位</view><view class="tag {{staffSessions.length ? 'tag-jade' : 'tag-muted'}}">{{staffSessions.length}} 个</view></view>
+          <view wx:if="{{staffSessions.length}}">
+            <view wx:for="{{staffSessions}}" wx:key="id" class="list-item staff-todo-item" data-id="{{item.id}}" bindtap="openStaffSession">
+              <view class="list-icon"><image class="ico-sm" src="/assets/icons/clipboard-list-jade.png"></image></view>
+              <view class="flex1">
+                <view class="row gap-8"><view class="list-title">{{item.jobName}}</view><view class="tag tag-{{item.statusTone}}">{{item.statusText}}</view></view>
+                <view class="list-sub">{{item.deviceName}} · 步骤 {{item.progressText}}</view>
+              </view>
+              <text class="chevron">›</text>
+            </view>
+          </view>
+          <view wx:else class="staff-inline-empty">当前没有进行中的岗位会话</view>
+        </view>
+
+        <view class="card staff-todo-card mt-16">
+          <view class="between"><view class="card-title">待审批</view><view class="tag {{staffApprovals.length ? 'tag-copper' : 'tag-muted'}}">{{staffStats.pendingApprovals || 0}} 条</view></view>
+          <view wx:if="{{staffApprovals.length}}">
+            <view wx:for="{{staffApprovals}}" wx:key="id" class="list-item staff-todo-item" bindtap="goApprovals">
+              <view class="list-icon"><image class="ico-sm" src="/assets/icons/shield-check-jade.png"></image></view>
+              <view class="flex1">
+                <view class="row gap-8"><view class="list-title">{{item.title}}</view><view wx:if="{{item.riskText}}" class="tag tag-{{item.riskTone}}">{{item.riskText}}</view></view>
+                <view class="list-sub">{{item.jobName || '岗位动作'}}{{item.deviceName ? ' · ' + item.deviceName : ''}} · {{item.requestedText}}</view>
+              </view>
+              <text class="chevron">›</text>
+            </view>
+            <view class="staff-more-link" bindtap="goApprovals">查看全部待审批 ›</view>
+          </view>
+          <view wx:else class="staff-inline-empty">暂无待审批动作</view>
+        </view>
+
+        <view class="card staff-todo-card mt-16">
+          <view class="between"><view class="card-title">取号叫号</view><view class="section-more" bindtap="goStaff">进入服务台 ›</view></view>
+          <view wx:if="{{staffTickets.length}}">
+            <view wx:for="{{staffTickets}}" wx:key="id" class="list-item staff-todo-item" bindtap="goStaff">
+              <view class="list-icon"><image class="ico-sm" src="/assets/icons/ticket-jade.png"></image></view>
+              <view class="flex1">
+                <view class="row gap-8"><view class="list-title">{{item.ticketNo}} · {{item.serviceLabel || '现场取号'}}</view><view class="tag tag-{{item.statusTone}}">{{item.statusText}}</view></view>
+                <view class="list-sub">{{item.personName || '未留姓名'}}{{item.deviceName ? ' · ' + item.deviceName : ''}}{{item.positionText ? ' · ' + item.positionText : ''}}</view>
+              </view>
+              <text class="chevron">›</text>
+            </view>
+          </view>
+          <view wx:else class="staff-inline-empty">当前无人排队</view>
+        </view>
+
+        <view class="card staff-todo-card mt-16">
+          <view class="between"><view class="card-title">告警与转人工</view><view class="section-more" bindtap="goStaff">服务台处理 ›</view></view>
+          <view class="staff-subhead">待处理告警 · {{staffStats.openAlerts || 0}}</view>
+          <view wx:if="{{staffAlerts.length}}">
+            <view wx:for="{{staffAlerts}}" wx:key="id" class="list-item staff-todo-item" bindtap="goStaff">
+              <view class="list-icon"><image class="ico-sm" src="/assets/icons/alert-triangle-copper.png"></image></view>
+              <view class="flex1">
+                <view class="row gap-8"><view class="list-title">{{item.message}}</view><view class="tag tag-{{item.severityTone}}">{{item.severityLabel}}</view></view>
+                <view class="list-sub">{{item.deviceName || '设备'}} · {{item.timeText}}</view>
+              </view>
+              <text class="chevron">›</text>
+            </view>
+          </view>
+          <view wx:else class="staff-inline-empty">暂无待处理告警</view>
+          <view class="divider"></view>
+          <view class="staff-subhead">转人工 · {{staffStats.pendingHandoffs || 0}}</view>
+          <view wx:if="{{staffHandoffs.length}}">
+            <view wx:for="{{staffHandoffs}}" wx:key="id" class="list-item staff-todo-item" bindtap="goStaff">
+              <view class="list-icon"><image class="ico-sm" src="/assets/icons/user-round-jade.png"></image></view>
+              <view class="flex1">
+                <view class="list-title">{{item.reason}}</view>
+                <view class="list-sub">{{item.deviceName || '设备'}} · {{item.timeText}}</view>
+              </view>
+              <text class="chevron">›</text>
+            </view>
+          </view>
+          <view wx:else class="staff-inline-empty">暂无待转人工工单</view>
+        </view>
+
+        <view class="card staff-todo-card mt-16">
+          <view class="between"><view class="card-title">今日预约</view><view class="tag {{staffAppointments.length ? 'tag-jade' : 'tag-muted'}}">{{staffStats.todayAppointments || 0}} 人</view></view>
+          <view wx:if="{{staffAppointments.length}}">
+            <view wx:for="{{staffAppointments}}" wx:key="id" class="list-item staff-todo-item" bindtap="goStaff">
+              <view class="list-icon"><image class="ico-sm" src="/assets/icons/calendar-clock-jade.png"></image></view>
+              <view class="flex1">
+                <view class="list-title">{{item.slot}} · {{item.name || '未留姓名'}} · {{item.serviceLabel}}</view>
+                <view class="list-sub">{{item.statusText}}{{item.deviceName ? ' · ' + item.deviceName : ''}}</view>
+              </view>
+              <text class="chevron">›</text>
+            </view>
+          </view>
+          <view wx:else class="staff-inline-empty">今天还没有预约</view>
+        </view>
+      </view>
+
+      <view class="section">
+        <view class="section-head"><view class="section-title">今日节目单</view><view class="section-more" bindtap="goStaff">全部 ›</view></view>
+        <view class="card" wx:if="{{staffSchedules.length}}">
+          <view wx:for="{{staffSchedules}}" wx:key="id" class="list-item staff-schedule-item">
+            <view class="list-icon"><image class="ico-sm" src="/assets/icons/calendar-clock-jade.png"></image></view>
+            <view class="flex1">
+              <view class="list-title">{{item.timeOfDay}} · {{item.programName}}</view>
+              <view class="list-sub">{{item.deviceName}} · {{item.statusText}}</view>
+            </view>
+            <button class="btn btn-primary btn-sm staff-run-btn" data-id="{{item.id}}" loading="{{staffRunBusy === item.id}}" disabled="{{!!staffRunBusy}}" bindtap="runStaffProgram">立即开演</button>
+          </view>
+        </view>
+        <view wx:else class="card"><view class="empty small-empty"><view class="empty-title">今天还没有排期</view><view class="empty-sub">在后台节目库新增定时节目单</view></view></view>
+      </view>
+
+      <view class="section">
+        <view class="section-head"><view class="section-title">本站设备</view><view class="section-more" bindtap="goStaff">管理 ›</view></view>
+        <view class="card" wx:if="{{staffDevices.length}}">
+          <view wx:for="{{staffDevices}}" wx:key="id" class="list-item staff-device-row {{item.id === staffSelectedDeviceId ? 'selected' : ''}}" data-id="{{item.id}}" bindtap="selectStaffHeroDevice">
+            <view class="list-icon"><image class="ico-sm" src="/assets/icons/{{item.online ? 'cpu' : 'wifi-off'}}-{{item.online ? 'jade' : 'muted'}}.png"></image></view>
+            <view class="flex1">
+              <view class="row gap-8"><view class="list-title">{{item.name}}</view><view class="tag tag-{{item.dutyTone}}">{{item.dutyText}}</view></view>
+              <view class="list-sub">{{item.onlineText}} · {{item.batteryText}}{{item.charging ? ' · 充电中' : ''}}{{item.personaName ? ' · ' + item.personaName : ''}}</view>
+            </view>
+            <view class="tag tag-jade staff-control-btn" data-id="{{item.id}}" catchtap="controlStaffDevice">控制</view>
+          </view>
+        </view>
+        <view wx:else class="card"><view class="empty small-empty"><view class="empty-title">本站还没有设备</view></view></view>
+      </view>
+
+      <view class="section">
+        <view class="section-head"><view class="section-title">最近评价</view><view class="section-more" bindtap="goStaff">评价看板 ›</view></view>
+        <view class="card staff-review-card">
+          <view class="between">
+            <view>
+              <view class="staff-review-avg">{{staffReviewSummary.avgText}}</view>
+              <view class="tiny muted mt-8">{{staffReviewSummary.count}} 条评价 · 近 7 天</view>
+            </view>
+            <view class="tag tag-jade">服务满意度</view>
+          </view>
+          <view wx:if="{{staffRecentReviews.length}}">
+            <view class="divider"></view>
+            <view wx:for="{{staffRecentReviews}}" wx:key="id" class="staff-review-item">
+              <view class="between">
+                <view class="staff-stars">{{item.stars}}</view>
+                <view class="tiny muted">{{item.timeText}}</view>
+              </view>
+              <view class="staff-review-text">{{item.comment}}</view>
+            </view>
+          </view>
+          <view wx:else class="staff-inline-empty">近 7 天暂无评价</view>
+        </view>
+      </view>
+
+      <view class="footer-note">服务站顾问工作台 · {{user.nickname}}{{staffHomeSource === 'fallback' ? ' · 兼容聚合' : ''}}</view>
+    </block>
   </block>
 
   <block wx:elif="{{!current}}">
@@ -80,7 +333,7 @@
         <view class="empty-sub">向服务站索取 6 位绑定码，或由员工在小程序内生成</view>
       </view>
       <button class="btn btn-primary btn-block" bindtap="goBind">输入绑定码</button>
-      <button wx:if="{{isStaff}}" class="btn btn-ghost btn-block mt-16" bindtap="goStaff">进入服务站工作台</button>
+      <button wx:if="{{isStaff}}" class="btn btn-ghost btn-block mt-16" bindtap="goStaff">进入服务站顾问工作台</button>
     </view>
   </block>
 
@@ -218,6 +471,7 @@
         </view>
         <view wx:if="{{mode === 'owner'}}" class="tag tag-jade" bindtap="goMembers">管理</view>
       </view>
+      <view wx:if="{{unreadNotifications}}" class="notif-home-alert" bindtap="goMessages">紧急呼叫通知 {{unreadNotifications}} 条未读 ›</view>
       <view wx:if="{{mode !== 'visitor'}}" class="row gap-12 mt-16">
         <button class="btn btn-primary btn-sm flex1" bindtap="goMessages">写一句留言</button>
         <button class="btn btn-ghost btn-sm flex1" bindtap="goRituals">每日仪式</button>
@@ -253,7 +507,7 @@
       </view>
       <view wx:if="{{isStaff}}" class="list-item" bindtap="goStaff">
         <view class="list-icon"><image class="ico-sm" src="/assets/icons/building-2-jade.png"></image></view>
-        <view class="flex1"><view class="list-title">服务站工作台</view><view class="list-sub">本站设备、告警、节目单</view></view>
+        <view class="flex1"><view class="list-title">服务站顾问工作台</view><view class="list-sub">岗位、排班、服务台与设备</view></view>
         <text class="chevron">›</text>
       </view>
       <view class="list-item" bindtap="goBind">

@@ -34,6 +34,8 @@ async function call(messages, tools, opts = {}) {
           deltaSeen = true;
           content += ev.text;
           if (opts.onDelta) opts.onDelta(ev.text);
+        } else if (ev.type === 'tool_delta') {
+          if (opts.onToolDelta) opts.onToolDelta();
         } else if (ev.type === 'tool_calls') {
           toolCalls = ev.calls || [];
           if (ev.content) content = ev.content;

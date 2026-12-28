@@ -444,6 +444,11 @@ function stripJsonComments(s) {
 const appJson = JSON.parse(stripJsonComments(read(path.join(SRC, 'app.json'))));
 const pages = appJson.pages;
 const version = (() => {
+  const vf = path.join(ROOT, 'VERSION');
+  if (exists(vf)) {
+    const v = read(vf).trim();
+    if (/^\d+\.\d+\.\d+$/.test(v)) return v;
+  }
   const m = read(path.join(SRC, 'pages/mine/index.js')).match(/version:\s*'([^']+)'/);
   return m ? m[1] : '0.0.0';
 })();

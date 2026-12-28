@@ -1,0 +1,73 @@
+<view class="page">
+  <view wx:if="{{forbidden}}" class="guard-overlay">
+    <view class="guard-card">
+      <view class="guard-mark">!</view>
+      <view class="guard-title">仅服务站顾问可用</view>
+      <view class="guard-sub">当前账号无权访问此页面</view>
+      <view class="guard-note">您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。</view>
+      <button class="btn btn-primary btn-block mt-24" bindtap="goHome">返回首页</button>
+    </view>
+  </view>
+  <view class="seg">
+    <view class="seg-item {{tab === 'pending' ? 'active' : ''}}" data-tab="pending" bindtap="switchTab">待处理<text wx:if="{{pending.length}}" class="seg-count">{{pending.length}}</text></view>
+    <view class="seg-item {{tab === 'handled' ? 'active' : ''}}" data-tab="handled" bindtap="switchTab">已处理</view>
+  </view>
+
+  <view wx:if="{{demo}}" class="demo-banner mt-16">
+    <view class="demo-tag">演示数据</view>
+    <view class="flex1">审批接口尚未就绪，同意/拒绝只在本机生效，不会驱动机器人。</view>
+  </view>
+
+  <block wx:if="{{loading}}">
+    <view class="card mt-16"><view class="empty"><view class="empty-mark">审</view><view class="empty-title">正在读取审批…</view></view></view>
+  </block>
+
+  <block wx:elif="{{error}}">
+    <view class="card mt-16">
+      <view class="empty"><view class="empty-mark">!</view><view class="empty-title">审批服务暂不可用</view><view class="empty-sub">{{error}}</view></view>
+      <button class="btn btn-primary btn-block" bindtap="retry">重新加载</button>
+    </view>
+  </block>
+
+  <block wx:elif="{{tab === 'pending'}}">
+    <view wx:if="{{!pending.length}}" class="card mt-16">
+      <view class="empty">
+        <view class="empty-mark"><image class="ico-lg" src="/assets/icons/shield-check-jade.png"></image></view>
+        <view class="empty-title">没有待审批事项</view>
+        <view class="empty-sub">高风险动作会在这里等待您确认，超时默认拒绝。</view>
+      </view>
+    </view>
+    <view wx:for="{{pending}}" wx:key="id" class="card approval-card mt-16">
+      <view class="between">
+        <view class="approval-title">{{item.title}}</view>
+        <view wx:if="{{item.riskText}}" class="tag tag-danger">{{item.riskText}}</view>
+      </view>
+      <view class="approval-detail">{{item.detail || '该动作需要人工确认后才能继续。'}}</view>
+      <view class="approval-meta">{{item.jobName || '岗位会话'}}{{item.deviceName ? ' · ' + item.deviceName : ''}} · 发起于 {{item.requestedText}}</view>
+      <view wx:if="{{item.remainText}}" class="countdown {{item.expired ? 'danger-text' : ''}}">{{item.remainText}}</view>
+      <view class="row gap-12 mt-16">
+        <button class="btn btn-ghost btn-sm flex1" data-id="{{item.id}}" data-decision="rejected" disabled="{{busyId === item.id || item.expired}}" bindtap="decide">拒绝</button>
+        <button class="btn btn-primary btn-sm flex1" data-id="{{item.id}}" data-decision="approved" disabled="{{busyId === item.id || item.expired}}" bindtap="decide">同意</button>
+      </view>
+      <view class="session-link" data-session="{{item.sessionId}}" bindtap="openSession">查看会话 {{item.sessionId}} ›</view>
+    </view>
+    <view class="footer-note">审批超时默认拒绝 · 全过程留痕</view>
+  </block>
+
+  <block wx:else>
+    <view wx:if="{{handledUnsupported}}" class="banner mt-16">当前后台仅支持查询待处理审批，历史记录请在后台查看。</view>
+    <view wx:if="{{!handled.length && !handledUnsupported}}" class="card mt-16">
+      <view class="empty"><view class="empty-title">还没有处理记录</view><view class="empty-sub">同意或拒绝后会出现在这里。</view></view>
+    </view>
+    <view wx:for="{{handled}}" wx:key="id" class="card history-card mt-16">
+      <view class="between">
+        <view class="approval-title">{{item.title}}</view>
+        <view class="tag {{item.status === 'approved' ? 'tag-jade' : (item.status === 'rejected' ? 'tag-danger' : '')}}">{{item.statusText}}</view>
+      </view>
+      <view class="approval-detail">{{item.detail || ''}}</view>
+      <view class="approval-meta">{{item.jobName || '岗位会话'}} · 处理于 {{item.decidedText}}</view>
+      <view wx:if="{{item.decisionNote}}" class="decision-note">备注：{{item.decisionNote}}</view>
+      <view class="session-link" data-session="{{item.sessionId}}" bindtap="openSession">查看会话 ›</view>
+    </view>
+  </block>
+</view>

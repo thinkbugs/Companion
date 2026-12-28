@@ -1,0 +1,190 @@
+<view class="page">
+  <view wx:if="{{forbidden}}" class="guard-overlay">
+    <view class="guard-card">
+      <view class="guard-mark">!</view>
+      <view class="guard-title">仅服务站顾问可用</view>
+      <view class="guard-sub">当前账号无权访问此页面</view>
+      <view class="guard-note">您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。</view>
+      <button class="btn btn-primary btn-block mt-24" bindtap="goHome">返回首页</button>
+    </view>
+  </view>
+  <view class="hero skill-hero">
+    <view class="between">
+      <view class="flex1">
+        <view class="hero-sub">按设备安装、启停与评价技能</view>
+        <view class="hero-title mt-8">技能市场</view>
+        <view class="hero-meta mt-8">{{deviceName || '当前设备'}}{{relationLabel ? ' · ' + relationLabel : ''}}</view>
+      </view>
+      <view class="skill-hero-mark"><image class="ico-lg" src="/assets/icons/sparkles-white.png"></image></view>
+    </view>
+    <view class="skill-stats mt-20">
+      <view class="skill-stat"><view class="skill-stat-value">{{stats.total}}</view><view class="skill-stat-label">技能总数</view></view>
+      <view class="skill-stat"><view class="skill-stat-value">{{stats.installed}}</view><view class="skill-stat-label">已安装</view></view>
+      <view class="skill-stat"><view class="skill-stat-value">{{stats.enabled}}</view><view class="skill-stat-label">生效中</view></view>
+    </view>
+  </view>
+
+  <view wx:if="{{devices.length > 1}}" class="card card-tight mt-16">
+    <view class="list-item skill-device-row">
+      <view class="list-icon"><image class="ico-sm" src="/assets/icons/cpu-jade.png"></image></view>
+      <view class="flex1"><view class="list-title">查看设备</view><view class="list-sub">技能安装状态按设备独立保存</view></view>
+      <picker mode="selector" range="{{deviceNames}}" value="{{deviceIndex}}" bindchange="pickDevice">
+        <view class="skill-device-pick">{{deviceNames[deviceIndex] || '选择'}} <text class="chevron">›</text></view>
+      </picker>
+    </view>
+  </view>
+
+  <block wx:if="{{loading}}">
+    <view class="card mt-16"><view class="empty"><view class="empty-mark">技</view><view class="empty-title">正在读取技能目录…</view></view></view>
+  </block>
+
+  <block wx:elif="{{error}}">
+    <view class="card mt-16">
+      <view class="empty">
+        <view class="empty-mark">!</view>
+        <view class="empty-title">技能市场暂不可用</view>
+        <view class="empty-sub">{{error}}</view>
+      </view>
+      <button class="btn btn-primary btn-block" bindtap="retryLoad">重新加载</button>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view wx:if="{{!canWrite}}" class="banner mt-16">
+      <view class="flex1">{{readOnlyText}}</view>
+    </view>
+
+    <view wx:if="{{actionError}}" class="action-error mt-16">
+      <view class="flex1">{{actionError}}</view>
+      <view class="action-error-ops">
+        <text wx:if="{{lastFailedAction}}" class="action-link" bindtap="retryLastAction">重试</text>
+        <text class="action-link" bindtap="refreshCatalog">刷新目录</text>
+        <text class="action-link muted-link" bindtap="dismissError">关闭</text>
+      </view>
+    </view>
+
+    <view class="card card-tight mt-16 skill-search-card">
+      <view class="row gap-12">
+        <input class="input flex1 skill-search" value="{{searchKeyword}}" placeholder="搜索技能名称、描述或标识" confirm-type="search" bindinput="onSearch" />
+        <text wx:if="{{searchKeyword}}" class="skill-clear" bindtap="clearSearch">清除</text>
+      </view>
+    </view>
+
+    <scroll-view class="chip-scroll mt-16" scroll-x>
+      <view wx:for="{{categories}}" wx:key="name" class="chip {{activeCategory === item.name ? 'active' : ''}}" data-name="{{item.name}}" bindtap="pickCategory">{{item.name}} {{item.count}}</view>
+    </scroll-view>
+
+    <view wx:if="{{!catalog.length}}" class="card mt-16">
+      <view class="empty">
+        <view class="empty-mark"><image class="ico-lg" src="/assets/icons/sparkles-copper.png"></image></view>
+        <view class="empty-title">当前设备暂无可用技能</view>
+        <view class="empty-sub">后台尚未发布技能目录，稍后刷新试试。</view>
+        <button class="btn btn-ghost btn-sm mt-16" bindtap="refreshCatalog">刷新目录</button>
+      </view>
+    </view>
+
+    <view wx:elif="{{!filtered.length}}" class="card mt-16">
+      <view class="empty">
+        <view class="empty-mark">?</view>
+        <view class="empty-title">没有匹配的技能</view>
+        <view class="empty-sub">试试其他关键词或分类。</view>
+        <button class="btn btn-ghost btn-sm mt-16" bindtap="clearFilters">清除筛选</button>
+      </view>
+    </view>
+
+    <view wx:else>
+      <view wx:for="{{filtered}}" wx:key="skillKey" class="card skill-card mt-16">
+        <view class="row gap-12">
+          <view class="skill-icon">{{item.iconLetter}}</view>
+          <view class="flex1">
+            <view class="row gap-8 wrap">
+              <view class="skill-name">{{item.name}}</view>
+              <view class="tag {{item.stateTone ? 'tag-' + item.stateTone : ''}}">{{item.stateText}}</view>
+            </view>
+            <view class="skill-meta">v{{item.version}} · {{item.sourceText}} · {{item.category}}{{item.groupName ? ' · ' + item.groupName : ''}}</view>
+          </view>
+        </view>
+
+        <view class="skill-desc">{{item.description || '暂无描述'}}</view>
+        <view class="skill-rating-line">
+          <text>综合 {{item.ratingText}}</text>
+          <text> · 本设备 {{item.deviceRatingText}}</text>
+        </view>
+        <view wx:if="{{item.myRating}}" class="skill-my-rating">我的评分：{{item.myRating.rating}} 星{{item.myRating.comment ? ' · ' + item.myRating.comment : ''}}</view>
+        <view wx:if="{{item.changelog}}" class="skill-note">更新：{{item.changelog}}</view>
+        <view wx:if="{{item.compatibility}}" class="skill-note">兼容：{{item.compatibility}}</view>
+
+        <view class="version-toggle-row">
+          <text class="version-toggle" data-key="{{item.skillKey}}" bindtap="toggleVersions">{{item.versionOpen ? '收起版本历史' : '查看版本历史'}}</text>
+          <text class="tiny muted">当前 v{{item.version}}</text>
+        </view>
+        <view wx:if="{{item.versionOpen}}" class="version-panel">
+          <view class="between">
+            <view class="version-panel-title">版本历史</view>
+            <text wx:if="{{!item.versionsLoading}}" class="version-link" data-key="{{item.skillKey}}" bindtap="refreshVersions">刷新</text>
+          </view>
+          <view wx:if="{{item.versionsLoading}}" class="version-state">正在读取版本历史…</view>
+          <view wx:elif="{{item.versionsError}}" class="version-error">
+            <view>{{item.versionsError}}</view>
+            <text class="version-link" data-key="{{item.skillKey}}" bindtap="retryVersions">重试</text>
+          </view>
+          <block wx:else>
+            <view wx:if="{{item.versionCurrent}}" class="version-current">
+              <view class="between">
+                <view class="version-current-ver">当前版本 v{{item.versionCurrent.version}}</view>
+                <view wx:if="{{item.versionCurrent.updatedAtText}}" class="version-current-time">{{item.versionCurrent.updatedAtText}}</view>
+              </view>
+              <view wx:if="{{item.versionCurrent.changelog}}" class="version-current-note">更新说明：{{item.versionCurrent.changelog}}</view>
+              <view wx:if="{{item.versionCurrent.compatibility}}" class="version-current-note">兼容：{{item.versionCurrent.compatibility}}</view>
+            </view>
+            <view wx:if="{{!item.versions.length}}" class="version-state">暂无历史版本记录</view>
+            <block wx:else>
+              <view class="version-count">共 {{item.versionCount}} 条版本记录（最新在前）</view>
+              <view wx:for="{{item.versions}}" wx:for-item="ver" wx:key="id" class="version-row">
+                <view class="between">
+                  <view class="row gap-8">
+                    <text class="version-num">v{{ver.version}}</text>
+                    <text class="version-action version-action-{{ver.actionTone}}">{{ver.actionText}}</text>
+                    <text wx:if="{{ver.isCurrent}}" class="version-current-tag">当前</text>
+                  </view>
+                  <text class="version-time">{{ver.timeText}}</text>
+                </view>
+                <view wx:if="{{ver.changelog}}" class="version-note">更新说明：{{ver.changelog}}</view>
+                <view wx:if="{{ver.compatibility}}" class="version-note">兼容：{{ver.compatibility}}</view>
+              </view>
+            </block>
+          </block>
+          <view class="version-footnote">版本历史只读；回滚与评分审核由后台管理员操作。</view>
+        </view>
+
+        <view class="row gap-12 mt-16 skill-actions">
+          <button wx:if="{{!item.installed}}" class="btn btn-primary btn-sm flex1" disabled="{{!!actionBusyKey || !canWrite}}" data-key="{{item.skillKey}}" data-action="install" bindtap="onAction">{{actionBusyKey === item.skillKey ? '处理中…' : '安装'}}</button>
+          <block wx:else>
+            <button class="btn btn-ghost btn-sm flex1" disabled="{{!!actionBusyKey || !canWrite}}" data-key="{{item.skillKey}}" data-action="{{item.deviceEnabled ? 'disable' : 'enable'}}" bindtap="onAction">{{actionBusyKey === item.skillKey ? '处理中…' : (item.deviceEnabled ? '禁用' : '启用')}}</button>
+            <button class="btn btn-danger btn-sm flex1" disabled="{{!!actionBusyKey || !canWrite}}" data-key="{{item.skillKey}}" data-action="uninstall" bindtap="onAction">卸载</button>
+          </block>
+        </view>
+
+        <view wx:if="{{item.installed}}" class="skill-rate-box">
+          <block wx:if="{{canWrite}}">
+            <view class="between">
+              <view class="skill-rate-title">{{item.myRating ? '更新我的评分' : '给这个技能评分'}}</view>
+              <view class="stars">
+                <block wx:for="{{starOptions}}" wx:for-item="so" wx:key="*this">
+                  <view class="star {{item.draftStars >= so ? 'star-on' : ''}}" data-key="{{item.skillKey}}" data-star="{{so}}" bindtap="setStars">★</view>
+                </block>
+              </view>
+            </view>
+            <textarea class="textarea skill-comment" maxlength="500" value="{{item.draftComment}}" placeholder="可选评论（≤500 字）" data-key="{{item.skillKey}}" bindinput="onComment"></textarea>
+            <button class="btn btn-primary btn-sm btn-block mt-12" disabled="{{ratingBusyKey === item.skillKey}}" data-key="{{item.skillKey}}" bindtap="submitRating">{{ratingBusyKey === item.skillKey ? '提交中…' : (item.myRating ? '更新评分' : '提交评分')}}</button>
+            <view class="tiny muted mt-8">评分为 1–5 星；1 星 = 很不满意，5 星 = 非常满意；重复提交会更新我的评分。</view>
+          </block>
+          <view wx:else class="skill-rate-tip">只读权限：仅主人或家人可评分。</view>
+        </view>
+        <view wx:else class="skill-rate-tip">安装后可评分。</view>
+      </view>
+    </view>
+
+    <view class="footer-note">技能按设备生效 · 状态与评分来自后台，不伪造 · 版本 {{filtered.length}}/{{catalog.length}}</view>
+  </block>
+</view>

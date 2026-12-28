@@ -1,5 +1,17 @@
 const api = require('../../utils/api');
 const util = require('../../utils/util');
+const role = require('../../utils/role');
+const jutil = require('../../utils/jobs-util');
+const staffHomeUtil = require('../../utils/staff-home');
+
+function two(n) { return String(n).padStart(2, '0'); }
+function clockText() {
+  const d = new Date();
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+function dateKey(d) {
+  return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+}
 
 const ICON = {
   迎宾接待: 'medal', 分流引导: 'map-pin', 政策服务: 'clipboard-list', 招聘就业: 'graduation-cap',
@@ -35,7 +47,35 @@ Page({
     isStaff: false,
     staff: null,
     schedules: [],
+    staffHomeLoading: false,
+    staffHomeError: '',
+    staffHomeSource: '',
+    staffHomeUpdatedText: '',
+    staffOrgName: '',
+    staffDevices: [],
+    staffSelectedDeviceId: 0,
+    staffCurrentDevice: null,
+    staffKpis: [],
+    staffStats: {},
+    staffSessions: [],
+    staffApprovals: [],
+    staffTickets: [],
+    staffAlerts: [],
+    staffHandoffs: [],
+    staffAppointments: [],
+    staffSchedules: [],
+    staffReviewSummary: { count: 0, avgText: '暂无评分' },
+    staffRecentReviews: [],
+    skeletonKpis: [1, 2, 3, 4, 5, 6, 7, 8],
+    unreadNotifications: 0,
+    staffRunBusy: 0,
+    staffActionError: '',
+    staffActionNotice: '',
+    staffRetryRunId: 0,
     expiresText: '',
+    activeJobs: 0,
+    pendingApprovals: 0,
+    jobsReady: false,
     quick: [
       { key: 'hello', label: '打个招呼', icon: 'hand', tone: '' },
       { key: 'salute', label: '敬礼', icon: 'medal', tone: 'copper' },
@@ -58,6 +98,12 @@ Page({
   },
   onPullDownRefresh() {
     this.refresh().then(() => wx.stopPullDownRefresh());
+  },
+  onHide() {
+    this.stopStaffTimer();
+  },
+  onUnload() {
+    this.stopStaffTimer();
   },
   greetingOf(hour) {
     if (hour < 6) return '夜深了';
@@ -84,9 +130,11 @@ Page({
       app.setDevices(me.devices || []);
       const devices = me.devices || [];
       let current = devices.find((d) => d.id === app.globalData.deviceId) || devices[0] || null;
-      const mode = me.user.role === 'staff' ? 'staff' : ((current && current.relation) || 'owner');
+      const isStaff = role.isStaff(me.user);
+      const mode = isStaff ? 'staff' : ((current && current.relation) || 'owner');
       const hour = new Date().getHours();
       const ritual = this.ritualForHour(hour);
+      try { wx.setNavigationBarTitle({ title: isStaff ? '服务站顾问工作台' : '云班长' }); } catch (e) { /* ignore */ }
       this.setData({
         user: me.user,
         devices,
@@ -96,7 +144,7 @@ Page({
         greeting: this.greetingOf(hour),
         dateText: this.dateText(),
         relationText: current ? util.relationLabel(current.relation) : '',
-        isStaff: me.user.role === 'staff',
+        isStaff,
         loading: false,
         alert: null,
         lastTurn: null,
@@ -111,14 +159,44 @@ Page({
         health: [],
         staff: null,
         schedules: [],
+        staffHomeLoading: isStaff,
+        staffHomeError: '',
+        staffHomeSource: '',
+        staffHomeUpdatedText: '',
+        staffOrgName: '',
+        staffDevices: [],
+        staffSelectedDeviceId: 0,
+        staffCurrentDevice: null,
+        staffKpis: [],
+        staffStats: {},
+        staffSessions: [],
+        staffApprovals: [],
+        staffTickets: [],
+        staffAlerts: [],
+        staffHandoffs: [],
+        staffAppointments: [],
+        staffSchedules: [],
+        staffReviewSummary: { count: 0, avgText: '暂无评分' },
+        staffRecentReviews: [],
+        unreadNotifications: 0,
+        staffRunBusy: 0,
+        staffActionError: '',
+        staffActionNotice: '',
+        staffRetryRunId: 0,
         expiresText: '',
+        activeJobs: 0,
+        pendingApprovals: 0,
+        jobsReady: false,
       });
-      if (current) {
+      this.loadUnreadNotifications();
+      if (isStaff) {
+        this.stopStaffTimer();
+        await this.loadStaffHome(false);
+      } else if (current) {
         app.setDevice(current.id);
         await this.loadDevice(current, mode, ritual);
         await this.loadPrograms(current, ritual, mode);
       }
-      if (me.user.role === 'staff') await this.loadStaff();
     } catch (e) {
       this.setData({ loading: false });
       util.toastError(e);
@@ -195,11 +273,242 @@ Page({
       reason: (p.eligibility && p.eligibility.reason) || '',
     });
   },
-  async loadStaff() {
+  async loadUnreadNotifications() {
     try {
-      const s = await api.staffOverview();
-      this.setData({ staff: s, schedules: s.schedules || [] });
-    } catch (e) { /* ignore */ }
+      const res = await api.notifications(1, true);
+      const unread = Number(res && res.unreadCount);
+      this.setData({ unreadNotifications: Number.isFinite(unread) ? unread : 0 });
+    } catch (e) { /* 通知角标不阻塞首页 */ }
+  },
+  stopStaffTimer() {
+    if (this.staffTimer) {
+      clearInterval(this.staffTimer);
+      this.staffTimer = null;
+    }
+  },
+  startStaffTimer() {
+    this.stopStaffTimer();
+    this.staffTimer = setInterval(() => {
+      if (this.data.mode === 'staff' && !this.data.staffHomeLoading && !this.data.staffRunBusy) {
+        this.loadStaffHome(true);
+      }
+    }, 15000);
+  },
+  async fetchStaffHomePayload() {
+    try {
+      const res = await api.staffHome();
+      if (res && res.ok !== false) return { payload: res.home || res, source: 'staff/home' };
+      throw { status: 500, message: (res && res.error) || 'staff/home 返回异常' };
+    } catch (e) {
+      const status = Number(e && e.status) || 0;
+      if ([404, 405, 501].indexOf(status) < 0) throw e;
+    }
+    const today = dateKey(new Date());
+    const [ovR, apR, rvR, jobsR, sessR, apprR] = await Promise.allSettled([
+      api.staffOverview(),
+      api.staffAppointments(today),
+      api.staffReviews(0, 7),
+      api.jobs(),
+      api.jobSessions({ limit: 20 }),
+      api.jobApprovals('pending'),
+    ]);
+    if (ovR.status !== 'fulfilled') throw ovR.reason || { message: '工作台数据加载失败' };
+    const ov = ovR.value || {};
+    const devices = ov.devices || [];
+    const appointments = apR.status === 'fulfilled' ? ((apR.value && apR.value.appointments) || []) : [];
+    const reviews = rvR.status === 'fulfilled' ? (rvR.value || {}) : {};
+    const jobs = jobsR.status === 'fulfilled'
+      ? jutil.listOf(jobsR.value, 'jobs').map(jutil.normalizeJob).filter(Boolean)
+      : [];
+    const jobById = {};
+    jobs.forEach((j) => { if (j.id) jobById[j.id] = j; });
+    const deviceNameOf = (id) => {
+      const d = devices.find((x) => Number(x.id) === Number(id));
+      return d ? (d.name || ('设备 ' + d.id)) : '';
+    };
+    const ACTIVE = ['created', 'planning', 'running', 'waiting_approval', 'paused'];
+    let sessions = sessR.status === 'fulfilled'
+      ? jutil.listOf(sessR.value, 'sessions').map(jutil.normalizeSession).filter(Boolean)
+      : [];
+    sessions = sessions.filter((s) => ACTIVE.indexOf(s.status) >= 0).map((s) => {
+      const job = jobById[s.jobId];
+      return Object.assign({}, s, {
+        jobName: (job && job.name) || s.jobName || '岗位会话',
+        deviceName: s.deviceName || deviceNameOf(s.deviceId),
+      });
+    });
+    const sessById = {};
+    sessions.forEach((s) => { sessById[s.id] = s; });
+    let approvals = apprR.status === 'fulfilled'
+      ? jutil.listOf(apprR.value, 'approvals').map(jutil.normalizeApproval).filter(Boolean)
+      : [];
+    approvals = approvals.map((a) => {
+      const s = sessById[a.sessionId];
+      return Object.assign({}, a, {
+        jobName: a.jobName || (s && s.jobName) || '',
+        deviceName: a.deviceName || (s && s.deviceName) || '',
+      });
+    });
+    const svcTickets = ov.service && ov.service.tickets ? ov.service.tickets : {};
+    const stats = ov.stats || {};
+    const payload = {
+      org: ov.org || null,
+      devices,
+      kpis: {
+        onlineDevices: stats.online,
+        totalDevices: devices.length,
+        waitingTickets: svcTickets.waiting,
+        servingTickets: svcTickets.serving,
+        todayAppointments: appointments.length,
+        pendingApprovals: approvals.length,
+        openAlerts: stats.openAlerts,
+        pendingHandoffs: stats.pendingHandoffs,
+        todayTurns: stats.todayTurns,
+        completedToday: svcTickets.done,
+      },
+      todaySchedules: ov.schedules || [],
+      activeSessions: sessions,
+      pendingApprovals: approvals,
+      tickets: ov.tickets || [],
+      alerts: ov.alerts || [],
+      handoffs: ov.handoffs || [],
+      todayAppointments: appointments,
+      recentReviews: reviews.recent || [],
+      reviewSummary: { count: reviews.count, avg: reviews.avg },
+      stats,
+      service: ov.service || null,
+    };
+    return { payload, source: 'fallback' };
+  },
+  async loadStaffHome(silent) {
+    if (!silent) this.setData({ staffHomeLoading: true, staffHomeError: '' });
+    try {
+      const out = await this.fetchStaffHomePayload();
+      const model = staffHomeUtil.normalizeStaffHome(out.payload);
+      const prevSelected = Number(this.data.staffSelectedDeviceId) || 0;
+      let selected = model.devices.find((d) => Number(d.id) === prevSelected);
+      if (!selected) {
+        let appId = 0;
+        try { appId = Number(getApp().globalData.deviceId) || 0; } catch (e) { appId = 0; }
+        selected = model.devices.find((d) => Number(d.id) === appId) || model.devices[0] || null;
+      }
+      const selectedId = selected ? selected.id : 0;
+      if (selectedId) {
+        try { getApp().setDevice(selectedId); } catch (e) { /* ignore */ }
+      }
+      const orgName = model.orgName || '服务站';
+      this.setData({
+        staffHomeLoading: false,
+        staffHomeError: '',
+        staffHomeSource: out.source,
+        staffHomeUpdatedText: clockText(),
+        staffOrgName: orgName,
+        staff: { org: { name: orgName }, orgName, stats: model.stats, devices: model.devices },
+        schedules: model.todaySchedules,
+        staffDevices: model.devices,
+        staffSelectedDeviceId: selectedId,
+        staffCurrentDevice: selected,
+        staffKpis: model.kpis,
+        staffStats: model.stats,
+        staffSessions: model.activeSessions,
+        staffApprovals: model.pendingApprovals,
+        staffTickets: model.tickets,
+        staffAlerts: model.alerts,
+        staffHandoffs: model.handoffs,
+        staffAppointments: model.todayAppointments,
+        staffSchedules: model.todaySchedules,
+        staffReviewSummary: model.reviewSummary,
+        staffRecentReviews: model.recentReviews,
+        staffActionError: silent ? this.data.staffActionError : '',
+      });
+      this.startStaffTimer();
+    } catch (e) {
+      const code = (e && (e.code || (e.data && e.data.code))) || '';
+      const msg = ((e && (e.message || e.error)) || '顾问工作台数据加载失败') + (code ? ' [' + code + ']' : '');
+      if (silent) {
+        this.setData({ staffActionError: '工作台刷新失败：' + msg });
+      } else {
+        this.setData({ staffHomeLoading: false, staffHomeError: msg });
+      }
+    }
+  },
+  refreshStaffHome() {
+    if (this.data.staffHomeLoading) return;
+    this.loadStaffHome(false);
+  },
+  retryStaffHome() {
+    if (this.data.staffHomeLoading) return;
+    this.loadStaffHome(false);
+  },
+  selectStaffHeroDevice(e) {
+    const id = Number(e.currentTarget.dataset.id);
+    const dev = (this.data.staffDevices || []).find((d) => Number(d.id) === id);
+    if (!dev) return;
+    try { getApp().setDevice(id); } catch (err) { /* ignore */ }
+    this.setData({ staffSelectedDeviceId: id, staffCurrentDevice: dev });
+  },
+  controlStaffDevice(e) {
+    const id = Number(e.currentTarget.dataset.id);
+    if (id) { try { getApp().setDevice(id); } catch (err) { /* ignore */ } }
+    wx.switchTab({ url: '/pages/control/index' });
+  },
+  openStaffSession(e) {
+    const id = e.currentTarget.dataset.id;
+    if (!id) { this.goJobs(); return; }
+    wx.navigateTo({ url: '/pages/jobs/session/index?id=' + encodeURIComponent(id) });
+  },
+  runStaffProgram(e) {
+    const id = Number(e.currentTarget.dataset.id) || 0;
+    if (!id || this.data.staffRunBusy) return;
+    wx.showModal({
+      title: '立即开演',
+      content: '确认让该节目立即开演？电量或空间不满足时会如实返回未开演。',
+      confirmText: '开演',
+      success: (r) => { if (r.confirm) this.doRunStaffProgram(id); },
+    });
+  },
+  async doRunStaffProgram(id) {
+    if (!id || this.data.staffRunBusy) return;
+    this.setData({ staffRunBusy: id, staffActionError: '', staffActionNotice: '', staffRetryRunId: 0 });
+    try {
+      const out = await api.runStaffSchedule(id);
+      if (!out || out.ok === false || out.blocked) {
+        throw { message: (out && (out.reason || out.error)) || '设备当前不满足开演条件' };
+      }
+      this.setData({ staffRunBusy: 0, staffActionNotice: '已提交开演' });
+      wx.showToast({ title: '已开演', icon: 'success' });
+      await this.loadStaffHome(true);
+    } catch (e) {
+      const code = (e && (e.code || (e.data && e.data.code))) || '';
+      const msg = ((e && (e.message || e.error)) || '开演失败') + (code ? ' [' + code + ']' : '');
+      this.setData({ staffRunBusy: 0, staffActionError: msg + '（可重试）', staffRetryRunId: id });
+      util.toastError({ message: msg });
+    }
+  },
+  retryStaffAction() {
+    if (this.data.staffRetryRunId) { this.doRunStaffProgram(this.data.staffRetryRunId); return; }
+    this.dismissStaffAction();
+    this.loadStaffHome(false);
+  },
+  dismissStaffAction() {
+    this.setData({ staffActionError: '', staffActionNotice: '', staffRetryRunId: 0 });
+  },
+  countOf(value) {
+    if (Array.isArray(value)) return value.length;
+    return Number(value) || 0;
+  },
+  async loadJobOverview(deviceId) {
+    try {
+      const ov = await api.overview(deviceId || 0);
+      const ready = ov.activeJobs !== undefined || ov.pendingApprovals !== undefined
+        || (ov.data && (ov.data.activeJobs !== undefined || ov.data.pendingApprovals !== undefined));
+      const src = ov.data && ov.data.activeJobs !== undefined ? ov.data : ov;
+      this.setData({
+        jobsReady: !!ready,
+        activeJobs: this.countOf(src.activeJobs),
+        pendingApprovals: this.countOf(src.pendingApprovals),
+      });
+    } catch (e) { /* 岗位数量只做展示，失败不打断首页 */ }
   },
   selectDevice(e) {
     const id = Number(e.currentTarget.dataset.id);
@@ -316,6 +625,11 @@ Page({
   goTicket() { wx.navigateTo({ url: '/pages/ticket/index' }); },
   goAppointment() { wx.navigateTo({ url: '/pages/appointment/index' }); },
   goMarket() { wx.navigateTo({ url: '/pages/market/index' }); },
+  goJobs() { wx.navigateTo({ url: '/pages/jobs/index' }); },
+  goApprovals() { wx.navigateTo({ url: '/pages/jobs/approvals/index' }); },
+  goSchedule() { wx.navigateTo({ url: '/pages/jobs/schedule/index' }); },
+  goReports() { wx.navigateTo({ url: '/pages/jobs/reports/index' }); },
+  goSkills() { wx.navigateTo({ url: '/pages/skills/market/index' }); },
   goMessages() { wx.navigateTo({ url: '/pages/messages/index' }); },
   goRituals() { wx.navigateTo({ url: '/pages/rituals/index' }); },
   dismissAlert() { this.setData({ alert: null }); },

@@ -124,7 +124,7 @@
 
       <view class="detail-actions">
         <view wx:if="{{selected.expired}}" class="detail-disabled">授权已到期，请联系服务站续期</view>
-        <view wx:elif="{{!canClaim && !selected.claimed}}" class="detail-readonly">家庭/访客只读，领取需设备主人或服务站员工</view>
+        <view wx:elif="{{!canClaim && !selected.claimed}}" class="detail-readonly">家庭/访客只读，领取需设备主人或服务站顾问</view>
         <view wx:elif="{{selected.claimed}}" class="detail-actions-row">
           <button class="btn btn-ghost" bindtap="closeDetail">关闭</button>
           <button class="btn btn-primary" bindtap="goShows">去表演页使用</button>

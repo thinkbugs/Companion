@@ -3,7 +3,7 @@
 
   <block wx:else>
     <view wx:if="{{denied}}" class="card">
-      <view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/shield-check-jade.png"></image></view><view class="empty-title">仅主人或服务站员工可管理成员</view><view class="empty-sub">如需授权，请联系设备主人或服务站</view></view>
+      <view class="empty"><view class="empty-mark"><image class="ico-lg" src="/assets/icons/shield-check-jade.png"></image></view><view class="empty-title">仅主人或服务站顾问可管理成员</view><view class="empty-sub">如需授权，请联系设备主人或服务站</view></view>
     </view>
 
     <block wx:else>

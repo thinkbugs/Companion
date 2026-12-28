@@ -1,7 +1,9 @@
 const api = require('../../utils/api');
 const util = require('../../utils/util');
+const role = require('../../utils/role');
 
 Page({
+  goHome() { wx.reLaunch({ url: '/pages/home/index' }); },
   data: {
     loading: true,
     denied: false,
@@ -34,16 +36,19 @@ Page({
   },
   onLoad() {
     if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
+    if (!role.guardStaffPage(this)) return;
     this.load();
   },
   onShow() {
     if (!api.getToken()) return;
+    if (!role.isStaffNow()) return;
     this.load();
     if (!this.timer) this.timer = setInterval(() => this.load(), 15000);
   },
   onHide() { if (this.timer) { clearInterval(this.timer); this.timer = null; } },
   onUnload() { if (this.timer) { clearInterval(this.timer); this.timer = null; } },
   async load() {
+    if (!role.isStaffNow()) return;
     try {
       const o = await api.staffOverview();
       const devices = (o.devices || []).map((d) => Object.assign({}, d, {

@@ -1,0 +1,238 @@
+<view class="page">
+  <view wx:if="{{forbidden}}" class="guard-overlay">
+    <view class="guard-card">
+      <view class="guard-mark">!</view>
+      <view class="guard-title">仅服务站顾问可用</view>
+      <view class="guard-sub">当前账号无权访问此页面</view>
+      <view class="guard-note">您可以使用首页的陪伴、预约、取号、评价、家人留言与设备服务。</view>
+      <button class="btn btn-primary btn-block mt-24" bindtap="goHome">返回首页</button>
+    </view>
+  </view>
+  <block wx:if="{{loading}}">
+    <view class="card"><view class="empty"><view class="empty-mark">岗</view><view class="empty-title">正在读取会话…</view></view></view>
+  </block>
+
+  <block wx:elif="{{error}}">
+    <view class="card">
+      <view class="empty">
+        <view class="empty-mark">!</view>
+        <view class="empty-title">会话不可用</view>
+        <view class="empty-sub">{{error}}</view>
+      </view>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view class="hero session-hero">
+      <view class="between">
+        <view class="flex1">
+          <view class="row gap-8">
+            <text class="tag {{tone ? 'tag-' + tone : 'tag-muted'}}">{{statusText}}</text>
+            <text class="hero-meta">{{session.jobCode || '岗位'}}</text>
+          </view>
+          <view class="hero-title mt-8">{{session.jobName}}</view>
+          <view class="hero-sub mt-8">{{session.goal || '岗位执行中'}}</view>
+          <view class="hero-meta mt-8">{{device ? device.name : ('设备 ' + (session.deviceId || '—'))}} · 用时 {{elapsedText}}</view>
+        </view>
+      </view>
+      <view class="progress-track mt-20">
+        <view class="progress-fill" style="width: {{progressPct}}%"></view>
+      </view>
+      <view class="between mt-8">
+        <text class="progress-sub">已完成 {{doneCount}} 步</text>
+        <text class="progress-sub">{{progressPct}}%</text>
+      </view>
+    </view>
+
+    <view wx:if="{{demo}}" class="demo-banner mt-16">
+      <view class="demo-tag">演示数据</view>
+      <view class="flex1">会话来自本地演示脚本；暂停、审批、停止只在本机生效，不会驱动机器人。</view>
+    </view>
+
+    <view wx:if="{{pollError}}" class="banner danger mt-16">
+      <view class="flex1">实时事件中断，正在重试：{{pollError}}</view>
+    </view>
+
+    <view wx:if="{{status === 'completed'}}" class="banner mt-16">
+      <view class="flex1">会话已完成，以下为执行记录。</view>
+    </view>
+    <view wx:elif="{{status === 'failed'}}" class="banner danger mt-16">
+      <view class="flex1">会话执行失败，以下为执行记录。{{session.error ? ' 失败原因：' + session.error : ''}}</view>
+    </view>
+    <view wx:elif="{{status === 'aborted'}}" class="banner mt-16">
+      <view class="flex1">会话已停止（急停/取消），以下为执行记录。</view>
+    </view>
+    <view wx:elif="{{status === 'paused'}}" class="banner mt-16">
+      <view class="flex1">会话已暂停：可点击“恢复”继续执行；如已请求人工接管，请等待服务站处理。</view>
+    </view>
+
+    <view wx:if="{{pendingApproval}}" class="approval-card mt-16">
+      <view class="between">
+        <view class="approval-title">{{pendingApproval.title}}</view>
+        <view wx:if="{{pendingApproval.riskText}}" class="tag tag-danger">{{pendingApproval.riskText}}</view>
+      </view>
+      <view class="approval-detail">{{pendingApproval.detail}}</view>
+      <view class="row gap-12 mt-16">
+        <button class="btn btn-ghost btn-sm flex1" data-decision="rejected" disabled="{{!!busy}}" bindtap="decide">拒绝</button>
+        <button class="btn btn-primary btn-sm flex1" data-decision="approved" disabled="{{!!busy}}" bindtap="decide">同意</button>
+      </view>
+      <view class="tiny muted mt-12">超时未处理将默认拒绝。</view>
+    </view>
+    <view wx:elif="{{status === 'waiting_approval'}}" class="banner mt-16">
+      <view class="flex1">等待审批中。<text class="jade-text" bindtap="goApprovals">去审批中心查看 ›</text></view>
+    </view>
+
+    <view wx:if="{{!readOnly}}" class="section">
+      <view class="grid-2">
+        <button wx:if="{{status === 'running' || status === 'waiting_approval'}}" class="btn btn-ghost" disabled="{{!!busy}}" bindtap="pause">暂停</button>
+        <button wx:if="{{status === 'paused'}}" class="btn btn-primary" disabled="{{!!busy}}" bindtap="resume">恢复</button>
+        <button class="btn btn-ghost" disabled="{{!!busy}}" bindtap="takeover">人工接管</button>
+        <button class="btn btn-danger" disabled="{{!!busy}}" bindtap="stop">停止岗位</button>
+        <button class="btn btn-danger btn-block emergency-btn" disabled="{{!!busy}}" bindtap="emergency">急停（立即停止机器人）</button>
+      </view>
+      <view class="tiny muted mt-12 action-note">急停 = 立即停止机器人并结束会话；人工接管 = 暂停会话并通知服务站。</view>
+    </view>
+
+    <view class="section">
+      <view class="section-head">
+        <view class="section-title">现场画面</view>
+        <view class="section-more" bindtap="toggleFrame">{{frameOn ? '关闭画面' : '查看画面'}}</view>
+      </view>
+      <view class="card frame-card">
+        <block wx:if="{{frameOn}}">
+          <image wx:if="{{framePath}}" class="frame-img" src="{{framePath}}" mode="aspectFill" bindtap="refreshFrame"></image>
+          <view wx:elif="{{frameError}}" class="frame-empty">
+            <view class="empty-title">画面暂不可用</view>
+            <view class="empty-sub">{{frameError}}</view>
+            <button class="btn btn-ghost btn-sm mt-16" bindtap="refreshFrame">重试</button>
+          </view>
+          <view wx:else class="frame-empty"><view class="empty-sub">正在读取画面…</view></view>
+          <view class="tiny muted mt-8">每 2.5 秒刷新 · {{frameUpdatedText || '等待首帧'}}<text wx:if="{{frameAttempts}}"> · 第 {{frameAttempts}} 次</text></view>
+        </block>
+        <view wx:elif="{{demo}}" class="frame-empty">
+          <view class="empty-title">演示会话无画面</view>
+          <view class="empty-sub">真实会话可在此看到机器人视角。</view>
+        </view>
+        <view wx:else class="frame-empty">
+          <view class="empty-title">画面默认关闭</view>
+          <view class="empty-sub">为保护隐私，需要时手动查看。</view>
+          <button class="btn btn-ghost btn-sm mt-16" bindtap="toggleFrame">查看画面</button>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">步骤进度</view><view class="section-more">{{doneCount}}/{{steps.length || '—'}}</view></view>
+      <view class="card">
+        <view wx:if="{{!steps.length}}" class="empty small-empty"><view class="empty-sub">等待规划步骤…</view></view>
+        <view wx:for="{{steps}}" wx:key="seq" class="step-row">
+          <view class="step-dot dot-{{item.status}}">{{item.status === 'done' ? '✓' : (item.status === 'failed' ? '!' : '·')}}</view>
+          <view class="flex1">
+            <view class="step-title {{item.status === 'running' ? 'step-active' : ''}}">{{item.title}}</view>
+            <view class="step-sub">{{item.kindText}}{{item.error ? ' · ' + item.error : ''}}</view>
+          </view>
+          <view class="step-status">{{item.status === 'done' ? '完成' : item.status === 'running' ? '进行中' : item.status === 'retrying' ? '重试中' : item.status === 'failed' ? '失败' : '待执行'}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">工具轨迹</view><view class="section-more">{{tools.length}} 次调用</view></view>
+      <view class="card">
+        <view wx:if="{{!tools.length}}" class="empty small-empty"><view class="empty-sub">还没有工具调用</view></view>
+        <view wx:for="{{tools}}" wx:key="key" class="tool-row">
+          <view class="tool-name mono">{{item.tool}}</view>
+          <view class="flex1">
+            <view class="tool-args">{{item.argsText || '无参数'}}</view>
+            <view class="tool-meta">{{item.status === 'done' ? '完成' : item.status === 'failed' ? '失败' : item.status === 'denied' ? '已拒绝' : '执行中'}}{{item.latencyText ? ' · ' + item.latencyText : ''}}{{item.error ? ' · ' + item.error : ''}}</view>
+          </view>
+          <view wx:if="{{item.riskText}}" class="tag tag-danger">{{item.riskText}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view id="report-artifacts" class="section">
+      <view class="section-head">
+        <view class="section-title">证据</view>
+        <view class="section-more">{{artifactError ? '加载失败' : artifacts.length + ' 项'}}</view>
+      </view>
+      <view class="card">
+        <view wx:if="{{artifactError}}" class="artifact-error">
+          <view class="empty-title">证据加载失败</view>
+          <view class="empty-sub mt-8">{{artifactError}}</view>
+          <button class="btn btn-ghost btn-sm mt-16" bindtap="retryArtifacts">重试</button>
+        </view>
+        <view wx:elif="{{!artifacts.length}}" class="empty small-empty">
+          <view class="empty-title">暂无证据文件</view>
+          <view class="empty-sub">本会话没有图片或转写证据，不显示占位图。</view>
+        </view>
+        <block wx:else>
+          <view wx:for="{{artifacts}}" wx:key="id" class="artifact-item">
+            <block wx:if="{{item.kind === 'image'}}">
+              <view class="artifact-img-wrap">
+                <image wx:if="{{item.localPath}}" class="artifact-img" src="{{item.localPath}}" mode="aspectFill" data-id="{{item.id}}" bindtap="previewArtifact"></image>
+                <view wx:elif="{{item.imageError}}" class="artifact-img-state">
+                  <view class="artifact-name">图片加载失败</view>
+                  <view class="artifact-sub">{{item.imageError}}</view>
+                  <button class="btn btn-ghost btn-sm mt-12" data-id="{{item.id}}" bindtap="retryArtifactImage">重试</button>
+                </view>
+                <view wx:else class="artifact-img-state"><view class="artifact-sub">正在加载图片…</view></view>
+              </view>
+              <view class="artifact-meta-line">{{item.createdAtText}}{{item.frameId ? ' · 帧 ' + item.frameId : ''}}{{item.resolution ? ' · ' + item.resolution : ''}}{{item.detectionCount ? ' · 检测 ' + item.detectionCount + ' 项' : ''}}</view>
+            </block>
+            <block wx:elif="{{item.kind === 'transcript'}}">
+              <view class="between">
+                <view class="artifact-name">访客回答转写</view>
+                <view class="tag {{item.timedOut ? 'tag-danger' : 'tag-jade'}}">{{item.timedOut ? '超时未识别' : '已识别'}}</view>
+              </view>
+              <view wx:if="{{item.question}}" class="artifact-question">问：{{item.question}}</view>
+              <view class="artifact-transcript">{{item.transcript || '（空转写）'}}</view>
+              <view class="artifact-meta-line">{{item.createdAtText}} · timedOut={{item.timedOut ? 'true' : 'false'}}</view>
+            </block>
+            <block wx:else>
+              <view class="artifact-row" data-url="{{item.url}}" bindtap="playAudio">
+                <image class="ico-sm" src="/assets/icons/clipboard-list-jade.png"></image>
+                <view class="flex1"><view class="artifact-name">{{item.name}}</view><view class="artifact-sub">{{item.createdAtText}}</view></view>
+              </view>
+            </block>
+          </view>
+        </block>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">事件时间线</view><view class="section-more">最近 {{timeline.length}} 条</view></view>
+      <view class="card">
+        <view wx:if="{{!timeline.length}}" class="empty small-empty"><view class="empty-sub">还没有事件</view></view>
+        <view wx:for="{{timeline}}" wx:key="key" class="event-row">
+          <view class="event-type type-{{item.type}}">{{item.typeText}}</view>
+          <view class="flex1"><view class="event-text">{{item.text}}</view><view class="event-time">{{item.timeText}}</view></view>
+        </view>
+      </view>
+    </view>
+
+    <view id="report-export" class="section">
+      <view class="section-head">
+        <view class="section-title">报告导出</view>
+        <view class="section-more" bindtap="openExport">{{exportOpen ? '刷新导出' : '生成'}}</view>
+      </view>
+      <view class="card">
+        <view class="card-sub">导出当前会话摘要、步骤、审批与证据元数据（JSON），不包含图片二进制。</view>
+        <button class="btn btn-primary btn-block mt-16" bindtap="openExport">导出报告（JSON）</button>
+        <block wx:if="{{exportOpen}}">
+          <view class="export-meta">{{exportFilename}} · {{exportSize}} 字符{{exportSavedPath ? ' · 已保存' : ''}}{{exportCopied ? ' · 已复制' : ''}}</view>
+          <scroll-view scroll-y class="export-preview"><text class="export-text mono" selectable>{{exportPreview}}</text></scroll-view>
+          <view class="row gap-12 mt-16">
+            <button class="btn btn-ghost btn-sm flex1" bindtap="copyExport">{{exportCopied ? '已复制' : '复制 JSON'}}</button>
+            <button class="btn btn-primary btn-sm flex1" bindtap="saveExport">保存本地文件</button>
+          </view>
+          <view wx:if="{{exportSavedPath}}" class="export-path">已保存：{{exportSavedPath}}</view>
+          <view class="export-close" bindtap="closeExport">收起导出预览</view>
+        </block>
+      </view>
+    </view>
+
+    <view wx:if="{{busy}}" class="busy-note">{{busy}}…</view>
+    <view class="footer-note">会话 {{session.id}} · 机器人物理验收 NOT-RUN</view>
+  </block>
+</view>

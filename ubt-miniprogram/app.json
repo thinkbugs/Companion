@@ -11,6 +11,7 @@
     "pages/rituals/index",
     "pages/appointment/index",
     "pages/mine/index",
+    "pages/forbidden/index",
     "pages/account/index",
     "pages/login/index",
     "pages/bind/index",
@@ -18,6 +19,7 @@
     "pages/faces/index",
     "pages/members/index",
     "pages/staff/index",
+    "pages/wifi/index",
     "pages/favorites/index",
     "pages/guide/index",
     "pages/about/index",
@@ -25,7 +27,14 @@
     "pages/contact/index",
     "pages/people/index",
     "pages/people/detail/index",
-    "pages/music/index"
+    "pages/music/index",
+    "pages/jobs/index",
+    "pages/jobs/detail/index",
+    "pages/jobs/session/index",
+    "pages/jobs/approvals/index",
+    "pages/jobs/reports/index",
+    "pages/jobs/schedule/index",
+    "pages/skills/market/index"
   ],
   "window": {
     "navigationBarBackgroundColor": "#12241f",
@@ -74,6 +83,7 @@
     ]
   },
   "style": "v2",
+  "darkmode": false,
   "sitemapLocation": "sitemap.json",
   "permission": {
     "scope.userLocation": {

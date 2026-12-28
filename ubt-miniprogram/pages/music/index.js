@@ -18,6 +18,11 @@ function clockText(ms) {
   return `${m}:${util.pad(s)}`;
 }
 
+function streamExp(url) {
+  const m = String(url || '').match(/[?&]exp=(\d+)/);
+  return m ? Number(m[1]) : 0;
+}
+
 function normalizeMusic(item, index) {
   return {
     id: `m_${item.id}`,
@@ -34,6 +39,7 @@ function normalizeMusic(item, index) {
     durationMs: Number(item.durationMs) || 0,
     duration: durationText(item.durationMs),
     fileUrl: item.fileUrl || '',
+    streamUrl: item.streamUrl || '',
     robotName: item.robotName || audioName(item.fileName),
     tone: index % 3,
     synced: null,
@@ -56,6 +62,7 @@ function normalizeAudio(item, index) {
     durationMs: Number(item.durationMs) || 0,
     duration: durationText(item.durationMs),
     fileUrl: item.audioUrl || '',
+    streamUrl: item.streamUrl || '',
     robotName: audioName(item.fileName),
     tone: (index + 1) % 3,
     synced: null,
@@ -85,6 +92,10 @@ Page({
     robotPlayingFile: '',
     robotPlayingTitle: '',
     robotStopLoading: false,
+    previewId: '',
+    previewLoading: '',
+    previewError: '',
+    previewCanRetry: false,
   },
   onLoad() {
     if (!api.getToken()) { wx.reLaunch({ url: '/pages/login/index' }); return; }
@@ -94,8 +105,15 @@ Page({
     if (!api.getToken()) return;
     this.startPlaybackPoll(true);
   },
-  onHide() { this.stopPlaybackPoll(); },
-  onUnload() { this.stopPlaybackPoll(); },
+  onHide() { this.stopPlaybackPoll(); this.stopPreview(); },
+  onUnload() {
+    this.stopPlaybackPoll();
+    this.stopPreview();
+    if (this.previewAudio) {
+      try { this.previewAudio.destroy(); } catch (e) { /* ignore */ }
+      this.previewAudio = null;
+    }
+  },
   async load() {
     this.setData({ loading: true, error: '' });
     try {
@@ -199,11 +217,14 @@ Page({
         return;
       }
       const res = await api.deviceMusic(deviceId);
+      const playing = !!(res && res.playing);
       this.setData({
-        playback: res && res.playing ? this.playbackView(res) : null,
+        playback: playing ? this.playbackView(res) : null,
         playbackError: '',
         playbackLoading: false,
         stopError: '',
+        robotPlayingFile: playing ? this.data.robotPlayingFile : '',
+        robotPlayingTitle: playing ? this.data.robotPlayingTitle : '',
       });
       if (!this.playbackTimer) {
         this.playbackTimer = setInterval(() => this.refreshPlayback(), 2000);
@@ -311,6 +332,159 @@ Page({
       this.setData({ robotStopLoading: false });
       wx.showToast({ title: '停止失败，请稍后重试', icon: 'none' });
     }
+  },
+  ensurePreviewAudio() {
+    if (this.previewAudio) return this.previewAudio;
+    const audio = wx.createInnerAudioContext({ useWebAudioImplement: false });
+    audio.obeyMuteSwitch = false;
+    audio.onCanplay(() => {
+      if (this._previewPending) {
+        this.clearPreviewTimer();
+        this.setData({
+          previewLoading: '',
+          previewId: this._previewPending,
+          previewError: '',
+          previewCanRetry: false,
+        });
+      }
+    });
+    audio.onPlay(() => {
+      this.clearPreviewTimer();
+      this.setData({
+        previewLoading: '',
+        previewId: this._previewPending || this.data.previewId,
+        previewError: '',
+        previewCanRetry: false,
+      });
+    });
+    audio.onTimeUpdate(() => {
+      if (this._previewPending && this.data.previewLoading) {
+        this.clearPreviewTimer();
+        this.setData({ previewLoading: '', previewId: this._previewPending });
+      }
+    });
+    audio.onEnded(() => this.stopPreview());
+    audio.onError(() => {
+      this.clearPreviewTimer();
+      if (!this._previewRetryOnce && this._lastPreviewItem) {
+        this._previewRetryOnce = true;
+        this.setData({ previewError: '', previewLoading: this._lastPreviewItem.id, previewId: '' });
+        this.refreshPreviewItem(this._lastPreviewItem)
+          .then((next) => this.startPreviewItem(next, true))
+          .catch(() => {
+            this.setData({
+              previewError: '手机试听失败：刷新签名链接后仍不可播，请稍后重试',
+              previewCanRetry: true,
+              previewLoading: '',
+              previewId: '',
+            });
+          });
+        return;
+      }
+      this.setData({
+        previewError: '手机试听失败：签名流不可播或网络异常，可重试',
+        previewCanRetry: true,
+        previewId: '',
+        previewLoading: '',
+      });
+      wx.showToast({ title: '试听失败', icon: 'none' });
+    });
+    this.previewAudio = audio;
+    return audio;
+  },
+  clearPreviewTimer() {
+    if (this.previewTimer) {
+      clearTimeout(this.previewTimer);
+      this.previewTimer = null;
+    }
+  },
+  async refreshPreviewItem(item) {
+    const res = await api.media();
+    const source = item.kind === 'music' ? (res.music || []) : (res.audio || []);
+    const index = source.findIndex((x) => String(x.id) === String(item.rawId));
+    if (index < 0) throw new Error('曲目已下架或不可用');
+    const next = item.kind === 'music' ? normalizeMusic(source[index], index) : normalizeAudio(source[index], index);
+    if (!next.streamUrl) throw new Error('签名试听暂不可用');
+    const key = item.kind === 'music' ? 'music' : 'audio';
+    const list = this.data[key].map((x) => (x.id === item.id
+      ? Object.assign({}, x, { streamUrl: next.streamUrl, fileUrl: next.fileUrl })
+      : x));
+    this.setData({ [key]: list });
+    this.applyFilter();
+    this._lastPreviewItem = next;
+    return next;
+  },
+  async togglePreview(e) {
+    let item = e.currentTarget.dataset.item;
+    if (!item) return;
+    if (this.data.previewId === item.id) {
+      this.stopPreview();
+      return;
+    }
+    this.stopPreview();
+    this._previewRetryOnce = false;
+    const exp = streamExp(item.streamUrl);
+    if (this._forcePreviewRefresh || !item.streamUrl
+      || !exp || exp < Date.now() + 60000) {
+      try {
+        item = await this.refreshPreviewItem(item);
+        wx.showToast({ title: '链接已刷新，正在播放', icon: 'none' });
+      } catch (err) {
+        this.setData({
+          previewError: err.message || '签名试听暂时不可用',
+          previewCanRetry: true,
+          previewLoading: '',
+          previewId: '',
+        });
+        return;
+      }
+    }
+    this._forcePreviewRefresh = false;
+    await this.startPreviewItem(item, false);
+  },
+  startPreviewItem(item, refreshed) {
+    const audio = this.ensurePreviewAudio();
+    this._previewPending = item.id;
+    this._lastPreviewItem = item;
+    this.setData({ previewError: '', previewCanRetry: false, previewLoading: item.id, previewId: '' });
+    audio.src = /^https?:\/\//.test(item.streamUrl) ? item.streamUrl : api.getBase() + item.streamUrl;
+    audio.play();
+    if (refreshed) wx.showToast({ title: '链接已刷新，正在播放', icon: 'none' });
+    this.clearPreviewTimer();
+    this.previewTimer = setTimeout(() => {
+      if (this.data.previewLoading === item.id && !this.data.previewId) {
+        if (!this._previewRetryOnce) {
+          this._previewRetryOnce = true;
+          this.setData({ previewLoading: item.id, previewError: '' });
+          this.refreshPreviewItem(item)
+            .then((next) => this.startPreviewItem(next, true))
+            .catch(() => {});
+          return;
+        }
+        this.setData({
+          previewLoading: '',
+          previewError: '试听加载超时：刷新签名链接后仍未开始播放，可重试',
+          previewCanRetry: true,
+        });
+        try { audio.stop(); } catch (e) { /* ignore */ }
+      }
+    }, 10000);
+    return Promise.resolve();
+  },
+  retryPreview() {
+    if (this._lastPreviewItem) {
+      this._previewRetryOnce = false;
+      this._forcePreviewRefresh = true;
+      this.togglePreview({ currentTarget: { dataset: { item: this._lastPreviewItem } } });
+    }
+  },
+  stopPreview() {
+    this.clearPreviewTimer();
+    this._previewPending = '';
+    if (this.previewAudio) {
+      try { this.previewAudio.stop(); } catch (e) { /* ignore */ }
+    }
+    this.setData({ previewId: '', previewLoading: '' });
   },
   switchTab(e) {
     const tab = e.currentTarget.dataset.tab === 'audio' ? 'audio' : 'music';

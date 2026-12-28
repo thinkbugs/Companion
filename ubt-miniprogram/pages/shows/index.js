@@ -239,9 +239,13 @@ Page({
     const steps = Array.isArray(p.steps) ? p.steps : [];
     const hasMotion = !!p.needSpace || steps.some((s) => ['action', 'behavior', 'custom-action'].includes(s.type));
     const chargeWarn = d.charging && hasMotion ? '\n\n注意：机器人正在充电，动作类环节会被拒绝，建议断开充电线后再开演。' : '';
+    const minBattery = Number(p.minBattery) || 30;
+    const lowBatteryWarn = typeof d.battery === 'number' && d.battery < minBattery + 5
+      ? `\n\n注意：当前电量 ${d.battery}%，接近节目最低要求 ${minBattery}%，建议充电后再开演。` : '';
+    const spaceWarn = p.needSpace ? '\n\n安全提示：动作节目需要约 1 米以上空间，请移开桌椅并确认周围无人。' : '';
     wx.showModal({
       title: '开演 · ' + p.name,
-      content: `约 ${p.durationText}，${p.needSpace ? '请确认周围有足够空间' : '纯语音，无需移动'}。演出中可以随时停止。${chargeWarn}`,
+      content: `约 ${p.durationText}，${p.needSpace ? '请确认周围有足够空间' : '纯语音，无需移动'}。演出中可以随时停止。${chargeWarn}${lowBatteryWarn}${spaceWarn}`,
       confirmText: '开演',
       success: async (r) => {
         if (!r.confirm) return;

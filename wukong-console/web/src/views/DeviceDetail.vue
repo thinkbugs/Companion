@@ -285,6 +285,21 @@
       </el-tab-pane>
 
       <el-tab-pane label="能力设置" name="caps">
+        <div class="card card-pad" id="device-motion-card" style="margin-bottom: 16px">
+          <p class="section-title">充电时动作（本设备）</p>
+          <p class="card-desc">允许充电时执行动作：大厅常插电接待开启；表演/展示请关闭并拔电。默认跟随全局（当前全局：{{ deviceMotion.global ? '允许' : '禁止' }}）；设备覆盖优先于全局，岗位任务级（config / params / guards）优先于设备。</p>
+          <el-radio-group v-model="motionOverrideChoice" :disabled="!auth.can('devices:write')">
+            <el-radio-button value="global">跟随全局（{{ deviceMotion.global ? '允许' : '禁止' }}）</el-radio-button>
+            <el-radio-button value="allow">允许充电时动作</el-radio-button>
+            <el-radio-button value="deny">禁止充电时动作</el-radio-button>
+          </el-radio-group>
+          <div style="margin-top: 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+            <el-tag :type="deviceMotion.allowChargingMotion ? 'warning' : 'info'" effect="plain">
+              当前生效：{{ deviceMotion.allowChargingMotion ? '允许' : '禁止' }}（{{ motionSourceLabel }}）
+            </el-tag>
+            <el-button type="primary" size="small" :loading="motionSaving" :disabled="!auth.can('devices:write')" @click="saveMotionPolicy">保存充电动作设置</el-button>
+          </div>
+        </div>
         <div class="grid grid-2">
           <div class="card card-pad">
             <p class="section-title">唤醒与音频</p>
@@ -589,6 +604,14 @@ const customPlaying = ref('');
 const capsTopics = ref('');
 const capsSilenceMin = ref(10);
 const capsSaving = ref(false);
+const motionSaving = ref(false);
+const motionOverrideChoice = ref('global');
+const deviceMotion = reactive({ allowChargingMotion: false, global: false, deviceOverride: null, source: 'default' });
+const motionSourceLabel = computed(() => {
+  if (deviceMotion.source === 'device') return deviceMotion.deviceOverride ? '设备覆盖：允许' : '设备覆盖：禁止';
+  if (deviceMotion.source === 'global') return '全局设置';
+  return '默认安全值';
+});
 const emotions = ref([]);
 const emotionForm = reactive({ name: '', expressionId: '' });
 const emotionSaving = ref(false);
@@ -646,6 +669,14 @@ async function load() {
   bindForm.personaId = data.binding?.persona_id || null;
   renameName.value = data.device?.name || '';
   Object.assign(settingsForm, data.settings || {});
+  const motionData = data.motion || (data.device && data.device.motion) || {};
+  Object.assign(deviceMotion, {
+    allowChargingMotion: !!motionData.allowChargingMotion,
+    global: !!motionData.global,
+    deviceOverride: motionData.deviceOverride === true ? true : (motionData.deviceOverride === false ? false : null),
+    source: motionData.source || 'default',
+  });
+  motionOverrideChoice.value = deviceMotion.deviceOverride === true ? 'allow' : (deviceMotion.deviceOverride === false ? 'deny' : 'global');
   const caps = data.settings?.caps || {};
   capsForm.wake.enabled = caps.wake?.enabled !== false;
   capsForm.wake.enEnabled = !!caps.wake?.enEnabled;
@@ -823,6 +854,36 @@ onUnmounted(() => {
   if (remoteStatusTimer) { clearInterval(remoteStatusTimer); remoteStatusTimer = null; }
   if (remoteOn.value) remoteOn.value = false;
 });
+
+async function saveMotionPolicy() {
+  motionSaving.value = true;
+  try {
+    const value = motionOverrideChoice.value === 'global' ? null : motionOverrideChoice.value === 'allow';
+    const r = await api(`/api/devices/${route.params.id}/settings`, {
+      method: 'POST',
+      body: { settings: { allowChargingMotion: value } },
+    });
+    if (r.motion) {
+      Object.assign(deviceMotion, {
+        allowChargingMotion: !!r.motion.allowChargingMotion,
+        global: !!r.motion.global,
+        deviceOverride: r.motion.deviceOverride === true ? true : (r.motion.deviceOverride === false ? false : null),
+        source: r.motion.source || 'default',
+      });
+    }
+    const reload = r.reload || (Array.isArray(r.reloads) ? r.reloads[0] : null);
+    if (reload && !reload.ok && !reload.skipped) {
+      ElMessage.warning('设置已保存；Companion 离线，重载配置已忽略');
+    } else {
+      ElMessage.success(value === null ? '已清除设备覆盖，跟随全局设置' : '本设备充电动作设置已保存');
+    }
+    await load();
+  } catch (e) {
+    ElMessage.error(e.message || '保存失败');
+  } finally {
+    motionSaving.value = false;
+  }
+}
 
 async function saveCaps() {
   capsSaving.value = true;

@@ -71,6 +71,8 @@ function buildInstructions(device, personContext = '') {
     flags.knowledge === false ? '当前场景不主动检索政策资料，涉及政策请引导转人工。' : '政策、补贴、办理材料等机构事实必须先调用 search_platform_knowledge 查资料。',
     '普通常识、科普、生活建议可以直接用通用知识简短回答，不必查资料；天气、当前时间、服务站营业时间或地址等实时/本地事实必须先调用对应工具，工具失败时如实说明并给替代方案，不要编造。',
     flags.action === false ? '当前场景未开放移动、动作和节目。' : '用户要移动、做动作、跳舞或表演时，必须调用对应工具执行，不要只口头答应。',
+    '涉及移动、动作、设备控制（灯光/音量/播放/停止/表情等）或拨号/打电话等现实动作时，必须先调用对应工具并严格依据工具结果回答；工具返回 ok!==true、预检/姿态/充电/离线失败或尚未调用成功前，禁止声称“已走到/已移动/已完成/已过去/已拨通/已播放/已停止/已控制”等已完成表述，必须如实说明未执行成功和工具返回的中文原因；没有调用工具时不得假装执行，禁止编造已执行。用户说走过来/走到前面/往前走两步/到我跟前来时必须调用 move；move 仅按步移动+红外避障，不承诺精确导航到某个物体旁；ok!==true 不得说已到。',
+    '涉及“你看到什么/前面有什么/看看这是什么/识别一下/前面有没有某物/能看见X吗/帮我看看前面”等视觉问题时，必须先调用 see 或 find 工具；只依据工具返回的检测结果和红外距离回答，可带方位和距离；没有检测、取帧失败或工具说不支持/没看清时，必须如实说没看清或无法确认，不得编造看见未见物体；COCO 80 类之外的物体（如手机支架）应说明当前模型不具备识别能力，需要自定义模型训练或接入 VLM。',
     (() => {
       try { return agentTools.compactSummary(device); } catch { return ''; }
     })(),
@@ -181,17 +183,23 @@ function handleConnection(client, req, sn, auth, url) {
   if (!key) { safeClose(client, 4004, 'realtime provider not configured'); return; }
 
   const personId = String((url && (url.searchParams.get('personId') || url.searchParams.get('person_id'))) || '').trim().slice(0, 120);
+  const faceId = String((url && (url.searchParams.get('faceId') || url.searchParams.get('face_id'))) || '').trim().slice(0, 160);
   const personName = String((url && (url.searchParams.get('personName') || url.searchParams.get('person_name'))) || '').trim().slice(0, 40);
   let person = null;
-  if (personId) {
-    try {
-      person = peopleMemory.ensurePerson({ id: personId, name: personName, deviceId: device.id });
-    } catch (e) {
-      console.log(`[realtime] ${sn} person ensure failed: ${e.message}`);
+  try {
+    // Companion 可能把 faceId 当 personId 传；先按人脸绑定解析，避免生成第三个人物
+    const byFace = (personId && peopleMemory.byFace(personId, device.id)) || (faceId && peopleMemory.byFace(faceId, device.id));
+    if (byFace) person = byFace;
+    else if (personId) {
+      const bindFace = faceId || (/^[0-9a-f-]{32,36}$/i.test(personId) ? personId : '');
+      person = peopleMemory.ensurePerson({ id: personId, name: personName, faceId: bindFace, deviceId: device.id });
     }
+  } catch (e) {
+    console.log(`[realtime] ${sn} person ensure failed: ${e.message}`);
   }
+  const contextPersonId = person ? person.id : personId;
   const personContext = peopleMemory.realtimeContext({
-    personId, personName: personName || (person && person.name), deviceId: device.id,
+    personId: contextPersonId, personName: personName || (person && person.name), deviceId: device.id,
   });
   const base = buildInstructions(device, personContext);
   const personSessionId = person ? peopleMemory.startSession({ personId: person.id, deviceId: device.id }) : null;
@@ -528,10 +536,11 @@ function handleConnection(client, req, sn, auth, url) {
 function attach(server, opts = {}) {
   const wss = new WebSocketServer({ noServer: true });
   server.on('upgrade', (req, socket, head) => {
+    try { socket.on('error', () => { try { socket.destroy(); } catch { /* ignore */ } }); } catch { /* ignore */ }
     let url;
-    try { url = new URL(req.url, 'http://local'); } catch { return; }
+    try { url = new URL(req.url, 'http://local'); } catch { try { socket.destroy(); } catch { /* ignore */ } return; }
     const m = PATH_RE.exec(url.pathname);
-    if (!m) return;
+    if (!m) { try { socket.destroy(); } catch { /* ignore */ } return; }
     const sn = decodeURIComponent(m[1]);
     const auth = authFromUpgrade(req, url);
     if (!auth.ok) {

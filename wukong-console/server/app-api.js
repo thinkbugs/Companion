@@ -16,6 +16,12 @@ const contentMarket = require('./content-market');
 const appointments = require('./appointments');
 const anniversaries = require('./anniversaries');
 const remoteProxy = require('./remote-proxy');
+const companionDirect = require('./companion-direct');
+const jobRuntime = require('./job-runtime');
+const jobArtifacts = require('./job-artifacts');
+const jobScheduler = require('./job-scheduler');
+const skillMarket = require('./skill-market');
+const wifi = require('./wifi');
 const { now, sha256, randomToken, parseJson, toJson, clampInt } = require('./util');
 
 const TOKEN_TTL_MS = 30 * 24 * 3600 * 1000;
@@ -213,6 +219,7 @@ function deviceView(d, relation) {
     persona: b ? { name: b.persona_name } : null,
     scene: b ? { code: b.scene_code, name: b.scene_name } : null,
     bindingVersion: b ? b.version : 0,
+    wifi: wifi.summary(d.id),
   };
 }
 
@@ -223,13 +230,55 @@ function memberRow(userId, deviceId) {
   return row;
 }
 
+function isStaffUser(user, deviceOrRelation) {
+  if (!user || user.role !== 'staff' || !user.org_id) return false;
+  if (deviceOrRelation === undefined || deviceOrRelation === null) return true;
+  if (typeof deviceOrRelation === 'string') return deviceOrRelation === 'staff';
+  const relation = deviceOrRelation.relation || (deviceOrRelation.access && deviceOrRelation.access.relation) || '';
+  if (relation && relation !== 'staff') return false;
+  const device = deviceOrRelation.device || deviceOrRelation;
+  if (device && device.org_id !== undefined && device.org_id !== null) return Number(device.org_id) === Number(user.org_id);
+  return relation === 'staff';
+}
+
+const STAFF_ONLY_BODY = { ok: false, code: 'staff_only', error: '仅服务站顾问可使用此功能' };
+function staffOnly(res) { json(res, 403, Object.assign({}, STAFF_ONLY_BODY)); }
+const WIFI_PERMISSION_DENIED_BODY = { ok: false, code: 'wifi_permission_denied', error: '仅设备主人或服务站顾问可配置网络' };
+function wifiPermissionDenied(res) { json(res, 403, Object.assign({}, WIFI_PERMISSION_DENIED_BODY)); }
+function canConfigureWifi(user, device, access) {
+  if (!device || !access) return false;
+  if (access.relation === 'owner') return true;
+  return isStaffUser(user, { device, relation: access.relation });
+}
+function wifiCompanionError(r, label) {
+  const d = (r && r.data) || {};
+  const up = Number(r && r.status) || 0;
+  const dc = String(d.code || '');
+  const msg = String(d.error || d.message || `${label}失败`).slice(0, 300);
+  if (dc === 'companion_timeout' || up === 504) return { status: 504, code: 'wifi_timeout', error: `${label}超时，请稍后重试` };
+  if (dc === 'companion_offline' || (!r.ok && up === 0)) return { status: 503, code: 'companion_unreachable', error: '机器人伴侣通道不可达，请稍后重试' };
+  if (r && r.ok && d.ok === false) return { status: 409, code: dc || 'wifi_failed', error: msg };
+  if (r && !r.ok && up >= 400 && up < 500) return { status: up, code: dc && dc !== 'companion_http' ? dc : 'wifi_failed', error: msg };
+  if (r && !r.ok && up === 503 && dc !== 'companion_http') return { status: 503, code: 'companion_unreachable', error: '机器人伴侣通道不可达，请稍后重试' };
+  return { status: 502, code: dc || 'wifi_failed', error: msg };
+}
+function isStaffConsolePath(pathname) {
+  const p = String(pathname || '');
+  return p === '/api/app/v1/jobs' || p.startsWith('/api/app/v1/jobs/')
+    || p === '/api/app/v1/job-sessions' || p.startsWith('/api/app/v1/job-sessions/')
+    || p === '/api/app/v1/job-approvals' || p.startsWith('/api/app/v1/job-approvals/')
+    || p === '/api/app/v1/job-artifacts' || p.startsWith('/api/app/v1/job-artifacts/')
+    || p === '/api/app/v1/job-shifts' || p.startsWith('/api/app/v1/job-shifts/')
+    || p === '/api/app/v1/skill-market' || p.startsWith('/api/app/v1/skill-market/')
+    || p === '/api/app/v1/handoffs' || p.startsWith('/api/app/v1/handoffs/')
+    || p === '/api/app/v1/staff' || p.startsWith('/api/app/v1/staff/');
+}
+
 function accessOf(user, device) {
   if (!device || device.deleted) return null;
+  if (isStaffUser(user, device)) return { relation: 'staff', expiresAt: null };
   const m = memberRow(user.id, device.id);
   if (m) return { relation: m.relation, expiresAt: m.expires_at || null };
-  if (user.role === 'staff' && user.org_id && Number(device.org_id) === Number(user.org_id)) {
-    return { relation: 'staff', expiresAt: null };
-  }
   return null;
 }
 
@@ -241,9 +290,9 @@ function visibleDevices(user) {
      ORDER BY d.id`, user.id, now()
   );
   for (const row of memberships) map.set(row.id, { device: row, relation: row.relation, expiresAt: row.expires_at || null });
-  if (user.role === 'staff' && user.org_id) {
+  if (isStaffUser(user)) {
     const rows = db.all('SELECT * FROM devices WHERE deleted = 0 AND org_id = ? ORDER BY id', user.org_id);
-    for (const d of rows) if (!map.has(d.id)) map.set(d.id, { device: d, relation: 'staff', expiresAt: null });
+    for (const d of rows) map.set(d.id, { device: d, relation: 'staff', expiresAt: null });
   }
   return [...map.values()];
 }
@@ -625,9 +674,9 @@ async function serveExpressionAsset(req, res, url) {
 async function appProgramList(user, device) {
   const orgId = device && device.org_id ? device.org_id : 0;
   const all = performance.listPrograms().filter((p) => contentMarket.canUseProgram(p.code, orgId));
-  const visible = user.role === 'staff' ? all : all.filter((p) => (p.audiences || []).includes('c'));
+  const visible = isStaffUser(user) ? all : all.filter((p) => (p.audiences || []).includes('c'));
   const downloads = device ? performance.listDownloads(user.id, device.id) : [];
-  const allowedDownloads = downloads.filter((p) => (user.role === 'staff' || (p.audiences || []).includes('c'))
+  const allowedDownloads = downloads.filter((p) => (isStaffUser(user) || (p.audiences || []).includes('c'))
     && contentMarket.canUseProgram(p.code, orgId));
   const byCode = new Map(visible.map((p) => [p.code, p]));
   const downloadedCodes = new Set(allowedDownloads.map((p) => p.code));
@@ -662,7 +711,7 @@ function daysUntilAnniversary(item) {
 
 function overviewOf(user, device, relation, devices) {
   const deviceIds = devices.map((x) => x.device.id);
-  const canManageMembers = relation === 'owner' || relation === 'staff' || user.role === 'staff';
+  const canManageMembers = relation === 'owner' || relation === 'staff' || isStaffUser(user);
   const members = device && canManageMembers ? db.all(
     `SELECT m.relation, u.id, u.nickname, u.avatar FROM app_device_members m
      JOIN app_users u ON u.id = m.user_id
@@ -709,7 +758,12 @@ function overviewOf(user, device, relation, devices) {
   const rituals = device ? performance.listSchedules({ deviceId: device.id }).filter((x) => RITUAL_CODES.has(x.programCode)) : [];
   const nextRitual = rituals.filter((x) => x.enabled).sort((a, b) => String(a.timeOfDay).localeCompare(String(b.timeOfDay)))[0] || null;
   const downloads = device ? performance.listDownloads(user.id, device.id) : [];
-  const memories = db.get("SELECT COUNT(*) AS c FROM memories WHERE person_key = ? AND revoked = 0", `appu_${user.id}`).c;
+  const memories = deviceIds.length
+    ? Number(db.get(
+      `SELECT COUNT(*) AS c FROM memory_items WHERE valid_to IS NULL AND device_id IN (${deviceIds.map(() => '?').join(',')})`,
+      ...deviceIds
+    ).c) || 0
+    : 0;
   const reviews = db.get('SELECT COUNT(*) AS c FROM service_reviews WHERE app_user_id = ?', user.id).c;
   const alerts = deviceIds.length ? db.all(
     'SELECT type, device_id FROM alerts WHERE status = ? AND device_id IN (' + deviceIds.map(() => '?').join(',') + ')',
@@ -717,7 +771,7 @@ function overviewOf(user, device, relation, devices) {
   ).filter((a) => alertVisible(a, deviceState(a.device_id))).length : 0;
 
   let staff = null;
-  if (user.role === 'staff' && user.org_id) {
+  if (isStaffUser(user)) {
     const org = db.get('SELECT id, name FROM orgs WHERE id = ?', user.org_id);
     const orgDevices = db.all('SELECT id, name FROM devices WHERE deleted = 0 AND org_id = ?', user.org_id);
     const ids = orgDevices.map((x) => x.id);
@@ -756,7 +810,8 @@ function overviewOf(user, device, relation, devices) {
       canControl: relation !== 'visitor',
       canFamily: ['owner', 'family'].includes(relation),
       canInvite: canManageMembers,
-      isStaff: user.role === 'staff',
+      isStaff: isStaffUser(user),
+      canStaffConsole: isStaffUser(user),
     },
     stats: {
       devices: devices.length,
@@ -786,6 +841,199 @@ function overviewOf(user, device, relation, devices) {
       downloads: downloadRows,
     },
     staff,
+  };
+}
+
+function jobSessionAccess(user, id, write = false) {
+  if (!isStaffUser(user)) return { status: 403, body: Object.assign({}, STAFF_ONLY_BODY) };
+  const session = db.get('SELECT * FROM job_sessions WHERE id = ?', String(id || ''));
+  if (!session) return { status: 404, body: { ok: false, code: 'session_not_found', error: '会话不存在' } };
+  const resolved = deviceById(user, session.device_id);
+  if (resolved.error) {
+    if (resolved.error.status === 403) return { status: 403, body: Object.assign({}, STAFF_ONLY_BODY) };
+    return resolved.error;
+  }
+  if (!isStaffUser(user, { device: resolved.device, relation: resolved.access && resolved.access.relation })) {
+    return { status: 403, body: Object.assign({}, STAFF_ONLY_BODY) };
+  }
+  return { session, resolved };
+}
+
+function maskReviewComment(text) {
+  return String(text || '')
+    .replace(/(?:\+?86[- ]?)?1[3-9]\d{9}/g, (m) => {
+      const digits = m.replace(/\D/g, '').slice(-11);
+      return `${digits.slice(0, 3)}****${digits.slice(-4)}`;
+    })
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
+function staffHomePayload(user) {
+  const orgId = user.org_id ? Number(user.org_id) : 0;
+  const orgRow = orgId ? db.get('SELECT id, name FROM orgs WHERE id = ?', orgId) : null;
+  const nowDate = new Date();
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const date = `${nowDate.getFullYear()}-${pad2(nowDate.getMonth() + 1)}-${pad2(nowDate.getDate())}`;
+  const hour = nowDate.getHours();
+  const greeting = hour < 11 ? '早上好' : hour < 18 ? '下午好' : '晚上好';
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+  const deviceRows = orgId ? db.all('SELECT * FROM devices WHERE deleted = 0 AND org_id = ? ORDER BY id', orgId) : [];
+  const ids = deviceRows.map((d) => d.id);
+  const deviceSet = new Set(ids);
+  const ph = ids.length ? ids.map(() => '?').join(',') : '0';
+
+  const openSessionRows = ids.length ? db.all(
+    `SELECT s.*, j.code AS job_code, j.name AS job_name, d.name AS device_name
+     FROM job_sessions s LEFT JOIN job_definitions j ON j.id = s.job_id LEFT JOIN devices d ON d.id = s.device_id
+     WHERE s.device_id IN (${ph}) AND s.status IN ('created','planning','running','waiting_approval','paused')
+     ORDER BY COALESCE(s.last_heartbeat_at, s.started_at) DESC, s.started_at DESC`, ...ids
+  ) : [];
+  const activeSessions = openSessionRows.map((row) => {
+    const steps = db.all('SELECT seq, status FROM job_steps WHERE session_id = ? ORDER BY seq', row.id);
+    const plan = parseJson(row.plan_json, {});
+    const planSteps = Array.isArray(plan.steps) ? plan.steps.length : 0;
+    const totalSteps = Math.max(planSteps, steps.length);
+    const done = steps.filter((s) => s.status === 'done').length;
+    const running = steps.find((s) => s.status === 'running');
+    const currentStep = totalSteps
+      ? Math.min(totalSteps, running ? (Number(running.seq) || done + 1) : Math.min(totalSteps, done + 1))
+      : 0;
+    return {
+      id: row.id,
+      jobCode: row.job_code || '',
+      jobName: row.job_name || '',
+      deviceId: row.device_id,
+      deviceName: row.device_name || '',
+      status: row.status,
+      currentStep,
+      totalSteps,
+      startedAt: row.started_at || null,
+      updatedAt: row.last_heartbeat_at || row.started_at || null,
+    };
+  });
+  const currentByDevice = new Map();
+  for (const s of activeSessions) {
+    if (!currentByDevice.has(s.deviceId)) {
+      currentByDevice.set(s.deviceId, {
+        id: s.id, jobCode: s.jobCode, jobName: s.jobName, status: s.status,
+        currentStep: s.currentStep, totalSteps: s.totalSteps,
+      });
+    }
+  }
+
+  const devices = deviceRows.map((d) => {
+    const v = deviceView(d, 'staff');
+    const currentSession = currentByDevice.get(d.id);
+    return Object.assign({
+      id: v.id, name: v.name, sn: v.sn, online: v.online,
+      battery: v.battery, charging: v.charging, relation: 'staff',
+    }, currentSession ? { currentSession } : {});
+  });
+
+  const queueAll = orgId
+    ? serviceDesk.listTickets({ orgIds: [orgId], limit: 200 }).filter((t) => deviceSet.has(t.deviceId) && ['waiting', 'called', 'serving'].includes(t.status))
+    : [];
+  const tickets = queueAll.map((t) => ({
+    id: t.id, ticketNo: t.ticketNo, serviceLabel: t.serviceLabel, status: t.status,
+    deviceName: t.deviceName, position: t.position, createdAt: t.createdAt,
+  }));
+
+  const apptRows = orgId ? appointments.listAppointments({ orgIds: [orgId], date }) : [];
+  const windowNames = new Map();
+  for (const w of (orgId ? appointments.listWindows({ orgIds: [orgId] }) : [])) windowNames.set(w.id, w.name);
+  const todayAppointments = apptRows.filter((a) => deviceSet.has(a.deviceId)).map((a) => ({
+    id: a.id, code: a.code, deviceId: a.deviceId, deviceName: a.deviceName,
+    name: a.name, phone: a.phone, serviceType: a.serviceType, serviceLabel: a.serviceLabel,
+    date: a.date, slot: a.slot, time: a.slot, status: a.status,
+    windowId: a.windowId, windowName: windowNames.get(a.windowId) || '',
+    ticketId: a.ticketId, createdAt: a.createdAt, updatedAt: a.updatedAt,
+  }));
+
+  const alertRows = ids.length ? db.all(
+    `SELECT a.*, d.name AS device_name FROM alerts a LEFT JOIN devices d ON d.id = a.device_id
+     WHERE a.status = 'open' AND a.device_id IN (${ph}) ORDER BY a.created_at DESC`, ...ids
+  ) : [];
+  const openAlerts = alertRows.filter((a) => alertVisible(a, deviceState(a.device_id)));
+
+  const handoffRows = ids.length ? db.all(
+    `SELECT h.*, d.name AS device_name FROM handoffs h LEFT JOIN devices d ON d.id = h.device_id
+     WHERE h.status = 'pending' AND h.device_id IN (${ph}) ORDER BY h.created_at DESC`, ...ids
+  ) : [];
+
+  const approvalRows = ids.length ? db.all(
+    `SELECT a.*, s.device_id, j.name AS job_name, j.code AS job_code, d.name AS device_name
+     FROM job_approvals a JOIN job_sessions s ON s.id = a.session_id
+     LEFT JOIN job_definitions j ON j.id = s.job_id LEFT JOIN devices d ON d.id = s.device_id
+     WHERE a.status = 'pending' AND s.device_id IN (${ph}) ORDER BY a.requested_at DESC`, ...ids
+  ) : [];
+
+  const reviewStat = orgId ? serviceDesk.reviewStats({ orgIds: [orgId], days: 7 }) : { count: 0, avg: 0, recent: [] };
+  const recentReviews = (reviewStat.recent || []).filter((r) => deviceSet.has(r.deviceId)).slice(0, 5).map((r) => {
+    const ticket = r.ticketId ? db.get('SELECT service_type FROM service_tickets WHERE id = ?', r.ticketId) : null;
+    const serviceLabel = ticket ? ((serviceDesk.TYPES[ticket.service_type] || serviceDesk.TYPES.other).label) : '';
+    return { id: r.id, rating: r.rating, comment: maskReviewComment(r.comment), serviceLabel, createdAt: r.createdAt };
+  });
+
+  const todaySchedules = orgId ? performance.listSchedules({ orgId, today: true }).filter((x) => deviceSet.has(x.deviceId)).map((x) => Object.assign({}, x, {
+    statusText: { running: '演出中', blocked: '未开演', blocked_by_battery: '电量不足', error: '失败' }[x.lastStatus] || (x.lastStatus || '待执行'),
+    timeText: x.timeOfDay,
+  })) : [];
+
+  const todayTurns = ids.length
+    ? Number(db.get(`SELECT COUNT(*) AS c FROM turns WHERE ts >= ? AND device_id IN (${ph})`, todayStart.getTime(), ...ids).c) || 0
+    : 0;
+  const todayCompleted = ids.length
+    ? Number(db.get(`SELECT COUNT(*) AS c FROM service_tickets WHERE status = 'done' AND created_at >= ? AND device_id IN (${ph})`, todayStart.getTime(), ...ids).c) || 0
+    : 0;
+  const activeBindCodes = ids.length
+    ? Number(db.get(`SELECT COUNT(*) AS c FROM app_bind_codes WHERE status = 'active' AND expires_at > ? AND device_id IN (${ph})`, now(), ...ids).c) || 0
+    : 0;
+
+  return {
+    org: orgRow ? { id: orgRow.id, name: orgRow.name } : null,
+    staff: { id: user.id, nickname: user.nickname || '', role: 'staff', orgId: user.org_id || null },
+    date,
+    greeting,
+    devices,
+    kpis: {
+      devicesTotal: devices.length,
+      online: devices.filter((d) => d.online).length,
+      waitingTickets: queueAll.filter((t) => t.status === 'waiting').length,
+      calledTickets: queueAll.filter((t) => t.status === 'called').length,
+      servingTickets: queueAll.filter((t) => t.status === 'serving').length,
+      todayAppointments: todayAppointments.length,
+      pendingApprovals: approvalRows.length,
+      activeJobSessions: activeSessions.length,
+      openAlerts: openAlerts.length,
+      pendingHandoffs: handoffRows.length,
+      todayTurns,
+      todayCompleted,
+      avgRating: reviewStat.count ? reviewStat.avg : null,
+      reviewCount: reviewStat.count || 0,
+      activeBindCodes,
+    },
+    lists: {
+      todaySchedules,
+      activeSessions,
+      pendingApprovals: approvalRows.slice(0, 5).map((a) => ({
+        id: a.id, title: a.title || '', risk: a.risk_level, riskLevel: a.risk_level,
+        sessionId: a.session_id, jobName: a.job_name || '', jobCode: a.job_code || '',
+        deviceName: a.device_name || '', createdAt: a.requested_at,
+      })),
+      tickets,
+      alerts: openAlerts.slice(0, 5).map((a) => ({
+        id: a.id, type: a.type, severity: a.severity, message: a.message,
+        deviceName: a.device_name || '', createdAt: a.created_at,
+      })),
+      handoffs: handoffRows.slice(0, 5).map((h) => ({
+        id: h.id, ticket: h.ticket || '', reason: h.reason || '', summary: h.summary || '',
+        deviceName: h.device_name || '', createdAt: h.created_at,
+      })),
+      todayAppointments,
+      recentReviews,
+    },
   };
 }
 
@@ -833,6 +1081,12 @@ async function route(req, res, url, user) {
   }
 
   if (!user) { json(res, 401, { ok: false, error: '未登录或登录已过期' }); return; }
+
+  if (isStaffConsolePath(pathname) && !isStaffUser(user)) {
+    auditApp(user, 'app.staff_only.denied', pathname, { method }, req);
+    staffOnly(res);
+    return;
+  }
 
   if (user.must_change_password) {
     const allowed = (pathname === '/api/app/v1/me' && method === 'GET')
@@ -945,7 +1199,12 @@ async function route(req, res, url, user) {
       user: publicUser(user),
       devices: devices.map((x) => deviceView(x.device, x.relation)),
       stats: {
-        memories: db.get("SELECT COUNT(*) AS c FROM memories WHERE person_key = ? AND revoked = 0", `appu_${user.id}`).c,
+        memories: devices.length
+          ? Number(db.get(
+            `SELECT COUNT(*) AS c FROM memory_items WHERE valid_to IS NULL AND device_id IN (${devices.map(() => '?').join(',')})`,
+            ...devices.map((x) => x.device.id)
+          ).c) || 0
+          : 0,
         alerts: devices.length ? db.all(
           `SELECT a.type, a.device_id FROM alerts a WHERE a.status = 'open' AND a.device_id IN (${devices.map(() => '?').join(',')})`,
           ...devices.map((x) => x.device.id)
@@ -969,7 +1228,293 @@ async function route(req, res, url, user) {
       device = visible[0].device;
       relation = visible[0].relation;
     }
-    json(res, 200, Object.assign({ ok: true }, overviewOf(user, device, relation, visible)));
+    const base = Object.assign({ ok: true }, overviewOf(user, device, relation, visible));
+    const ids = visible.map((x) => x.device.id);
+    base.activeJobs = ids.length ? Number(db.get(
+      `SELECT COUNT(*) n FROM job_sessions WHERE device_id IN (${ids.map(() => '?').join(',')}) AND status IN ('created','planning','running','waiting_approval','paused')`,
+      ...ids).n) || 0 : 0;
+    base.pendingApprovals = ids.length ? Number(db.get(
+      `SELECT COUNT(*) n FROM job_approvals a JOIN job_sessions s ON s.id = a.session_id WHERE a.status='pending' AND s.device_id IN (${ids.map(() => '?').join(',')})`,
+      ...ids).n) || 0 : 0;
+    json(res, 200, base);
+    return;
+  }
+
+  if (pathname === '/api/app/v1/jobs' && method === 'GET') {
+    const develop = String(req.headers['x-job-develop'] || req.headers['x-app-develop'] || '') === '1'
+      || url.searchParams.get('develop') === '1';
+    const jobs = db.all("SELECT * FROM job_definitions WHERE status = 'published' ORDER BY id").map((j) => {
+      const v = db.get('SELECT * FROM job_versions WHERE job_id = ? AND version = ?', j.id, j.current_version || 1);
+      const manifest = parseJson(v && v.manifest_json, {});
+      const config = parseJson(j.config_json, {});
+      const schema = manifest.paramsSchema || config.paramsSchema || {
+        type: 'object',
+        properties: { area: { type: 'string', description: '接待区域/固定点位（可选）' } },
+      };
+      const properties = {};
+      for (const [name, prop] of Object.entries((schema && schema.properties) || {})) {
+        if (['mock', 'internal', 'develop'].includes(name)) continue;
+        if (prop && (prop.internal === true || prop.internal === 1)) continue;
+        const clean = Object.assign({}, prop);
+        delete clean.internal;
+        properties[name] = clean;
+      }
+      if (develop) properties.mock = { type: 'boolean', description: '仅开发联调：使用模拟设备数据' };
+      delete config.mock;
+      delete config.mockAllowed;
+      delete config.internal;
+      delete config.develop;
+      return {
+        id: j.id, code: j.code, name: j.name, role: j.role, description: j.description,
+        version: j.current_version || 1,
+        config,
+        paramsSchema: { type: 'object', properties },
+        steps: (manifest.steps || []).map((s) => ({ seq: s.seq, title: s.title, tool: s.tool })),
+      };
+    });
+    json(res, 200, { ok: true, jobs });
+    return;
+  }
+
+  const appJobStart = /^\/api\/app\/v1\/jobs\/([^/]+)\/start$/.exec(pathname);
+  if (appJobStart && method === 'POST') {
+    const body = await readBody(req);
+    const d = deviceById(user, Number(body.deviceId));
+    if (d.error) { if (d.error.status === 403) { staffOnly(res); return; } json(res, d.error.status, d.error.body); return; }
+    if (!isStaffUser(user, { device: d.device, relation: d.access.relation })) { staffOnly(res); return; }
+    try {
+      const id = jobRuntime.createSession({ jobCode: decodeURIComponent(appJobStart[1]), deviceId: d.device.id, appUserId: user.id, params: body.params || {}, goal: body.goal || '' });
+      auditApp(user, 'app.job.start', d.device.sn, { sessionId: id, jobCode: appJobStart[1] }, req);
+      json(res, 200, { ok: true, session: jobRuntime.sessionView(db.get('SELECT * FROM job_sessions WHERE id = ?', id)) });
+    } catch (e) {
+      json(res, e.code === 'job_not_found' ? 404 : 409, { ok: false, code: e.code || 'job_start_failed', error: e.message });
+    }
+    return;
+  }
+
+  if (pathname === '/api/app/v1/job-sessions' && method === 'GET') {
+    const ids = visibleDevices(user).filter((x) => isStaffUser(user, { device: x.device, relation: x.relation })).map((x) => x.device.id);
+    if (!ids.length) { json(res, 200, { ok: true, sessions: [] }); return; }
+    const status = url.searchParams.get('status') || '';
+    const deviceId = Number(url.searchParams.get('deviceId') || 0);
+    let rows = db.all(`SELECT * FROM job_sessions WHERE device_id IN (${ids.map(() => '?').join(',')}) ORDER BY started_at DESC LIMIT 50`, ...ids);
+    if (deviceId) rows = rows.filter((s) => Number(s.device_id) === deviceId);
+    if (status) rows = rows.filter((s) => s.status === status);
+    json(res, 200, { ok: true, sessions: rows.map((s) => jobRuntime.sessionView(s)) });
+    return;
+  }
+
+  const appJobSession = /^\/api\/app\/v1\/job-sessions\/([^/]+)$/.exec(pathname);
+  if (appJobSession && method === 'GET') {
+    const acc = jobSessionAccess(user, appJobSession[1]);
+    if (acc.status) { json(res, acc.status, acc.body); return; }
+    json(res, 200, { ok: true, session: jobRuntime.sessionView(acc.session) });
+    return;
+  }
+
+  const appJobAction = /^\/api\/app\/v1\/job-sessions\/([^/]+)\/(pause|resume|cancel|events|artifacts)$/.exec(pathname);
+  if (appJobAction) {
+    const acc = jobSessionAccess(user, appJobAction[1], appJobAction[2] !== 'events' && appJobAction[2] !== 'artifacts');
+    if (acc.status) { json(res, acc.status, acc.body); return; }
+    const action = appJobAction[2];
+    if (action === 'events' && method === 'GET') {
+      const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
+      json(res, 200, { ok: true, events: db.all('SELECT * FROM job_events WHERE session_id = ? AND seq > ? ORDER BY seq', acc.session.id, since).map((e) => Object.assign({}, e, { payload: parseJson(e.payload_json, {}) })) });
+      return;
+    }
+    if (action === 'artifacts' && method === 'GET') {
+      json(res, 200, { ok: true, artifacts: db.all('SELECT * FROM job_artifacts WHERE session_id = ? ORDER BY created_at DESC', acc.session.id) });
+      return;
+    }
+    if (method !== 'POST') { json(res, 405, { ok: false, error: 'method not allowed' }); return; }
+    try {
+      const session = action === 'pause' ? jobRuntime.pause(acc.session.id) : action === 'resume' ? jobRuntime.resume(acc.session.id) : jobRuntime.cancel(acc.session.id);
+      auditApp(user, `app.job.${action}`, acc.resolved.device.sn, { sessionId: acc.session.id }, req);
+      json(res, 200, { ok: true, session });
+    } catch (e) {
+      json(res, 409, { ok: false, code: e.code || 'job_action_failed', error: e.message });
+    }
+    return;
+  }
+
+  if (pathname === '/api/app/v1/job-approvals' && method === 'GET') {
+    const ids = visibleDevices(user).filter((x) => isStaffUser(user, { device: x.device, relation: x.relation })).map((x) => x.device.id);
+    if (!ids.length) { json(res, 200, { ok: true, approvals: [] }); return; }
+    const status = url.searchParams.get('status') || '';
+    let rows = db.all(`SELECT a.* FROM job_approvals a JOIN job_sessions s ON s.id = a.session_id WHERE s.device_id IN (${ids.map(() => '?').join(',')}) ORDER BY a.requested_at DESC LIMIT 100`, ...ids);
+    if (status) rows = rows.filter((a) => a.status === status);
+    json(res, 200, { ok: true, approvals: rows });
+    return;
+  }
+
+  const appArtifactRaw = /^\/api\/app\/v1\/job-artifacts\/([^/]+)\/raw$/.exec(pathname);
+  if (appArtifactRaw) {
+    if (method !== 'GET') { json(res, 405, { ok: false, error: 'method not allowed' }); return; }
+    let hit = null;
+    try { hit = jobArtifacts.locate(appArtifactRaw[1]); } catch { hit = null; }
+    if (!hit) { json(res, 404, { ok: false, code: 'artifact_not_found', error: '产物不存在或文件缺失' }); return; }
+    const acc = jobSessionAccess(user, hit.row.session_id, false);
+    if (acc.status) { json(res, acc.status, acc.body); return; }
+    res.writeHead(200, {
+      'Content-Type': hit.mime,
+      'Content-Length': hit.buffer.length,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': `inline; filename="${hit.fileName}"`,
+      'Access-Control-Allow-Origin': '*',
+    });
+    res.end(hit.buffer);
+    return;
+  }
+
+  const appApproval = /^\/api\/app\/v1\/job-approvals\/([^/]+)\/decide$/.exec(pathname);
+  if (appApproval && method === 'POST') {
+    const a = db.get('SELECT * FROM job_approvals WHERE id = ?', appApproval[1]);
+    if (!a) { json(res, 404, { ok: false, code: 'approval_not_found', error: '审批不存在' }); return; }
+    const acc = jobSessionAccess(user, a.session_id, true);
+    if (acc.status) { json(res, acc.status, acc.body); return; }
+    const body = await readBody(req);
+    if (!['approved', 'rejected'].includes(body.decision)) { json(res, 400, { ok: false, error: 'decision 必须为 approved/rejected' }); return; }
+    try {
+      const row = jobRuntime.decideApproval(a.id, body.decision, body.note || '', `app:${user.id}`);
+      auditApp(user, `app.job.approval.${body.decision}`, acc.resolved.device.sn, { approvalId: a.id }, req);
+      json(res, 200, { ok: true, approval: row });
+    } catch (e) {
+      json(res, 409, { ok: false, code: e.code || 'approval_failed', error: e.message });
+    }
+    return;
+  }
+
+  if (pathname === '/api/app/v1/job-shifts' && method === 'GET') {
+    const ids = visibleDevices(user).filter((x) => isStaffUser(user, { device: x.device, relation: x.relation })).map((x) => x.device.id);
+    const rows = ids.length ? db.all(`SELECT * FROM job_shifts WHERE device_id IN (${ids.map(() => '?').join(',')}) ORDER BY created_at DESC`, ...ids) : [];
+    json(res, 200, {
+      ok: true,
+      shifts: rows.map((s) => Object.assign({}, s, { params: parseJson(s.params_json, {}), rotation: jobScheduler.getShiftRotation(s.id) })),
+    });
+    return;
+  }
+
+  if (pathname === '/api/app/v1/job-shifts' && method === 'POST') {
+    const body = await readBody(req);
+    const d = deviceById(user, Number(body.deviceId));
+    if (d.error) { if (d.error.status === 403) { staffOnly(res); return; } json(res, d.error.status, d.error.body); return; }
+    if (!isStaffUser(user, { device: d.device, relation: d.access.relation })) { staffOnly(res); return; }
+    const job = db.get("SELECT * FROM job_definitions WHERE code = ?", String(body.jobCode || 'receptionist'));
+    if (!job) { json(res, 404, { ok: false, error: '岗位不存在' }); return; }
+    const id = crypto.randomUUID();
+    const ts = now();
+    db.run('INSERT INTO job_shifts (id,job_id,device_id,name,cron,timezone,enabled,params_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      id, job.id, d.device.id, String(body.name || '班次').slice(0, 80), String(body.cron || ''), String(body.timezone || 'Asia/Shanghai'), body.enabled ? 1 : 0, toJson(body.params || {}), ts, ts);
+    try { jobScheduler.recomputeShift(id, ts); } catch { /* scheduler must not break CRUD */ }
+    auditApp(user, 'app.job.shift.create', d.device.sn, { shiftId: id, jobCode: job.code }, req);
+    json(res, 200, { ok: true, id });
+    return;
+  }
+
+  const appShift = /^\/api\/app\/v1\/job-shifts\/([^/]+)$/.exec(pathname);
+  if (appShift && method === 'PATCH') {
+    const shift = db.get('SELECT * FROM job_shifts WHERE id = ?', appShift[1]);
+    if (!shift) { json(res, 404, { ok: false, code: 'shift_not_found', error: '班次不存在' }); return; }
+    const acc = deviceById(user, shift.device_id);
+    if (acc.error) { staffOnly(res); return; }
+    if (!isStaffUser(user, { device: acc.device, relation: acc.access.relation })) { staffOnly(res); return; }
+    const body = await readBody(req);
+    if (body.enabled !== undefined && typeof body.enabled !== 'boolean') { json(res, 400, { ok: false, error: 'enabled 必须为布尔值' }); return; }
+    if (body.params !== undefined && (!body.params || typeof body.params !== 'object' || Array.isArray(body.params))) { json(res, 400, { ok: false, error: 'params 必须为对象' }); return; }
+    db.run('UPDATE job_shifts SET name=?, cron=?, enabled=?, params_json=?, updated_at=? WHERE id=?',
+      body.name !== undefined ? String(body.name).trim().slice(0, 80) : shift.name,
+      body.cron !== undefined ? String(body.cron).slice(0, 120) : shift.cron,
+      body.enabled === undefined ? shift.enabled : (body.enabled ? 1 : 0),
+      body.params !== undefined ? toJson(body.params) : shift.params_json,
+      now(), shift.id);
+    if (body.enabled !== undefined || body.cron !== undefined) {
+      try { jobScheduler.recomputeShift(shift.id, now()); } catch { /* scheduler must not break CRUD */ }
+    }
+    auditApp(user, 'app.job.shift.update', acc.device.sn, { shiftId: shift.id, enabled: body.enabled }, req);
+    const updated = db.get('SELECT * FROM job_shifts WHERE id = ?', shift.id);
+    json(res, 200, { ok: true, shift: Object.assign({}, updated, { params: parseJson(updated.params_json, {}) }) });
+    return;
+  }
+
+  if (pathname === '/api/app/v1/skill-market/catalog' && method === 'GET') {
+    const didRaw = Number(url.searchParams.get('deviceId') || 0);
+    if (!didRaw) { json(res, 400, { ok: false, code: 'device_required', error: 'deviceId 必填' }); return; }
+    const d = deviceById(user, didRaw);
+    if (d.error) { if (d.error.status === 403) { staffOnly(res); return; } json(res, d.error.status, d.error.body); return; }
+    if (!isStaffUser(user, { device: d.device, relation: d.access.relation })) { staffOnly(res); return; }
+    const out = skillMarket.catalog(d.device.id, { onlyDevice: true });
+    json(res, 200, {
+      ok: true, deviceId: d.device.id, deviceName: d.device.name,
+      relation: d.access.relation, ...out,
+    });
+    return;
+  }
+
+  const appSkillVersions = /^\/api\/app\/v1\/skill-market\/catalog\/([^/]+)\/versions$/.exec(pathname);
+  if (appSkillVersions && method === 'GET') {
+    const didRaw = Number(url.searchParams.get('deviceId') || 0);
+    if (!didRaw) { json(res, 400, { ok: false, code: 'device_required', error: 'deviceId 必填' }); return; }
+    const d = deviceById(user, didRaw);
+    if (d.error) { if (d.error.status === 403) { staffOnly(res); return; } json(res, d.error.status, d.error.body); return; }
+    if (!isStaffUser(user, { device: d.device, relation: d.access.relation })) { staffOnly(res); return; }
+    const skillKey = decodeURIComponent(appSkillVersions[1]);
+    try {
+      const out = skillMarket.listVersions(skillKey);
+      json(res, 200, { ok: true, deviceId: d.device.id, deviceName: d.device.name, ...out });
+    } catch (e) {
+      json(res, e.status || 400, { ok: false, code: e.code || 'versions_failed', error: e.message });
+    }
+    return;
+  }
+
+  const appSkillAction = /^\/api\/app\/v1\/skill-market\/devices\/(\d+)\/skills\/([^/]+)\/(install|uninstall|enable|disable)$/.exec(pathname);
+  if (appSkillAction && method === 'POST') {
+    const d = deviceById(user, Number(appSkillAction[1]));
+    if (d.error) { if (d.error.status === 403) { staffOnly(res); return; } json(res, d.error.status, d.error.body); return; }
+    if (!isStaffUser(user, { device: d.device, relation: d.access.relation })) { staffOnly(res); return; }
+    const skillKey = decodeURIComponent(appSkillAction[2]);
+    const action = appSkillAction[3];
+    try {
+      const result = skillMarket.applyDeviceAction(d.device.id, skillKey, action);
+      auditApp(user, `app.skill_market.${action}`, d.device.sn, {
+        deviceId: d.device.id, skillKey: result.skillKey, changed: result.changed,
+        installed: result.state.installed, enabled: result.state.enabled,
+      }, req);
+      let hubSync = { ok: false };
+      try {
+        const apiModule = require('./api');
+        const snapshot = apiModule.buildSnapshot();
+        const r = await hub.pushConfig(snapshot);
+        hubSync = { ok: !!r.ok, status: r.status || 0, version: snapshot.version };
+      } catch (e) { hubSync = { ok: false, error: e.message }; }
+      json(res, 200, { ok: true, ...result, hubSync });
+    } catch (e) {
+      json(res, e.status || 400, { ok: false, code: e.code || 'skill_market_failed', error: e.message });
+    }
+    return;
+  }
+
+  const appSkillRating = /^\/api\/app\/v1\/skill-market\/devices\/(\d+)\/skills\/([^/]+)\/rating$/.exec(pathname);
+  if (appSkillRating && (method === 'POST' || method === 'PUT')) {
+    const d = deviceById(user, Number(appSkillRating[1]));
+    if (d.error) { if (d.error.status === 403) { staffOnly(res); return; } json(res, d.error.status, d.error.body); return; }
+    if (!isStaffUser(user, { device: d.device, relation: d.access.relation })) { staffOnly(res); return; }
+    const skillKey = decodeURIComponent(appSkillRating[2]);
+    const body = await readBody(req);
+    try {
+      const result = skillMarket.rateDevice({
+        deviceId: d.device.id, skillKey, appUserId: user.id,
+        rating: body.rating, comment: body.comment,
+      });
+      auditApp(user, 'app.skill_market.rate', d.device.sn, {
+        deviceId: d.device.id, skillKey, rating: result.rating.rating, updated: result.rating.updated,
+        aggregate: result.aggregate, deviceAggregate: result.deviceAggregate,
+      }, req);
+      json(res, 200, { ok: true, ...result });
+    } catch (e) {
+      json(res, e.status || 400, { ok: false, code: e.code || 'rating_failed', error: e.message });
+    }
     return;
   }
 
@@ -1133,14 +1678,17 @@ async function route(req, res, url, user) {
       try { return fn(); } catch { return fallback; }
     };
     const streamTtl = 30 * 60 * 1000;
+    const shortTtl = 5 * 60 * 1000;
     const audio = audios.map((a) => {
       const dto = mediaLibrary.audioDto(a);
       dto.audioUrl = signed(() => mediaSync.signAudioFileUrl(a.id, streamTtl), dto.audioUrl);
+      dto.streamUrl = signed(() => mediaSync.signAppMediaStreamUrl('audio', a.id, shortTtl), '');
       return dto;
     });
     const music = tracks.map((m) => {
       const dto = mediaLibrary.musicDto(m);
       dto.fileUrl = signed(() => mediaSync.signMusicFileUrl(m.id, streamTtl), dto.fileUrl);
+      dto.streamUrl = signed(() => mediaSync.signAppMediaStreamUrl('music', m.id, shortTtl), '');
       return dto;
     });
     json(res, 200, {
@@ -1311,6 +1859,265 @@ async function route(req, res, url, user) {
       return;
     }
 
+    if (sub === 'wifi/status' && method === 'GET') {
+      if (!canConfigureWifi(user, device, access)) { wifiPermissionDenied(res); return; }
+      const r = await wifi.companionWifi(device, 'status', { method: 'GET', timeout: wifi.statusTimeout() });
+      const d = (r && r.data) || {};
+      const reachable = !!(r && r.ok && d.ok !== false);
+      if (reachable) {
+        const live = wifi.normalizeLive(d);
+        auditApp(user, 'app.wifi.status', device.sn, { ok: true, companionReachable: true, source: 'live', ssid: live.ssid }, req);
+        json(res, 200, Object.assign({ ok: true, companionReachable: true, source: 'live', wifi: live }, live));
+        return;
+      }
+      const cached = wifi.fallbackWifi(device.id);
+      auditApp(user, 'app.wifi.status', device.sn, {
+        ok: true, companionReachable: false, source: cached.source, hasReport: cached.hasReport,
+        code: String(d.code || 'companion_unavailable'),
+      }, req);
+      json(res, 200, Object.assign({
+        ok: true, companionReachable: false, source: cached.source, wifi: cached,
+        companionCode: String(d.code || 'companion_unavailable'),
+        companionError: String(d.error || d.message || '机器人伴侣通道不可达').slice(0, 200),
+      }, cached));
+      return;
+    }
+
+    if (sub === 'wifi/scan' && method === 'POST') {
+      if (!canConfigureWifi(user, device, access)) { wifiPermissionDenied(res); return; }
+      const r = await wifi.companionWifi(device, 'scan', { method: 'POST', body: {}, timeout: wifi.scanTimeout() });
+      const d = (r && r.data) || {};
+      if (!r || !r.ok || d.ok === false) {
+        const fail = wifiCompanionError(r, '扫描网络');
+        auditApp(user, 'app.wifi.scan', device.sn, { ok: false, code: fail.code, status: fail.status }, req);
+        json(res, fail.status, { ok: false, code: fail.code, error: fail.error });
+        return;
+      }
+      const networks = wifi.normalizeNetworks(d);
+      auditApp(user, 'app.wifi.scan', device.sn, { ok: true, count: networks.length }, req);
+      json(res, 200, { ok: true, companionReachable: true, networks, count: networks.length });
+      return;
+    }
+
+    if (sub === 'wifi/connect' && method === 'POST') {
+      if (!canConfigureWifi(user, device, access)) { wifiPermissionDenied(res); return; }
+      const body = await readBody(req);
+      if (typeof body.ssid !== 'string' || !body.ssid.trim() || body.ssid.length > 64) {
+        json(res, 400, { ok: false, code: 'invalid_ssid', error: 'ssid 必填且不超过 64 个字符' });
+        return;
+      }
+      const ssid = body.ssid.trim();
+      let password;
+      if (body.password !== undefined && body.password !== null) {
+        if (typeof body.password !== 'string' || body.password.length > 128) {
+          json(res, 400, { ok: false, code: 'invalid_password', error: 'password 必须为不超过 128 个字符的字符串' });
+          return;
+        }
+        password = body.password;
+      }
+      let security;
+      if (body.security !== undefined && body.security !== null && body.security !== '') {
+        if (typeof body.security !== 'string' || body.security.length > 32) {
+          json(res, 400, { ok: false, code: 'invalid_security', error: 'security 必须为不超过 32 个字符的字符串' });
+          return;
+        }
+        security = body.security.trim();
+      }
+      let hidden;
+      if (body.hidden !== undefined) {
+        if (typeof body.hidden !== 'boolean') { json(res, 400, { ok: false, code: 'invalid_hidden', error: 'hidden 必须为布尔值' }); return; }
+        hidden = body.hidden;
+      }
+      const payload = { ssid };
+      if (password !== undefined) payload.password = password;
+      if (security) payload.security = security;
+      if (hidden !== undefined) payload.hidden = hidden;
+      const r = await wifi.companionWifi(device, 'connect', { method: 'POST', body: payload, timeout: wifi.connectTimeout() });
+      const d = (r && r.data) || {};
+      const dc = String(d.code || '');
+      if (dc === 'companion_timeout' || (r && !r.ok && Number(r.status) === 504)) {
+        auditApp(user, 'app.wifi.connect', device.sn, { ssid, ok: false, code: 'wifi_result_unknown' }, req);
+        json(res, 504, {
+          ok: false, code: 'wifi_result_unknown', error: '连接结果暂未确认，请稍后刷新网络状态', retryable: true,
+          poll: `/api/app/v1/devices/${device.id}/wifi/status`,
+        });
+        return;
+      }
+      if (!r || !r.ok || d.ok === false) {
+        const fail = wifiCompanionError(r, '连接网络');
+        const errorText = wifi.scrubSecret(fail.error, password);
+        auditApp(user, 'app.wifi.connect', device.sn, { ssid, ok: false, code: fail.code, status: fail.status }, req);
+        json(res, fail.status, { ok: false, code: fail.code, error: errorText });
+        return;
+      }
+      const rawObj = (d.data && typeof d.data === 'object' && !Array.isArray(d.data)) ? d.data : d;
+      const wobj = rawObj.wifi && typeof rawObj.wifi === 'object' && !Array.isArray(rawObj.wifi) ? rawObj.wifi : rawObj;
+      const explicitFalse = wobj.connected === false || wobj.connected === 0 || wobj.connected === '0' || wobj.connected === 'false';
+      if (explicitFalse) {
+        auditApp(user, 'app.wifi.connect', device.sn, { ssid, ok: false, code: 'wifi_connect_failed' }, req);
+        json(res, 409, { ok: false, code: 'wifi_connect_failed', error: '连接未成功，请检查密码或信号后重试' });
+        return;
+      }
+      const live = wifi.normalizeLive(d);
+      const saved = wifi.saveReport(device.id, {
+        ssid: live.ssid || ssid, ip: live.ip || '', connected: true,
+        rssi: live.rssi, linkSpeed: live.linkSpeed, frequency: live.frequency,
+        source: 'remote', reportedAt: Date.now(),
+      });
+      auditApp(user, 'app.wifi.connect', device.sn, { ssid: saved.ssid, ip: saved.ip, ok: true }, req);
+      json(res, 200, Object.assign({
+        ok: true, companionReachable: true, connected: true, ssid: saved.ssid, ip: saved.ip,
+        wifi: saved, message: '网络已连接',
+      }, saved));
+      return;
+    }
+
+    if (sub === 'wifi/forget' && method === 'POST') {
+      if (!canConfigureWifi(user, device, access)) { wifiPermissionDenied(res); return; }
+      const body = await readBody(req);
+      let ssid = '';
+      if (body.ssid !== undefined && body.ssid !== null && body.ssid !== '') {
+        if (typeof body.ssid !== 'string' || body.ssid.length > 64) {
+          json(res, 400, { ok: false, code: 'invalid_ssid', error: 'ssid 必须为不超过 64 个字符的字符串' });
+          return;
+        }
+        ssid = body.ssid.trim();
+      }
+      const r = await wifi.companionWifi(device, 'forget', {
+        method: 'POST', body: ssid ? { ssid } : {}, timeout: wifi.forgetTimeout(),
+      });
+      const d = (r && r.data) || {};
+      if (!r || !r.ok || d.ok === false) {
+        const fail = wifiCompanionError(r, '忘记网络');
+        auditApp(user, 'app.wifi.forget', device.sn, { ssid, ok: false, code: fail.code, status: fail.status }, req);
+        json(res, fail.status, { ok: false, code: fail.code, error: fail.error });
+        return;
+      }
+      wifi.clearReport(device.id);
+      auditApp(user, 'app.wifi.forget', device.sn, { ssid, ok: true }, req);
+      const out = { ok: true, companionReachable: true, forgotten: true, ssid };
+      if (typeof d.message === 'string' && d.message.trim()) out.message = d.message.trim().slice(0, 120);
+      json(res, 200, out);
+      return;
+    }
+
+    if (sub === 'voice' && method === 'GET') {
+      const r = await companionDirect.call(device, '/api/health', {}, 5000);
+      const d = (r && r.data) || {};
+      if (!r || !r.ok || d.ok === false) {
+        json(res, 502, {
+          ok: false,
+          available: false,
+          code: d.code || 'companion_unavailable',
+          error: d.error || d.message || 'Companion 语音状态不可用',
+        });
+        return;
+      }
+      const pickBool = (v) => (v === undefined || v === null ? null : !!v);
+      json(res, 200, {
+        ok: true,
+        available: true,
+        deviceId: device.id,
+        voicePaused: pickBool(d.voicePaused),
+        speaking: pickBool(d.speaking),
+        muted: pickBool(d.muted),
+        privacy: pickBool(d.privacy),
+        wake: pickBool(d.wake),
+        realtime: pickBool(d.realtime),
+        version: typeof d.version === 'string' ? d.version : null,
+      });
+      return;
+    }
+
+    if (sub === 'voice/silence' && method === 'POST') {
+      if (!['owner', 'family'].includes(access.relation)) {
+        json(res, 403, { ok: false, code: 'forbidden', error: '仅主人或家人可切换静音' });
+        return;
+      }
+      const body = await readBody(req);
+      if (typeof body.on !== 'boolean') {
+        json(res, 400, { ok: false, code: 'invalid_on', error: 'on 必须为布尔值 true 或 false' });
+        return;
+      }
+      const on = body.on;
+      const r = await companionDirect.silence(device, on);
+      const d = (r && r.data) || {};
+      if (!r || !r.ok || d.ok === false) {
+        const upstream = Number(r && r.status);
+        const outStatus = r && r.ok ? 409 : (upstream >= 400 && upstream < 500 ? upstream : 502);
+        auditApp(user, 'app.voice.silence', device.sn, { on, ok: false, status: outStatus, code: d.code || '' }, req);
+        json(res, outStatus, {
+          ok: false,
+          code: d.code || (r && r.ok ? 'silence_failed' : 'companion_unavailable'),
+          error: d.error || d.message || '静音指令失败',
+          ...(d.retryable !== undefined ? { retryable: !!d.retryable } : {}),
+        });
+        return;
+      }
+      let health = null;
+      try {
+        const hr = await companionDirect.call(device, '/api/health', {}, 5000);
+        if (hr && hr.ok && hr.data && hr.data.ok !== false) health = hr.data;
+      } catch { health = null; }
+      const pickBool = (v) => (v === undefined || v === null ? null : !!v);
+      const out = {
+        ok: true,
+        available: true,
+        deviceId: device.id,
+        on,
+        muted: pickBool(d.muted),
+        voicePaused: health ? pickBool(health.voicePaused) : null,
+        speaking: health ? pickBool(health.speaking) : null,
+        privacy: d.privacy !== undefined ? !!d.privacy : (health ? pickBool(health.privacy) : null),
+      };
+      auditApp(user, 'app.voice.silence', device.sn, { on, ok: true, muted: out.muted, voicePaused: out.voicePaused }, req);
+      json(res, 200, out);
+      return;
+    }
+
+    if (sub === 'privacy/events' && method === 'GET') {
+      if (!['owner', 'family'].includes(access.relation)) {
+        json(res, 403, { ok: false, code: 'forbidden', error: '仅主人或家人可查看隐私审计事件' });
+        return;
+      }
+      const limitParam = url.searchParams.get('limit');
+      const limit = limitParam === null || limitParam === '' ? 50 : clampInt(limitParam, 1, 200, 50);
+      const r = await companionDirect.privacyEvents(device, limit);
+      const d = (r && r.data) || {};
+      if (!r || !r.ok || d.ok === false) {
+        const upstream = Number(r && r.status);
+        const outStatus = r && r.ok ? 409 : (upstream >= 400 && upstream < 500 ? upstream : 502);
+        auditApp(user, 'app.privacy.events.read', device.sn, { limit, ok: false, status: outStatus, code: d.code || '' }, req);
+        json(res, outStatus, {
+          ok: false,
+          code: d.code || (r && r.ok ? 'privacy_events_failed' : 'companion_unavailable'),
+          error: d.error || d.message || '隐私审计事件读取失败',
+          retryable: outStatus >= 500,
+        });
+        return;
+      }
+      const rawEvents = Array.isArray(d.events) ? d.events : [];
+      const events = rawEvents.slice(-limit).map((ev) => {
+        if (!ev || typeof ev !== 'object') return null;
+        const item = {};
+        for (const [k, v] of Object.entries(ev)) {
+          if (/token|secret|password|authorization|cookie/i.test(k)) continue;
+          if (v === null || ['string', 'number', 'boolean'].includes(typeof v)) item[k] = v;
+        }
+        return item;
+      }).filter(Boolean);
+      const out = {
+        ok: true,
+        deviceId: device.id,
+        privacy: d.privacy !== undefined ? !!d.privacy : null,
+        count: events.length,
+        events,
+      };
+      auditApp(user, 'app.privacy.events.read', device.sn, { limit, ok: true, count: events.length }, req);
+      json(res, 200, out);
+      return;
+    }
+
     if (sub === 'vision/snapshot' && method === 'GET') {
       if (!['owner', 'family', 'staff'].includes(access.relation)) {
         json(res, 403, { ok: false, error: '访客不可查看机器人画面' });
@@ -1326,7 +2133,8 @@ async function route(req, res, url, user) {
         });
         res.end(frame);
       } catch (e) {
-        json(res, 502, { ok: false, error: e.message });
+        const status = Number(e && e.status);
+        json(res, status >= 400 && status < 600 ? status : 502, { ok: false, error: e.message });
       }
       return;
     }
@@ -1814,7 +2622,7 @@ async function route(req, res, url, user) {
       }
       readBody(req).then((body) => {
         const relation = ['family', 'visitor'].includes(body.relation) ? body.relation : 'family';
-        if (relation === 'owner' && user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可授权主人' }); return; }
+        if (relation === 'owner' && !isStaffUser(user)) { json(res, 403, { ok: false, error: '仅服务站员工可授权主人' }); return; }
         const issued = issueCode(device, {
           relation, ttlSeconds: body.ttlSeconds, note: body.note,
         }, { id: user.id, name: user.nickname });
@@ -1861,7 +2669,7 @@ async function route(req, res, url, user) {
         json(res, 403, { ok: false, error: '该节目需在内容市场领取/授权后使用' });
         return;
       }
-      if (user.role !== 'staff' && !(program.audiences || []).includes('c')) {
+      if (!isStaffUser(user) && !(program.audiences || []).includes('c')) {
         json(res, 403, { ok: false, error: '该节目仅服务站可用' });
         return;
       }
@@ -1891,7 +2699,7 @@ async function route(req, res, url, user) {
         return;
       }
       if (perfMatch[2] === 'start') {
-        if (user.role !== 'staff' && !(program.audiences || []).includes('c')) {
+        if (!isStaffUser(user) && !(program.audiences || []).includes('c')) {
           json(res, 403, { ok: false, error: '该节目仅服务站可用' });
           return;
         }
@@ -1950,6 +2758,55 @@ async function route(req, res, url, user) {
     return;
   }
 
+  if (pathname === '/api/app/v1/notifications' && method === 'GET') {
+    const limitRaw = url.searchParams.get('limit');
+    const limit = limitRaw === null || limitRaw === '' ? 50 : clampInt(limitRaw, 1, 100, 50);
+    const unreadOnly = ['1', 'true'].includes(String(url.searchParams.get('unread') || '').toLowerCase());
+    const rows = db.all(
+      `SELECT n.*, d.name AS device_name FROM app_notifications n LEFT JOIN devices d ON d.id = n.device_id
+       WHERE n.app_user_id = ? ${unreadOnly ? 'AND n.read_at IS NULL' : ''}
+       ORDER BY n.created_at DESC, n.id DESC LIMIT ?`, user.id, limit
+    );
+    const unreadCount = Number(db.get('SELECT COUNT(*) AS c FROM app_notifications WHERE app_user_id = ? AND read_at IS NULL', user.id).c) || 0;
+    json(res, 200, {
+      ok: true,
+      unreadCount,
+      notifications: rows.map((n) => ({
+        id: n.id, type: n.type, title: n.title || '', body: n.body || '',
+        deviceId: n.device_id || null, deviceName: n.device_name || '', orgId: n.org_id || null,
+        relatedType: n.related_type || '', relatedId: n.related_id || null,
+        payload: parseJson(n.payload, {}), read: !!n.read_at, readAt: n.read_at || null, createdAt: n.created_at,
+      })),
+    });
+    return;
+  }
+
+  const notifRead = /^\/api\/app\/v1\/notifications\/(\d+)\/read$/.exec(pathname);
+  if (notifRead && method === 'POST') {
+    const row = db.get('SELECT * FROM app_notifications WHERE id = ? AND app_user_id = ?', Number(notifRead[1]), user.id);
+    if (!row) { json(res, 404, { ok: false, code: 'notification_not_found', error: '通知不存在' }); return; }
+    if (!row.read_at) db.run('UPDATE app_notifications SET read_at = ? WHERE id = ?', now(), row.id);
+    const fresh = db.get('SELECT n.*, d.name AS device_name FROM app_notifications n LEFT JOIN devices d ON d.id = n.device_id WHERE n.id = ?', row.id);
+    const unreadCount = Number(db.get('SELECT COUNT(*) AS c FROM app_notifications WHERE app_user_id = ? AND read_at IS NULL', user.id).c) || 0;
+    json(res, 200, {
+      ok: true,
+      unreadCount,
+      notification: {
+        id: fresh.id, type: fresh.type, title: fresh.title || '', body: fresh.body || '',
+        deviceId: fresh.device_id || null, deviceName: fresh.device_name || '', orgId: fresh.org_id || null,
+        relatedType: fresh.related_type || '', relatedId: fresh.related_id || null,
+        payload: parseJson(fresh.payload, {}), read: !!fresh.read_at, readAt: fresh.read_at || null, createdAt: fresh.created_at,
+      },
+    });
+    return;
+  }
+
+  if (pathname === '/api/app/v1/notifications/read-all' && method === 'POST') {
+    const r = db.run('UPDATE app_notifications SET read_at = ? WHERE app_user_id = ? AND read_at IS NULL', now(), user.id);
+    json(res, 200, { ok: true, updated: Number(r.changes) || 0, unreadCount: 0 });
+    return;
+  }
+
   if (pathname === '/api/app/v1/alerts' && method === 'GET') {
     const devices = visibleDevices(user);
     if (!devices.length) { json(res, 200, { ok: true, alerts: [] }); return; }
@@ -1972,7 +2829,7 @@ async function route(req, res, url, user) {
   }
 
   if (pathname === '/api/app/v1/handoffs' && method === 'GET') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可查看' }); return; }
+    if (!isStaffUser(user)) { staffOnly(res); return; }
     const rows = db.all(
       `SELECT h.*, d.name AS device_name FROM handoffs h LEFT JOIN devices d ON d.id = h.device_id
        WHERE (? IS NULL OR d.org_id = ?) ORDER BY h.created_at DESC LIMIT 50`,
@@ -1989,9 +2846,15 @@ async function route(req, res, url, user) {
     return;
   }
 
+  if (pathname === '/api/app/v1/staff/home' && method === 'GET') {
+    if (!isStaffUser(user)) { staffOnly(res); return; }
+    json(res, 200, Object.assign({ ok: true }, staffHomePayload(user)));
+    return;
+  }
+
   if (pathname === '/api/app/v1/staff/overview' && method === 'GET') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可查看' }); return; }
-    const devices = visibleDevices(user);
+    if (!isStaffUser(user)) { staffOnly(res); return; }
+    const devices = visibleDevices(user).filter((x) => isStaffUser(user, { device: x.device, relation: x.relation }));
     const ids = devices.map((x) => x.device.id);
     const placeholders = ids.length ? ids.map(() => '?').join(',') : '0';
     const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
@@ -2031,7 +2894,7 @@ async function route(req, res, url, user) {
 
   const schedRun = /^\/api\/app\/v1\/staff\/schedules\/(\d+)\/run$/.exec(pathname);
   if (schedRun && method === 'POST') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可执行' }); return; }
+    if (!isStaffUser(user)) { staffOnly(res); return; }
     const row = db.get('SELECT * FROM performance_schedules WHERE id = ?', Number(schedRun[1]));
     if (!row) { json(res, 404, { ok: false, error: '排期不存在' }); return; }
     const device = db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', row.device_id);
@@ -2046,7 +2909,7 @@ async function route(req, res, url, user) {
 
   const handoffResolve = /^\/api\/app\/v1\/staff\/handoffs\/(\d+)\/resolve$/.exec(pathname);
   if (handoffResolve && method === 'POST') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可处理' }); return; }
+    if (!isStaffUser(user)) { staffOnly(res); return; }
     const h = db.get('SELECT * FROM handoffs WHERE id = ?', Number(handoffResolve[1]));
     const device = h && h.device_id ? db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', h.device_id) : null;
     if (!h || !user.org_id || !device || Number(device.org_id) !== Number(user.org_id)) { json(res, 404, { ok: false, error: '工单不存在' }); return; }
@@ -2058,7 +2921,7 @@ async function route(req, res, url, user) {
 
   const alertResolve = /^\/api\/app\/v1\/staff\/alerts\/(\d+)\/resolve$/.exec(pathname);
   if (alertResolve && method === 'POST') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可处理' }); return; }
+    if (!isStaffUser(user)) { staffOnly(res); return; }
     const a = db.get('SELECT * FROM alerts WHERE id = ?', Number(alertResolve[1]));
     const device = a && a.device_id ? db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', a.device_id) : null;
     if (!a || !user.org_id || !device || Number(device.org_id) !== Number(user.org_id)) { json(res, 404, { ok: false, error: '告警不存在' }); return; }
@@ -2069,7 +2932,7 @@ async function route(req, res, url, user) {
   }
 
   if (pathname === '/api/app/v1/staff/tickets' && method === 'GET') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可查看' }); return; }
+    if (!isStaffUser(user)) { staffOnly(res); return; }
     const deviceId = Number(url.searchParams.get('deviceId') || 0);
     const status = String(url.searchParams.get('status') || '');
     if (deviceId) {
@@ -2082,7 +2945,7 @@ async function route(req, res, url, user) {
 
   const staffTicketAction = /^\/api\/app\/v1\/staff\/tickets\/(\d+)\/(call|serve|done|miss)$/.exec(pathname);
   if (staffTicketAction && method === 'POST') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可操作' }); return; }
+    if (!isStaffUser(user)) { staffOnly(res); return; }
     const row = db.get('SELECT * FROM service_tickets WHERE id = ?', Number(staffTicketAction[1]));
     const d = row ? db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', row.device_id) : null;
     if (!row || !d || !user.org_id || Number(d.org_id) !== Number(user.org_id)) { json(res, 404, { ok: false, error: '工单不存在' }); return; }
@@ -2103,7 +2966,7 @@ async function route(req, res, url, user) {
   }
 
   if (pathname === '/api/app/v1/staff/reviews' && method === 'GET') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可查看' }); return; }
+    if (!isStaffUser(user)) { staffOnly(res); return; }
     const deviceId = Number(url.searchParams.get('deviceId') || 0);
     const days = Number(url.searchParams.get('days') || 7);
     json(res, 200, { ok: true, ...serviceDesk.reviewStats({ orgIds: user.org_id ? [user.org_id] : [], deviceId, days }) });
@@ -2111,20 +2974,20 @@ async function route(req, res, url, user) {
   }
 
   if (pathname === '/api/app/v1/staff/journey' && method === 'GET') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可查看' }); return; }
+    if (!isStaffUser(user)) { staffOnly(res); return; }
     const days = Number(url.searchParams.get('days') || 7);
     json(res, 200, { ok: true, ...serviceDesk.journey({ orgIds: user.org_id ? [user.org_id] : [], days }) });
     return;
   }
 
   if (pathname === '/api/app/v1/staff/windows' && method === 'GET') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可查看' }); return; }
+    if (!isStaffUser(user)) { staffOnly(res); return; }
     json(res, 200, { ok: true, windows: appointments.listWindows({ orgIds: user.org_id ? [user.org_id] : [], enabledOnly: true }) });
     return;
   }
 
   if (pathname === '/api/app/v1/staff/appointments' && method === 'GET') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可查看' }); return; }
+    if (!isStaffUser(user)) { staffOnly(res); return; }
     const date = String(url.searchParams.get('date') || new Date().toISOString().slice(0, 10));
     const deviceId = Number(url.searchParams.get('deviceId') || 0);
     json(res, 200, {
@@ -2137,7 +3000,7 @@ async function route(req, res, url, user) {
 
   const staffAppt = /^\/api\/app\/v1\/staff\/appointments\/(\d+)\/(confirm|cancel|checkin|done)$/.exec(pathname);
   if (staffAppt && method === 'POST') {
-    if (user.role !== 'staff') { json(res, 403, { ok: false, error: '仅服务站员工可操作' }); return; }
+    if (!isStaffUser(user)) { staffOnly(res); return; }
     const row = db.get('SELECT * FROM service_appointments WHERE id = ?', Number(staffAppt[1]));
     const d = row ? db.get('SELECT * FROM devices WHERE id = ? AND deleted = 0', row.device_id) : null;
     if (!row || !d || !user.org_id || Number(d.org_id) !== Number(user.org_id)) { json(res, 404, { ok: false, error: '预约不存在' }); return; }
@@ -2226,6 +3089,69 @@ async function route(req, res, url, user) {
   json(res, 404, { ok: false, error: '接口不存在' });
 }
 
+async function serveAppMediaStream(req, res, url) {
+  const m = /^\/api\/app\/v1\/media\/(music|audio)\/(\d+)\/stream$/.exec(url.pathname);
+  if (!m) { json(res, 404, { ok: false, error: 'not found' }); return; }
+  const type = m[1];
+  const id = Number(m[2]);
+  const exp = url.searchParams.get('exp');
+  const sig = url.searchParams.get('sig');
+  const signed = !!exp && !!sig && mediaSync.verifyAppMediaStreamSignature(type, id, exp, sig);
+  if (!signed && !currentUser(req)) {
+    json(res, 401, { ok: false, code: 'app_login_required', message: '请先登录 App 账号', error: '请先登录 App 账号', hint: '请重新登录后再试', retryable: false });
+    return;
+  }
+  if (!signed && exp && sig) {
+    json(res, 403, { ok: false, code: 'stream_link_expired', message: '试听链接已过期，请刷新媒体列表', error: '试听链接已过期，请刷新媒体列表', hint: '重新进入试听页', retryable: true });
+    return;
+  }
+  const row = type === 'music'
+    ? db.get("SELECT * FROM music_tracks WHERE id = ? AND status = 'published'", id)
+    : db.get("SELECT * FROM audio_assets WHERE id = ? AND status = 'published'", id);
+  if (!row) { json(res, 404, { ok: false, code: 'media_not_found', message: '媒体不存在', error: '媒体不存在', retryable: false }); return; }
+  const file = path.join(type === 'music' ? mediaLibrary.MUSIC_DIR : mediaLibrary.AUDIO_DIR, row.file_name);
+  if (!fs.existsSync(file)) { json(res, 404, { ok: false, code: 'media_file_missing', message: '媒体文件不存在', error: '媒体文件不存在', retryable: false }); return; }
+  let stat;
+  try { stat = fs.statSync(file); } catch (e) { json(res, 500, { ok: false, code: 'media_read_failed', message: e.message }); return; }
+  const total = stat.size;
+  const range = String(req.headers.range || '');
+  let start = 0;
+  let end = total - 1;
+  let status = 200;
+  if (range) {
+    const hit = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (!hit) {
+      res.writeHead(416, { 'Content-Range': `bytes */${total}`, 'Accept-Ranges': 'bytes' });
+      res.end();
+      return;
+    }
+    if (hit[1] === '' && hit[2] !== '') {
+      const suffix = Math.max(1, Math.min(total, Number(hit[2]) || 1));
+      start = Math.max(0, total - suffix);
+      end = total - 1;
+    } else {
+      start = Math.max(0, Number(hit[1]) || 0);
+      end = hit[2] === '' ? total - 1 : Math.min(total - 1, Number(hit[2]) || 0);
+    }
+    if (start > end || start >= total) {
+      res.writeHead(416, { 'Content-Range': `bytes */${total}`, 'Accept-Ranges': 'bytes' });
+      res.end();
+      return;
+    }
+    status = 206;
+  }
+  const headers = {
+    'Content-Type': row.mime || (type === 'music' ? 'audio/mpeg' : 'application/octet-stream'),
+    'Content-Length': end - start + 1,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, max-age=300',
+    'Access-Control-Allow-Origin': '*',
+  };
+  if (status === 206) headers['Content-Range'] = `bytes ${start}-${end}/${total}`;
+  res.writeHead(status, headers);
+  fs.createReadStream(file, { start, end }).pipe(res);
+}
+
 async function handle(req, res, url) {
   if (req.method === 'OPTIONS') { json(res, 204, {}); return; }
   try {
@@ -2240,6 +3166,10 @@ async function handle(req, res, url) {
     }
     if (pathname.startsWith('/api/app/v1/expression-assets/')) {
       await serveExpressionAsset(req, res, url);
+      return;
+    }
+    if (/^\/api\/app\/v1\/media\/(music|audio)\/\d+\/stream$/.test(pathname) && req.method === 'GET') {
+      await serveAppMediaStream(req, res, url);
       return;
     }
     const user = currentUser(req);
@@ -2263,4 +3193,5 @@ module.exports = {
   publicUser,
   currentUser,
   deviceById,
+  visibleDevices,
 };

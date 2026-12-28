@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # Offline APK build: aapt2 -> javac -> d8 -> zipalign -> apksigner.
-# 仓库不包含 keystore；签名口令通过 KEYSTORE_PASS 环境变量提供。
 set -e
 cd "$(dirname "$0")"
 
 BT="/d/AndroidSdk/build-tools/35.0.0"
 PLAT="/d/AndroidSdk/platforms/android-35/android.jar"
 BUILD="/c/temp/ubtapp-build"
-PASS="${KEYSTORE_PASS:?set KEYSTORE_PASS}"
-VERSION="0.20.0"
+PASS="ubt-shell-2026"
+VERSION="$(cat ../VERSION)"
 
 echo "[1/8] compile mini-program"
 node ../compiler/build.mjs

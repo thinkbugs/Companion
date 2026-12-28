@@ -32,7 +32,14 @@
   "condition": {},
   "simulatorPluginLibVersion": {},
   "packOptions": {
-    "ignore": [],
+    "ignore": [
+      { "type": "folder", "value": "screenshots" },
+      { "type": "folder", "value": "node_modules" },
+      { "type": "folder", "value": "release" },
+      { "type": "folder", "value": "tools" },
+      { "type": "file", "value": "project.private.config.json" },
+      { "type": "file", "value": "JOBS_P0_TEST.md" }
+    ],
     "include": []
   },
   "editorSetting": {}
